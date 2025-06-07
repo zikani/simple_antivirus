@@ -1,0 +1,1 @@
+@echo off\necho This is a suspicious batch file\n
