@@ -39,7 +39,7 @@ A lightweight yet powerful antivirus solution with real-time protection, compreh
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/yourusername/simple-antivirus.git
+   git clone https://github.com/zikani/simple-antivirus.git
    cd simple-antivirus
    ```
 
