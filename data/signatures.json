@@ -1,0 +1,22 @@
+{
+  "version": "26.7.2081",
+  "hash_blacklist": [],
+  "suspicious_extensions": [
+    ".exe.js",
+    ".scr",
+    ".pif",
+    ".bat.exe",
+    ".cmd.exe",
+    ".vbs",
+    ".js.exe"
+  ],
+  "double_extension_patterns": [
+    ".pdf.exe",
+    ".doc.exe",
+    ".jpg.exe",
+    ".png.exe",
+    ".txt.exe"
+  ],
+  "heuristic_folders": ["Downloads", "Temp", "tmp"],
+  "heuristic_extensions": [".exe", ".dll", ".scr", ".com"]
+}

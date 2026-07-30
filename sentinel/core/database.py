@@ -1,0 +1,275 @@
+"""SQLite persistence layer."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from typing import Optional
+
+from sentinel.core.models import LogEntry, QuarantineRecord, ScanHistoryRecord
+from sentinel.utils.paths import database_path
+
+
+class Database:
+    def __init__(self):
+        self.path = database_path()
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._init_schema()
+        self._seed_if_empty()
+
+    def _init_schema(self) -> None:
+        cur = self._conn.cursor()
+        cur.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS activity_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                time_str TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS scan_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scan_type TEXT NOT NULL,
+                files_checked INTEGER NOT NULL,
+                threats_found INTEGER NOT NULL,
+                duration_seconds REAL NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS quarantine (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                original_path TEXT NOT NULL,
+                quarantine_path TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                threat_type TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                quarantined_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS stats (
+                key TEXT PRIMARY KEY,
+                value INTEGER NOT NULL DEFAULT 0
+            );
+            """
+        )
+        self._conn.commit()
+
+    def _seed_if_empty(self) -> None:
+        cur = self._conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM activity_log")
+        if cur.fetchone()[0] == 0:
+            seeds = [
+                ("07:42", "OK", "Smart scan completed — no threats found"),
+                ("06:15", "INFO", "Virus definitions updated to build 26.7.2081"),
+                ("Yesterday", "WARN", "Blocked connection to flagged domain login-secure-verify.net"),
+                ("Yesterday", "OK", "Quarantined invoice_2087.exe.js"),
+                ("2 days ago", "INFO", "New network profile detected — Home Wi-Fi"),
+            ]
+            for time_str, tag, message in seeds:
+                self.add_log(time_str, tag, message)
+        for key in ("threats_blocked", "sites_blocked", "files_checked_total"):
+            cur.execute(
+                "INSERT OR IGNORE INTO stats (key, value) VALUES (?, 0)", (key,)
+            )
+        self._conn.commit()
+
+    def add_log(self, time_str: str, tag: str, message: str) -> LogEntry:
+        created_at = datetime.now()
+        cur = self._conn.cursor()
+        cur.execute(
+            "INSERT INTO activity_log (time_str, tag, message, created_at) VALUES (?, ?, ?, ?)",
+            (time_str, tag, message, created_at.isoformat()),
+        )
+        self._conn.commit()
+        return LogEntry(cur.lastrowid, time_str, tag, message, created_at)
+
+    def get_logs(self, limit: int = 50) -> list[LogEntry]:
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT * FROM activity_log ORDER BY id DESC LIMIT ?", (limit,)
+        )
+        rows = cur.fetchall()
+        return [
+            LogEntry(
+                r["id"],
+                r["time_str"],
+                r["tag"],
+                r["message"],
+                datetime.fromisoformat(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    def add_scan_history(
+        self,
+        scan_type: str,
+        files_checked: int,
+        threats_found: int,
+        duration_seconds: float,
+        started_at: datetime,
+        finished_at: datetime,
+    ) -> int:
+        cur = self._conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO scan_history
+            (scan_type, files_checked, threats_found, duration_seconds, started_at, finished_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                scan_type,
+                files_checked,
+                threats_found,
+                duration_seconds,
+                started_at.isoformat(),
+                finished_at.isoformat(),
+            ),
+        )
+        self._conn.commit()
+        return cur.lastrowid
+
+    def get_scan_history(self, limit: int = 20) -> list[ScanHistoryRecord]:
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT * FROM scan_history ORDER BY id DESC LIMIT ?", (limit,)
+        )
+        return [
+            ScanHistoryRecord(
+                r["id"],
+                r["scan_type"],
+                r["files_checked"],
+                r["threats_found"],
+                r["duration_seconds"],
+                datetime.fromisoformat(r["started_at"]),
+                datetime.fromisoformat(r["finished_at"]),
+            )
+            for r in cur.fetchall()
+        ]
+
+    def get_last_scan_display(self) -> str:
+        cur = self._conn.cursor()
+        cur.execute("SELECT finished_at FROM scan_history ORDER BY id DESC LIMIT 1")
+        row = cur.fetchone()
+        if not row:
+            return "Never"
+        finished = datetime.fromisoformat(row["finished_at"])
+        now = datetime.now()
+        if finished.date() == now.date():
+            return f"Today, {finished.strftime('%I:%M %p').lstrip('0')}"
+        return finished.strftime("%b %d, %I:%M %p").lstrip("0")
+
+    def add_quarantine_record(
+        self,
+        original_path: str,
+        quarantine_path: str,
+        filename: str,
+        threat_type: str,
+        reason: str,
+    ) -> int:
+        cur = self._conn.cursor()
+        now = datetime.now()
+        cur.execute(
+            """
+            INSERT INTO quarantine
+            (original_path, quarantine_path, filename, threat_type, reason, quarantined_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                original_path,
+                quarantine_path,
+                filename,
+                threat_type,
+                reason,
+                now.isoformat(),
+            ),
+        )
+        self._conn.commit()
+        return cur.lastrowid
+
+    def get_quarantine_records(self) -> list[QuarantineRecord]:
+        cur = self._conn.cursor()
+        cur.execute("SELECT * FROM quarantine ORDER BY id DESC")
+        return [
+            QuarantineRecord(
+                r["id"],
+                r["original_path"],
+                r["quarantine_path"],
+                r["filename"],
+                r["threat_type"],
+                r["reason"],
+                datetime.fromisoformat(r["quarantined_at"]),
+            )
+            for r in cur.fetchall()
+        ]
+
+    def get_quarantine_count(self) -> int:
+        cur = self._conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM quarantine")
+        return cur.fetchone()[0]
+
+    def get_quarantine_by_id(self, record_id: int) -> Optional[QuarantineRecord]:
+        cur = self._conn.cursor()
+        cur.execute("SELECT * FROM quarantine WHERE id = ?", (record_id,))
+        r = cur.fetchone()
+        if not r:
+            return None
+        return QuarantineRecord(
+            r["id"],
+            r["original_path"],
+            r["quarantine_path"],
+            r["filename"],
+            r["threat_type"],
+            r["reason"],
+            datetime.fromisoformat(r["quarantined_at"]),
+        )
+
+    def delete_quarantine_record(self, record_id: int) -> None:
+        cur = self._conn.cursor()
+        cur.execute("DELETE FROM quarantine WHERE id = ?", (record_id,))
+        self._conn.commit()
+
+    def increment_stat(self, key: str, amount: int = 1) -> None:
+        cur = self._conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO stats (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = value + excluded.value
+            """,
+            (key, amount),
+        )
+        self._conn.commit()
+
+    def get_stat(self, key: str) -> int:
+        cur = self._conn.cursor()
+        cur.execute("SELECT value FROM stats WHERE key = ?", (key,))
+        row = cur.fetchone()
+        return row[0] if row else 0
+
+    def get_monthly_stats(self) -> dict[str, int | str]:
+        scans = len(self.get_scan_history(limit=1000))
+        threats = self.get_stat("threats_blocked")
+        sites = self.get_stat("sites_blocked")
+        files = self.get_stat("files_checked_total")
+        history = self.get_scan_history(limit=100)
+        avg = "—"
+        if history:
+            avg_secs = sum(h.duration_seconds for h in history) / len(history)
+            mins = int(avg_secs // 60)
+            secs = int(avg_secs % 60)
+            avg = f"{mins}m {secs}s"
+        return {
+            "threats_blocked": threats,
+            "sites_blocked": sites,
+            "scans_completed": scans,
+            "files_checked": self._format_count(files),
+            "avg_scan_time": avg,
+        }
+
+    @staticmethod
+    def _format_count(n: int) -> str:
+        if n >= 1_000_000:
+            return f"{n / 1_000_000:.1f}M"
+        if n >= 1_000:
+            return f"{n / 1_000:.1f}K"
+        return str(n)

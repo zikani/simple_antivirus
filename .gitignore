@@ -194,3 +194,11 @@ ENV/
 
 # mypy
 .mypy_cache/
+
+# Assets
+assets/png/
+assets/svg/
+assets/icons/
+assets/preview/
+
+

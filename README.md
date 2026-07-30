@@ -1,315 +1,188 @@
-# SecureShield Antivirus
+# 🛡️ Sentinel Antivirus
 
-A lightweight yet powerful antivirus solution with real-time protection, comprehensive scanning, and an intuitive GUI. Features include signature-based detection, heuristic analysis, and robust quarantine management.
+<div align="center">
+
+![Python](https://img.shields.io/badge/Python-3.8%2B-blue)
+![PyQt5](https://img.shields.io/badge/PyQt5-5.15%2B-green)
+![License](https://img.shields.io/badge/License-Educational-orange)
+![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
+
+**A modern PyQt5-based antivirus desktop application with real-time scanning, quarantine management, and comprehensive protection modules.**
+
+[Installation](#-installation) • [Documentation](#-documentation) • [Features](#-features) • [Contributing](#-contributing)
+
+</div>
+
+---
 
 ## ✨ Features
 
-- **Smart Scanning**
-  - Quick, Full, and Custom scan options
-  - Signature-based detection using an extensible virus database
-  - Heuristic analysis to detect unknown threats
-  - Archive scanning (ZIP, RAR, etc.)
-  - Background scanning with minimal system impact
+- 🔍 **Real-time Scanning** - Quick, Full, and Custom scan types with heuristic detection
+- 📦 **Quarantine System** - Isolate and manage detected threats with restore/delete options
+- 🛡️ **Protection Modules** - Toggleable File Shield, Web Shield, Email Guard, Firewall, and more
+- 📝 **Activity Logging** - Real-time activity log with threat detection events
+- 💾 **Persistent Settings** - Configuration persistence across application restarts
+- 🧪 **EICAR Detection** - Standard EICAR test file detection for verification
+- 🎨 **Modern UI** - Clean, dark-themed interface inspired by Avast/AVG
 
-- **Threat Management**
-  - Automatic threat quarantine
-  - Manual quarantine review and management
-  - Threat restoration and deletion
-  - Detailed threat information and analysis
+## 📸 Screenshots
 
-- **User Interface**
-  - Modern, intuitive GUI built with PyQt5
-  - Real-time scan progress and statistics
-  - Detailed scan reports with threat categorization
-  - System tray integration
+### Status Page
+Main dashboard with scan controls, module toggles, and activity log.
 
-- **Performance**
-  - Multi-threaded scanning
-  - Low system resource usage
-  - Smart file skipping for better performance
-  - Background scanning with adjustable priority
+### Scans Page
+Scan type selection, live progress, results table, and scan history.
 
-## 🚀 Requirements
+### Quarantine Page
+View and manage quarantined files with restore/delete actions.
 
-- Python 3.7 or higher
-- pip (Python package manager)
-- Windows 10/11 (Linux/macOS support coming soon)
+### Settings Page
+Configure auto-quarantine, exclusions, and update definitions.
 
-## 📦 Installation
+## 🚀 Installation
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/zikani/simple-antivirus.git
-   cd simple-antivirus
+### Prerequisites
+
+- Python 3.8 or higher
+- Windows 10 or later
+
+### Quick Start
+
+```bash
+# Clone the repository
+git clone https://github.com/yourusername/sentinel-antivirus.git
+cd sentinel-antivirus
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Run the application
+python main.py
+```
+
+For detailed installation instructions, see the [Installation Guide](docs/INSTALLATION.md).
+
+## 📖 Documentation
+
+- **[Installation Guide](docs/INSTALLATION.md)** - Detailed setup instructions
+- **[Architecture Documentation](docs/ARCHITECTURE.md)** - System design and components
+- **[API Documentation](docs/API.md)** - Public API reference
+- **[Contributing Guide](docs/CONTRIBUTING.md)** - How to contribute
+
+## 🏗️ Project Structure
+
+```
+sentinel/
+├── main.py                      # Entry point
+├── requirements.txt             # Dependencies
+├── README.md                    # This file
+├── docs/                        # Documentation
+│   ├── INSTALLATION.md
+│   ├── ARCHITECTURE.md
+│   ├── API.md
+│   └── CONTRIBUTING.md
+├── config/
+│   └── default_config.json      # Default settings
+├── data/
+│   └── signatures.json          # Detection signatures
+├── sentinel/
+│   ├── app.py                   # Application bootstrap
+│   ├── core/
+│   │   ├── constants.py         # UI constants and colors
+│   │   ├── models.py            # Data models
+│   │   ├── settings.py          # Settings persistence
+│   │   ├── database.py          # SQLite database
+│   │   ├── signatures.py        # Signature detection
+│   │   ├── scanner.py           # Scan engine (QThread)
+│   │   ├── quarantine.py        # Quarantine management
+│   │   ├── modules.py           # Module state management
+│   │   └── logger.py            # Activity logging
+│   ├── ui/
+│   │   ├── styles.py            # UI stylesheet
+│   │   ├── widgets/
+│   │   │   ├── toggle_switch.py
+│   │   │   ├── status_ring.py
+│   │   │   ├── common.py        # Shared widgets
+│   │   │   └── placeholder_page.py
+│   │   ├── pages/
+│   │   │   ├── status_page.py
+│   │   │   ├── scans_page.py
+│   │   │   ├── quarantine_page.py
+│   │   │   └── settings_page.py
+│   │   └── main_window.py       # Main window
+│   └── utils/
+│       └── paths.py             # Path helpers
+```
+
+## 🔬 Detection Rules
+
+Sentinel uses multiple detection methods:
+
+1. **EICAR Standard Test String** - Detects the standard EICAR test file
+2. **Hash Blacklist** - Matches files against known threat hashes (configurable in `data/signatures.json`)
+3. **Suspicious Extensions** - Flags files with dangerous extensions (`.exe.js`, `.scr`, double extensions)
+4. **Heuristic Detection** - Identifies small executables in high-risk folders (Downloads, Temp)
+
+## 🧪 EICAR Test File
+
+To verify Sentinel's detection capabilities, you can create an EICAR test file:
+
+1. Create a new text file (e.g., `eicar_test.txt`)
+2. Paste the following string:
    ```
-
-2. Install the required dependencies:
-   ```bash
-   pip install -r requirements.txt
+   X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*
    ```
+3. Save the file in your Downloads folder
+4. Run a Quick scan from the Status page
+5. Sentinel will detect this as a `TestThreat` (safe to use for testing)
 
-## 🖥️ Running the Application
+> **Note**: The EICAR test string is harmless and is used by antivirus vendors worldwide to verify detection capabilities.
 
-### GUI Mode (Recommended)
+## 💾 Data Storage
 
-```bash
-python run_gui.py
+- **Configuration**: `%APPDATA%\Sentinel\config.json`
+- **Database**: `%APPDATA%\Sentinel\sentinel.db`
+- **Quarantine**: `%APPDATA%\Sentinel\quarantine\`
+
+## 📄 Pages
+
+- **Status** - Main dashboard with scan controls, module toggles, and activity log
+- **Scans** - Scan type selection, live progress, results table, and scan history
+- **Quarantine** - View and manage quarantined files with restore/delete actions
+- **Settings** - Configure auto-quarantine, exclusions, and update definitions
+- **Firewall/Performance/Privacy/VPN** - Premium features (placeholder pages)
+
+## 🛠️ Dependencies
+
+```
+PyQt5>=5.15
+pytest>=7.0
 ```
 
-### Command Line Interface
+## 🤝 Contributing
 
-Run a quick scan:
-```bash
-python -m app.cli scan --type quick
-```
-
-Run a full system scan:
-```bash
-python -m app.cli scan --type full
-```
-
-Scan a specific directory:
-```bash
-python -m app.cli scan --path /path/to/scan
-```
-
-## 🛡️ Features in Detail
-
-### Scanning Options
-- **Quick Scan**: Checks common infection points
-- **Full Scan**: Comprehensive system scan
-- **Custom Scan**: Scan specific files or directories
-- **Scheduled Scans**: Set up automated scans
-
-### Quarantine Management
-- View quarantined items
-- Restore or delete quarantined files
-- View detailed threat information
-- Export quarantine reports
-
-### Settings
-- Configure scan sensitivity
-- Set up automatic updates
-- Manage exclusions
-- Configure real-time protection
-
-## 🛠️ Development
-
-### Project Structure
-```
-simple-antivirus/
-├── app/
-│   ├── core/           # Core functionality
-│   │   ├── scanner.py      # Scanning engine
-│   │   ├── quarantine.py   # Quarantine management
-│   │   └── database.py     # Virus database
-│   ├── gui/             # GUI components
-│   │   ├── main_window.py  # Main application window
-│   │   ├── scan_tab.py     # Scan interface
-│   │   └── quarantine_tab.py # Quarantine management
-│   └── cli/              # Command line interface
-│       └── main.py        # CLI implementation
-├── data/                # Data files
-│   └── virus_definitions.json  # Virus signatures
-├── tests/               # Unit tests
-├── requirements.txt     # Python dependencies
-└── run_gui.py          # GUI entry point
-```
-
-### Adding New Features
-
-1. Fork the repository
-2. Create a new branch: `git checkout -b feature/your-feature`
-3. Make your changes and commit them: `git commit -m 'Add some feature'`
-4. Push to the branch: `git push origin feature/your-feature`
-5. Submit a pull request
+Contributions are welcome! Please read the [Contributing Guide](docs/CONTRIBUTING.md) for details on our code of conduct and the process for submitting pull requests.
 
 ## 📝 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This is a demonstration/educational project. Not intended for production use as a real antivirus solution.
 
 ## ⚠️ Disclaimer
 
-This antivirus is for educational purposes only. While it provides real protection, it should not be your only line of defense against malware. Always keep your system and security software up to date.
+Sentinel Antivirus is a educational/demonstration project. It is **not** intended for production use as a real antivirus solution. The detection methods are simplified and should not be relied upon for actual security protection.
 
-## Installation
+## 🙏 Acknowledgments
 
-### Using pip (recommended)
+- UI design inspired by Avast/AVG antivirus interfaces
+- PyQt5 for the excellent GUI framework
+- EICAR test file standard for verification capabilities
 
-```bash
-pip install secureshield-antivirus
-```
+---
 
-### From source
+<div align="center">
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/yourusername/secureshield-antivirus.git
-   cd secureshield-antivirus
-   ```
+**Built with ❤️ using PyQt5**
 
-2. Install the required dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
+[⬆ Back to top](#-sentinel-antivirus)
 
-### System Dependencies
-
-On Linux, you might need to install additional libraries:
-
-```bash
-# Ubuntu/Debian
-sudo apt-get install libmagic1
-
-# Fedora
-sudo dnf install python3-magic
-
-# Arch Linux
-sudo pacman -S libmagic
-```
-
-## Usage
-
-### Graphical User Interface (GUI)
-
-Launch the GUI application:
-
-```bash
-simple-antivirus
-```
-
-### Command Line Interface (CLI)
-
-#### Scan a file or directory
-
-```bash
-secureshield scan /path/to/scan
-```
-
-#### Create a sample virus database
-
-```bash
-secureshield create-sample
-```
-
-#### Add a new virus signature
-
-```bash
-secureshield add-signature --database virus_definitions.json --name "Trojan.Example" --signature "evil_code" --type pattern --threat-level high --description "Example trojan detection"
-```
-
-#### Show database information
-
-```bash
-secureshield info --database virus_definitions.json
-```
-
-#### Update the virus database
-
-```bash
-secureshield update --database virus_definitions.json --file update.json
-```
-
-For more information about available commands and options:
-
-```bash
-secureshield --help
-```
-
-### Update Signatures
-
-Update the virus signature database:
-```bash
-python main.py --update
-```
-
-### Quarantine a File
-
-Quarantine a potentially harmful file:
-```bash
-python main.py --quarantine /path/to/suspicious/file
-```
-
-### Show Version
-
-Display version information:
-```bash
-python main.py --version
-```
-
-## How It Works
-
-1. **File Scanner**: Examines files for suspicious patterns and behaviors
-2. **Signature Database**: Matches files against known malware signatures
-3. **Heuristic Analysis**: Identifies potentially malicious code patterns
-4. **Quarantine**: Isolates suspicious files to prevent system harm
-
-## Logs
-
-Scan results and system events are logged to `antivirus.log` in the project directory.
-
-## Virus Database
-
-The virus database is stored in JSON format and contains the following components:
-
-1. **Signatures**: Known malware hashes and patterns
-2. **Heuristics**: Rules for detecting suspicious behavior
-3. **Checksums**: Index of file hashes for quick lookups
-
-### Database Structure
-
-```json
-{
-  "version": "1.0.0",
-  "last_updated": "2023-01-01T12:00:00.000000",
-  "signatures": {
-    "sig_1": {
-      "name": "Trojan.Example",
-      "signature": "evil_code",
-      "type": "pattern",
-      "threat_level": "high",
-      "description": "Example trojan detection",
-      "added": "2023-01-01T12:00:00.000000"
-    }
-  },
-  "checksums": {
-    "md5": {
-      "d41d8cd98f00b204e9800998ecf8427e": "sig_1"
-    }
-  },
-  "heuristics": {
-    "heur_1": {
-      "name": "Suspicious.DoubleExtension",
-      "rule": {
-        "description": "Detects files with double extensions",
-        "conditions": [
-          {
-            "field": "filename",
-            "operator": "regex",
-            "value": "\\.[^\\.]+\\.[^\\.]+$"
-          },
-          {
-            "field": "extension",
-            "operator": "in",
-            "value": ["exe", "dll", "bat", "cmd", "ps1", "vbs", "js"]
-          }
-        ]
-      },
-      "description": "Detects potentially malicious files with double extensions",
-      "added": "2023-01-01T12:00:00.000000"
-    }
-  }
-}
-```
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Disclaimer
-
-This is a basic antivirus tool for educational purposes. It should not be relied upon as the sole means of protection against malware.
+</div>

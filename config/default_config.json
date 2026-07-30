@@ -1,0 +1,16 @@
+{
+  "auto_quarantine": true,
+  "scan_large_files": false,
+  "notifications": true,
+  "max_file_size_mb": 100,
+  "excluded_folders": [],
+  "last_definition_update": null,
+  "modules": {
+    "file_shield": true,
+    "web_shield": true,
+    "email_guard": true,
+    "firewall": true,
+    "ransomware_shield": false,
+    "behavior_shield": true
+  }
+}
