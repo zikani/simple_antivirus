@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core import ScanType, ThreatItem
+from sentinel.core import ScanEngine, ScanType, ThreatItem
 from sentinel.core.constants import (
     AMBER,
     BLUE,

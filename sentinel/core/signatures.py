@@ -3,66 +3,29 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
+from typing import Optional
+
+try:
+    import yara
+    YARA_AVAILABLE = True
+except ImportError:
+    YARA_AVAILABLE = False
 
 from sentinel.core.constants import EICAR_STRING
 from sentinel.core.models import ThreatType
+from sentinel.core.signature_db import SignatureDatabase
 from sentinel.utils.paths import signatures_path
 
 
-class SignatureDB:
-    def __init__(self):
-        self._data: dict = {}
-        self.load()
-
-    def load(self) -> None:
-        path = signatures_path()
-        if path.exists():
-            with open(path, encoding="utf-8") as f:
-                self._data = json.load(f)
-        else:
-            self._data = {
-                "version": "1.0",
-                "hash_blacklist": [],
-                "suspicious_extensions": [".exe.js", ".scr", ".pif", ".bat.exe", ".cmd.exe", ".vbs", ".js.exe"],
-                "double_extension_patterns": [".pdf.exe", ".doc.exe", ".jpg.exe", ".png.exe", ".txt.exe"],
-                "heuristic_folders": ["Downloads", "Temp", "tmp"],
-                "heuristic_extensions": [".exe", ".dll", ".scr", ".com"],
-            }
-
-    def reload(self) -> str:
-        self.load()
-        return self._data.get("version", "1.0")
-
-    @property
-    def version(self) -> str:
-        return self._data.get("version", "1.0")
-
-    @property
-    def hash_blacklist(self) -> list[str]:
-        return self._data.get("hash_blacklist", [])
-
-    @property
-    def suspicious_extensions(self) -> list[str]:
-        return self._data.get("suspicious_extensions", [])
-
-    @property
-    def double_extension_patterns(self) -> list[str]:
-        return self._data.get("double_extension_patterns", [])
-
-    @property
-    def heuristic_folders(self) -> list[str]:
-        return self._data.get("heuristic_folders", [])
-
-    @property
-    def heuristic_extensions(self) -> list[str]:
-        return self._data.get("heuristic_extensions", [])
+# Legacy alias for backwards compatibility
+SignatureDB = SignatureDatabase
 
 
 class SignatureChecker:
-    def __init__(self, db: SignatureDB):
+    def __init__(self, db: SignatureDatabase):
         self.db = db
+        self._scan_cache: dict = {}
 
     def check_eicar(self, file_path: Path) -> tuple[bool, str]:
         try:
@@ -83,8 +46,16 @@ class SignatureChecker:
                 for chunk in iter(lambda: f.read(8192), b""):
                     sha256.update(chunk)
             file_hash = sha256.hexdigest()
+            
+            # Check main hash blacklist
             if file_hash in self.db.hash_blacklist:
                 return True, f"Hash match in blacklist: {file_hash[:16]}..."
+            
+            # Check known malware hashes by category
+            for category, hashes in self.db.known_malware_hashes.items():
+                if file_hash in hashes:
+                    return True, f"Known {category} hash: {file_hash[:16]}..."
+                    
         except (OSError, IOError):
             pass
         return False, ""
@@ -124,26 +95,134 @@ class SignatureChecker:
             pass
         
         return False, ""
+    
+    def check_behavioral_signature(self, file_path: Path) -> tuple[bool, str]:
+        """Check file against behavioral signatures."""
+        behavioral = self.db.behavioral_signatures
+        
+        # Check for suspicious process names in filename
+        suspicious_processes = behavioral.get("suspicious_process_names", [])
+        file_name = file_path.name.lower()
+        for proc_name in suspicious_processes:
+            if proc_name.lower() in file_name:
+                return True, f"Suspicious process name pattern: {proc_name}"
+        
+        return False, ""
+    
+    def check_yara(self, file_path: Path) -> tuple[bool, str]:
+        """Check file against YARA rules."""
+        if self.db.yara_rules is None:
+            return False, ""
+        
+        try:
+            matches = self.db.yara_rules.match(str(file_path))
+            if matches:
+                rule_names = ", ".join(match.rule for match in matches)
+                return True, f"YARA rule match: {rule_names}"
+        except Exception:
+            pass
+        
+        return False, ""
+    
+    def get_file_priority(self, file_path: Path) -> str:
+        """Get scan priority for a file based on its type."""
+        ext = file_path.suffix.lower()
+        priorities = self.db.file_type_priorities
+        
+        if ext in priorities.get("high", []):
+            return "high"
+        elif ext in priorities.get("medium", []):
+            return "medium"
+        elif ext in priorities.get("low", []):
+            return "low"
+        return "normal"
+    
+    def check_cache(self, file_path: Path) -> Optional[tuple[ThreatType, str]]:
+        """Check if file has been scanned before (caching)."""
+        try:
+            stat = file_path.stat()
+            cache_key = (str(file_path), stat.st_size, stat.st_mtime)
+            return self._scan_cache.get(cache_key)
+        except Exception:
+            return None
+    
+    def update_cache(self, file_path: Path, result: tuple[ThreatType, str]) -> None:
+        """Update scan cache for a file."""
+        try:
+            stat = file_path.stat()
+            cache_key = (str(file_path), stat.st_size, stat.st_mtime)
+            self._scan_cache[cache_key] = result
+            
+            # Limit cache size
+            if len(self._scan_cache) > 10000:
+                # Remove oldest entries
+                keys_to_remove = list(self._scan_cache.keys())[:1000]
+                for key in keys_to_remove:
+                    del self._scan_cache[key]
+        except Exception:
+            pass
+    
+    def clear_cache(self) -> None:
+        """Clear the scan cache."""
+        self._scan_cache.clear()
 
-    def classify_threat(self, file_path: Path, max_size_mb: int = 10) -> tuple[ThreatType | None, str]:
+    def classify_threat(self, file_path: Path, max_size_mb: int = 10, use_cache: bool = True) -> tuple[ThreatType | None, str]:
+        # Check cache first
+        if use_cache:
+            cached_result = self.check_cache(file_path)
+            if cached_result:
+                return cached_result
+        
         is_eicar, reason = self.check_eicar(file_path)
         if is_eicar:
-            return ThreatType.TEST, reason
+            result = (ThreatType.TEST, reason)
+            if use_cache:
+                self.update_cache(file_path, result)
+            return result
         
         is_hash, reason = self.check_hash(file_path)
         if is_hash:
-            return ThreatType.KNOWN, reason
+            result = (ThreatType.KNOWN, reason)
+            if use_cache:
+                self.update_cache(file_path, result)
+            return result
+        
+        is_yara, reason = self.check_yara(file_path)
+        if is_yara:
+            result = (ThreatType.KNOWN, reason)
+            if use_cache:
+                self.update_cache(file_path, result)
+            return result
+        
+        is_behavioral, reason = self.check_behavioral_signature(file_path)
+        if is_behavioral:
+            result = (ThreatType.SUSPICIOUS, reason)
+            if use_cache:
+                self.update_cache(file_path, result)
+            return result
         
         is_suspicious, reason = self.check_suspicious_extension(file_path)
         if is_suspicious:
-            return ThreatType.SUSPICIOUS, reason
+            result = (ThreatType.SUSPICIOUS, reason)
+            if use_cache:
+                self.update_cache(file_path, result)
+            return result
         
         is_double, reason = self.check_double_extension(file_path)
         if is_double:
-            return ThreatType.SUSPICIOUS, reason
+            result = (ThreatType.SUSPICIOUS, reason)
+            if use_cache:
+                self.update_cache(file_path, result)
+            return result
         
         is_heuristic, reason = self.check_heuristic(file_path, max_size_mb)
         if is_heuristic:
-            return ThreatType.HEURISTIC, reason
+            result = (ThreatType.HEURISTIC, reason)
+            if use_cache:
+                self.update_cache(file_path, result)
+            return result
         
-        return None, ""
+        result = (None, "")
+        if use_cache:
+            self.update_cache(file_path, result)
+        return result

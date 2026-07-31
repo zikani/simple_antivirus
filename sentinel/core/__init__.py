@@ -12,9 +12,15 @@ from sentinel.core.models import (
 )
 from sentinel.core.modules import ModuleManager
 from sentinel.core.quarantine import QuarantineManager
+from sentinel.core.realtime import RealTimeProtection
+from sentinel.core.scheduler import ScanScheduler, ScheduleFrequency, ScheduledScan
 from sentinel.core.scanner import ScanEngine
 from sentinel.core.settings import SettingsStore
-from sentinel.core.signatures import SignatureChecker, SignatureDB
+from sentinel.core.signature_db import SignatureDatabase
+from sentinel.core.signatures import SignatureChecker
+
+# Legacy alias for backwards compatibility
+SignatureDB = SignatureDatabase
 
 __all__ = [
     "MODULE_DEFINITIONS",
@@ -29,8 +35,13 @@ __all__ = [
     "ThreatType",
     "ModuleManager",
     "QuarantineManager",
+    "RealTimeProtection",
+    "ScanScheduler",
+    "ScheduleFrequency",
+    "ScheduledScan",
     "ScanEngine",
     "SettingsStore",
     "SignatureChecker",
+    "SignatureDatabase",
     "SignatureDB",
 ]

@@ -1,0 +1,266 @@
+"""Real-time protection using file system monitoring."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from typing import Optional
+
+from PyQt5.QtCore import QObject, pyqtSignal
+from watchdog.events import FileSystemEventHandler, FileSystemEvent
+from watchdog.observers import Observer
+
+from sentinel.core.logger import ActivityLogger
+from sentinel.core.models import ThreatItem, ThreatType
+from sentinel.core.quarantine import QuarantineManager
+from sentinel.core.settings import SettingsStore
+from sentinel.core.signatures import SignatureChecker, SignatureDB
+from sentinel.utils.paths import quarantine_dir
+
+
+class RealTimeEventHandler(FileSystemEventHandler):
+    """Handler for file system events in real-time protection."""
+    
+    def __init__(self, protection_engine: "RealTimeProtection"):
+        super().__init__()
+        self.protection = protection_engine
+    
+    def on_created(self, event: FileSystemEvent) -> None:
+        """Handle file creation events."""
+        if not event.is_directory:
+            self.protection._handle_file_event(Path(event.src_path), "created")
+    
+    def on_modified(self, event: FileSystemEvent) -> None:
+        """Handle file modification events."""
+        if not event.is_directory:
+            self.protection._handle_file_event(Path(event.src_path), "modified")
+    
+    def on_moved(self, event: FileSystemEvent) -> None:
+        """Handle file move/rename events."""
+        if not event.is_directory:
+            self.protection._handle_file_event(Path(event.dest_path), "moved")
+
+
+class RealTimeProtection(QObject):
+    """Real-time protection engine using file system monitoring."""
+    
+    threat_detected = pyqtSignal(ThreatItem)
+    protection_status_changed = pyqtSignal(bool)  # enabled/disabled
+    
+    def __init__(
+        self,
+        settings: Optional[SettingsStore] = None,
+        logger: Optional[ActivityLogger] = None,
+        quarantine: Optional[QuarantineManager] = None,
+    ):
+        super().__init__()
+        self.settings = settings or SettingsStore()
+        self.logger = logger or ActivityLogger(None)
+        self.quarantine = quarantine or QuarantineManager(None)
+        
+        self.signature_db = SignatureDB()
+        self.signature_checker = SignatureChecker(self.signature_db)
+        
+        self._enabled = False
+        self._observer = Observer()
+        self._event_handler = RealTimeEventHandler(self)
+        self._watched_paths: set[Path] = set()
+        self._lock = threading.Lock()
+        self._scanned_files: set = set()  # Track recently scanned files to avoid duplicates
+    
+    def enable(self) -> bool:
+        """Enable real-time protection."""
+        if self._enabled:
+            return True
+        
+        try:
+            # Start observer
+            self._observer.start()
+            
+            # Watch common user directories
+            user_profile = Path.home()
+            watch_dirs = [
+                user_profile / "Downloads",
+                user_profile / "Desktop",
+                user_profile / "Documents",
+                user_profile / "AppData" / "Local" / "Temp",
+            ]
+            
+            for watch_dir in watch_dirs:
+                if watch_dir.exists():
+                    self._watch_directory(watch_dir)
+            
+            self._enabled = True
+            self.protection_status_changed.emit(True)
+            return True
+            
+        except Exception:
+            self._observer.stop()
+            return False
+    
+    def disable(self) -> bool:
+        """Disable real-time protection."""
+        if not self._enabled:
+            return True
+        
+        try:
+            self._observer.stop()
+            self._observer.join(timeout=5)
+            self._watched_paths.clear()
+            self._enabled = False
+            self.protection_status_changed.emit(False)
+            return True
+        except Exception:
+            return False
+    
+    def is_enabled(self) -> bool:
+        """Check if real-time protection is enabled."""
+        return self._enabled
+    
+    def _watch_directory(self, path: Path) -> bool:
+        """Watch a directory for file system events."""
+        try:
+            if path not in self._watched_paths:
+                self._observer.schedule(self._event_handler, str(path), recursive=True)
+                self._watched_paths.add(path)
+                return True
+        except Exception:
+            pass
+        return False
+    
+    def _unwatch_directory(self, path: Path) -> bool:
+        """Stop watching a directory."""
+        try:
+            if path in self._watched_paths:
+                # Watchdog doesn't have a direct unschedule by path, 
+                # so we'd need to track the watch objects
+                self._watched_paths.discard(path)
+                return True
+        except Exception:
+            pass
+        return False
+    
+    def add_watch_path(self, path: Path) -> bool:
+        """Add a directory to watch."""
+        if not self._enabled:
+            return False
+        
+        if path.exists() and path.is_dir():
+            return self._watch_directory(path)
+        return False
+    
+    def remove_watch_path(self, path: Path) -> bool:
+        """Remove a directory from watching."""
+        return self._unwatch_directory(path)
+    
+    def get_watched_paths(self) -> list[Path]:
+        """Get list of currently watched paths."""
+        return list(self._watched_paths)
+    
+    def _handle_file_event(self, file_path: Path, event_type: str) -> None:
+        """Handle a file system event."""
+        with self._lock:
+            # Skip quarantine directory
+            try:
+                if quarantine_dir() in file_path.parents:
+                    return
+            except Exception:
+                return
+            
+            # Skip if recently scanned (avoid duplicate scans)
+            file_key = (str(file_path), file_path.stat().st_mtime if file_path.exists() else 0)
+            if file_key in self._scanned_files:
+                return
+            
+            # Check if file should be scanned
+            if not self._should_scan_file(file_path):
+                return
+            
+            # Perform scan
+            threat = self._scan_file(file_path)
+            
+            # Mark as scanned
+            self._scanned_files.add(file_key)
+            
+            # Clean up old entries (keep last 1000)
+            if len(self._scanned_files) > 1000:
+                self._scanned_files = set(list(self._scanned_files)[500:])
+            
+            # Emit threat if found
+            if threat:
+                self.threat_detected.emit(threat)
+    
+    def _should_scan_file(self, file_path: Path) -> bool:
+        """Determine if a file should be scanned based on its type."""
+        if not file_path.exists():
+            return False
+        
+        # Check file extension
+        ext = file_path.suffix.lower()
+        high_priority_exts = [
+            ".exe", ".dll", ".sys", ".bat", ".cmd", ".ps1", 
+            ".vbs", ".js", ".jar", ".msi", ".scr", ".com"
+        ]
+        
+        if ext in high_priority_exts:
+            return True
+        
+        # Check file size (skip very large files)
+        try:
+            size_mb = file_path.stat().st_size / (1024 * 1024)
+            if size_mb > 50:  # Skip files larger than 50MB
+                return False
+        except Exception:
+            return False
+        
+        # Check if in excluded folders
+        excluded = self.settings.excluded_folders
+        str_path = str(file_path)
+        if any(excl in str_path for excl in excluded):
+            return False
+        
+        return True
+    
+    def _scan_file(self, file_path: Path) -> Optional[ThreatItem]:
+        """Scan a file for threats."""
+        try:
+            threat_type, reason = self.signature_checker.classify_threat(
+                file_path, 
+                max_size_mb=50,
+                use_cache=False  # Don't use cache for real-time scanning
+            )
+            
+            if threat_type:
+                threat = ThreatItem(
+                    path=str(file_path),
+                    threat_type=threat_type,
+                    reason=reason,
+                    severity="high" if threat_type == ThreatType.KNOWN else "medium",
+                )
+                
+                # Auto-quarantine if enabled
+                if self.settings.auto_quarantine and threat_type != ThreatType.TEST:
+                    self.quarantine.quarantine(file_path, threat_type.value, reason)
+                
+                return threat
+                
+        except Exception:
+            pass
+        
+        return None
+    
+    def scan_file_now(self, file_path: Path) -> Optional[ThreatItem]:
+        """Manually trigger a scan of a specific file."""
+        if not file_path.exists():
+            return None
+        
+        return self._scan_file(file_path)
+    
+    def get_statistics(self) -> dict:
+        """Get real-time protection statistics."""
+        return {
+            "enabled": self._enabled,
+            "watched_paths": len(self._watched_paths),
+            "watched_paths_list": [str(p) for p in self._watched_paths],
+            "recently_scanned": len(self._scanned_files),
+        }
