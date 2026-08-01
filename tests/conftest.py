@@ -1,14 +1,20 @@
 """Pytest configuration and fixtures."""
 
+import sys
 import tempfile
 from pathlib import Path
 from typing import Generator
 
 import pytest
+from PyQt5.QtWidgets import QApplication
 
 from sentinel.core.realtime import RealTimeProtection
 from sentinel.core.signature_db import SignatureDatabase
 from sentinel.core.signatures import SignatureChecker
+
+# Add project root to path
+project_root = Path(__file__).parent.parent
+sys.path.insert(0, str(project_root))
 
 
 @pytest.fixture
@@ -70,3 +76,54 @@ def clean_file(temp_file_dir: Path) -> Path:
     clean_path = temp_file_dir / "clean.txt"
     clean_path.write_text("This is a clean file.")
     return clean_file
+
+
+# UI fixtures
+@pytest.fixture(scope="session")
+def qapp():
+    """Create QApplication for UI tests."""
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    yield app
+    app.quit()
+
+
+@pytest.fixture
+def main_window(qapp):
+    """Create main window for UI tests."""
+    from sentinel.app import create_app
+    window = create_app()
+    window.show()
+    yield window
+    window.close()
+
+
+@pytest.fixture
+def scans_page(main_window):
+    """Get scans page from main window."""
+    # Navigate to scans page
+    main_window._navigate_to_page("scans")
+    # Get the scans page widget
+    scans_page = main_window.pages.get("scans")
+    yield scans_page
+
+
+@pytest.fixture
+def status_page(main_window):
+    """Get status page from main window."""
+    # Navigate to status page
+    main_window._navigate_to_page("status")
+    # Get the status page widget
+    status_page = main_window.pages.get("status")
+    yield status_page
+
+
+@pytest.fixture
+def settings_page(main_window):
+    """Get settings page from main window."""
+    # Navigate to settings page
+    main_window._navigate_to_page("settings")
+    # Get the settings page widget
+    settings_page = main_window.pages.get("settings")
+    yield settings_page

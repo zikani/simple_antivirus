@@ -245,6 +245,7 @@ class ScansPage(QWidget):
         return self.history_table
 
     def start_quick_scan(self):
+        print("[DEBUG] Starting quick scan")
         self._start_scan(ScanType.QUICK)
 
     def start_full_scan(self):
@@ -256,7 +257,9 @@ class ScansPage(QWidget):
             self._start_scan(ScanType.CUSTOM, custom_path=folder)
 
     def _start_scan(self, scan_type: ScanType, custom_path: str = None):
+        print(f"[DEBUG] _start_scan called: scan_type={scan_type}, custom_path={custom_path}")
         if self.scanning:
+            print("[DEBUG] Scan already in progress, returning")
             return
 
         self.scanning = True
@@ -270,6 +273,7 @@ class ScansPage(QWidget):
 
         self.main_window.logger.log_scan_started(scan_type.value)
 
+        print(f"[DEBUG] Creating ScanEngine...")
         self.scan_engine = ScanEngine(
             scan_type,
             custom_path=custom_path,
@@ -277,9 +281,12 @@ class ScansPage(QWidget):
             logger=self.main_window.logger,
             quarantine=self.main_window.quarantine,
         )
-        self.scan_engine.progress.connect(self._on_scan_progress)
-        self.scan_engine.threat_found.connect(self._on_threat_found)
-        self.scan_engine.finished.connect(self._on_scan_finished)
+        # Use queued connections for cross-thread signals
+        print(f"[DEBUG] Connecting signals...")
+        self.scan_engine.progress.connect(self._on_scan_progress, Qt.QueuedConnection)
+        self.scan_engine.threat_found.connect(self._on_threat_found, Qt.QueuedConnection)
+        self.scan_engine.finished.connect(self._on_scan_finished, Qt.QueuedConnection)
+        print(f"[DEBUG] Starting scan engine...")
         self.scan_engine.start()
 
     def stop_scan(self):
@@ -287,11 +294,13 @@ class ScansPage(QWidget):
             self.scan_engine.stop()
 
     def _on_scan_progress(self, pct, current_file):
+        print(f"[DEBUG] Scan progress: {pct}%, file: {current_file}")
         self.progress_bar.setValue(pct)
         self.progress_pct_lbl.setText(f"{pct}%")
         self.current_file_lbl.setText(current_file)
 
     def _on_threat_found(self, threat: ThreatItem):
+        print(f"[DEBUG] Threat found: {threat.path}, type: {threat.threat_type}")
         self.current_threats.append(threat)
         row = self.results_table.rowCount()
         self.results_table.insertRow(row)
@@ -302,6 +311,7 @@ class ScansPage(QWidget):
         self.results_table.setItem(row, 4, QTableWidgetItem(datetime.now().strftime("%Y-%m-%d %H:%M")))
 
     def _on_scan_finished(self, report):
+        print(f"[DEBUG] Scan finished: files_checked={report.files_checked}, threats_found={report.threats_found}")
         self.scanning = False
         self.progress_title.setText("Scan completed")
         self.stop_btn.setEnabled(False)
