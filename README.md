@@ -50,7 +50,7 @@ Configure auto-quarantine, exclusions, and update definitions.
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/sentinel-antivirus.git
+git clone https://github.com/zikani/simple_antivirus.git
 cd sentinel-antivirus
 
 # Install dependencies

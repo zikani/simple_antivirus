@@ -51,6 +51,14 @@ class Database:
                 key TEXT PRIMARY KEY,
                 value INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS performance_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cpu_percent REAL NOT NULL,
+                memory_percent REAL NOT NULL,
+                disk_percent REAL NOT NULL,
+                health_status TEXT NOT NULL,
+                timestamp TEXT NOT NULL
+            );
             """
         )
         self._conn.commit()
@@ -265,6 +273,46 @@ class Database:
             "files_checked": self._format_count(files),
             "avg_scan_time": avg,
         }
+
+    def add_performance_record(
+        self,
+        cpu_percent: float,
+        memory_percent: float,
+        disk_percent: float,
+        health_status: str,
+    ) -> int:
+        """Add a performance history record."""
+        cur = self._conn.cursor()
+        now = datetime.now()
+        cur.execute(
+            """
+            INSERT INTO performance_history
+            (cpu_percent, memory_percent, disk_percent, health_status, timestamp)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (cpu_percent, memory_percent, disk_percent, health_status, now.isoformat()),
+        )
+        self._conn.commit()
+        return cur.lastrowid
+
+    def get_performance_history(self, limit: int = 100) -> list[dict]:
+        """Get performance history records."""
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT * FROM performance_history ORDER BY id DESC LIMIT ?",
+            (limit,)
+        )
+        return [
+            {
+                "id": r["id"],
+                "cpu_percent": r["cpu_percent"],
+                "memory_percent": r["memory_percent"],
+                "disk_percent": r["disk_percent"],
+                "health_status": r["health_status"],
+                "timestamp": datetime.fromisoformat(r["timestamp"]),
+            }
+            for r in cur.fetchall()
+        ]
 
     @staticmethod
     def _format_count(n: int) -> str:
