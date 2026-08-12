@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (
     QMainWindow,
     QPushButton,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -78,6 +79,9 @@ class MainWindow(QMainWindow):
         
         self.scan_engine: ScanEngine | None = None
         self.sidebar_collapsed = False
+        
+        # System tray setup
+        self._setup_system_tray()
 
         root = QWidget()
         root.setObjectName("root")
@@ -94,6 +98,9 @@ class MainWindow(QMainWindow):
 
         self.pages = {}
         self._init_pages()
+        
+        # Handle close event to minimize to tray
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowCloseButtonHint)
 
     def _build_sidebar(self):
         sidebar = QFrame()
@@ -278,5 +285,134 @@ class MainWindow(QMainWindow):
                 text += f" ({count})"
             btn.setText(text if not self.sidebar_collapsed else "")
 
+    def _setup_system_tray(self):
+        """Setup system tray icon and menu."""
+        self.tray_icon = QSystemTrayIcon(self)
+        
+        # Create tray icon
+        if get_icon:
+            tray_pixmap = get_icon("shield_check", "mint", 32).pixmap(32, 32)
+            tray_icon = QIcon(tray_pixmap)
+        else:
+            # Fallback to simple icon
+            tray_icon = self.style().standardIcon(self.style().SP_ComputerIcon)
+        
+        self.tray_icon.setIcon(tray_icon)
+        
+        # Create context menu
+        tray_menu = self._build_tray_menu()
+        self.tray_icon.setContextMenu(tray_menu)
+        
+        # Handle tray icon activation
+        self.tray_icon.activated.connect(self._on_tray_activated)
+        
+        # Show tray icon
+        self.tray_icon.show()
+        
+        # Show tooltip
+        self.tray_icon.setToolTip("Sentinel Antivirus - Protected")
+    
+    def _build_tray_menu(self):
+        """Build system tray context menu."""
+        from PyQt5.QtWidgets import QMenu, QAction
+        
+        menu = QMenu()
+        
+        # Show/Hide window
+        self.show_action = QAction("Show Sentinel", self)
+        self.show_action.triggered.connect(self._show_window)
+        menu.addAction(self.show_action)
+        
+        menu.addSeparator()
+        
+        # Quick scan
+        quick_scan_action = QAction("Quick Scan", self)
+        quick_scan_action.triggered.connect(self._tray_quick_scan)
+        menu.addAction(quick_scan_action)
+        
+        menu.addSeparator()
+        
+        # Protection status
+        self.protection_action = QAction("Protection: ON", self)
+        self.protection_action.setCheckable(True)
+        self.protection_action.setChecked(True)
+        self.protection_action.triggered.connect(self._toggle_protection)
+        menu.addAction(self.protection_action)
+        
+        menu.addSeparator()
+        
+        # Quit
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self._quit_application)
+        menu.addAction(quit_action)
+        
+        return menu
+    
+    def _on_tray_activated(self, reason):
+        """Handle tray icon activation."""
+        if reason == QSystemTrayIcon.Trigger:
+            # Single click - toggle window visibility
+            if self.isVisible():
+                self.hide()
+                self.show_action.setText("Show Sentinel")
+            else:
+                self._show_window()
+        elif reason == QSystemTrayIcon.DoubleClick:
+            # Double click - always show
+            self._show_window()
+    
+    def _show_window(self):
+        """Show the main window."""
+        self.showNormal()
+        self.activateWindow()
+        self.raise_()
+        self.show_action.setText("Hide Sentinel")
+    
+    def _hide_window(self):
+        """Hide the main window."""
+        self.hide()
+        self.show_action.setText("Show Sentinel")
+    
+    def _tray_quick_scan(self):
+        """Start quick scan from tray."""
+        self._navigate_to("status")
+        self._show_window()
+        # Trigger quick scan on status page
+        status_page = self.pages.get("status")
+        if status_page and hasattr(status_page, '_start_quick_scan'):
+            status_page._start_quick_scan()
+    
+    def _toggle_protection(self, enabled):
+        """Toggle protection modules."""
+        if enabled:
+            self.protection_action.setText("Protection: ON")
+            self.tray_icon.setToolTip("Sentinel Antivirus - Protected")
+            # Enable all modules
+            for module_name in self.modules.modules:
+                self.modules.set_enabled(module_name, True)
+        else:
+            self.protection_action.setText("Protection: OFF")
+            self.tray_icon.setToolTip("Sentinel Antivirus - Unprotected")
+            # Disable all modules
+            for module_name in self.modules.modules:
+                self.modules.set_enabled(module_name, False)
+        
+        # Log the action
+        status = "enabled" if enabled else "disabled"
+        self.logger.log("INFO", f"Protection {status} from system tray")
+    
+    def _quit_application(self):
+        """Quit the application."""
+        self.tray_icon.hide()
+        self.close()
+    
+    def closeEvent(self, event):
+        """Handle close event - minimize to tray instead of closing."""
+        if self.tray_icon.isVisible():
+            self._hide_window()
+            event.ignore()
+        else:
+            event.accept()
+    
     def _update_quarantine_badge(self):
         self.update_quarantine_badge()
