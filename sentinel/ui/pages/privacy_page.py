@@ -1,60 +1,47 @@
-"""Privacy page - data protection and privacy tools."""
+"""Privacy page - dynamic security posture score, local preferences, and real trace cleanup."""
+
+from __future__ import annotations
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from sentinel.core.constants import (
-    AMBER,
-    BLUE,
-    CORAL,
-    FONT_DISPLAY,
-    MINT,
-    TEXT,
-    TEXT_DIM,
-    TEXT_FAINT,
-)
+from sentinel.core.constants import AMBER, CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM
+from sentinel.core.performance import PerformanceMonitor
+from sentinel.core.signature_db import SignatureDatabase
+from sentinel.ui.widgets.toggle_switch import ToggleSwitch
 
-# Import icon loader
-import sys
-from pathlib import Path
-ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
 
-# Color name mapping for icon loader
-HEX_TO_COLOR_NAME = {
-    "#1FE3A8": "mint",
-    "#4C8DFF": "blue", 
-    "#FFB238": "amber",
-    "#FF5266": "coral",
-    "#E7EDF5": "text",
-    "#8C9BB3": "dim",
-    "#5C6B82": "faint",
-    "#062017": "dark",
-    "#FFFFFF": "white",
-}
-
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
+def _clear_layout(lay):
+    while lay.count():
+        item = lay.takeAt(0)
+        w = item.widget()
+        if w is not None:
+            w.setParent(None)
+            w.deleteLater()
 
 
 class PrivacyPage(QWidget):
     def __init__(self, main_window):
         super().__init__()
         self.main_window = main_window
+        self.performance_monitor = PerformanceMonitor()
+        self.sig_db = SignatureDatabase()
+        self._trace_categories = {}
+        self._cleanup_checks: dict[str, QCheckBox] = {}
+        self._cleanup_size_labels: dict[str, QLabel] = {}
+        self.pref_toggles: dict[str, ToggleSwitch] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -70,319 +57,337 @@ class PrivacyPage(QWidget):
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
-        content_layout.addLayout(self._section_head("Privacy score", ""))
+        content_layout.addLayout(self._section_head("Security & privacy posture"))
         content_layout.addSpacing(12)
         content_layout.addWidget(self._build_privacy_score())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Data tracking", "Manage"))
+        content_layout.addLayout(self._section_head("Local privacy preferences"))
         content_layout.addSpacing(12)
-        content_layout.addWidget(self._build_tracking_controls())
+        content_layout.addWidget(self._build_privacy_controls())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Browser privacy", "Configure"))
-        content_layout.addSpacing(12)
-        content_layout.addWidget(self._build_browser_privacy())
-        content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Secure cleanup", ""))
+        content_layout.addLayout(self._section_head("Secure cleanup"))
         content_layout.addSpacing(12)
         content_layout.addWidget(self._build_secure_cleanup())
         content_layout.addStretch()
 
         layout.addWidget(scroll)
+        self.refresh_data()
 
     def _build_topbar(self):
         row = QHBoxLayout()
-        title = QLabel("Privacy")
+        title = QLabel("Privacy & Hardening")
         title.setObjectName("pageTitle")
         row.addWidget(title)
         row.addStretch()
+
+        refresh_btn = QPushButton("Recalculate")
+        refresh_btn.setProperty("class", "secondaryBtn")
+        refresh_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        refresh_btn.clicked.connect(self.refresh_data)
+        row.addWidget(refresh_btn)
         return row
 
-    def _section_head(self, title, link_text):
+    def _section_head(self, title):
         row = QHBoxLayout()
         lbl = QLabel(title)
         lbl.setObjectName("sectionHead")
         row.addWidget(lbl)
         row.addStretch()
-        if link_text:
-            link = QLabel(link_text)
-            link.setObjectName("sectionLink")
-            link.setCursor(QCursor(Qt.PointingHandCursor))
-            row.addWidget(link)
         return row
 
     def _build_privacy_score(self):
         card = QFrame()
-        card.setObjectName("privacyScoreCard")
+        card.setObjectName("statsCard")
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 24, 24, 24)
-        card_layout.setSpacing(16)
+        card_layout.setSpacing(14)
 
         header = QHBoxLayout()
         icon = QLabel("🔒")
-        icon.setStyleSheet(f"font-size: 32px; background: transparent;")
-        title = QLabel("Privacy Score")
-        title.setObjectName("cardTitle")
-        title.setStyleSheet(f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};")
-        
-        score_badge = QLabel("78/100")
-        score_badge.setObjectName("scoreBadge")
-        score_badge.setStyleSheet(f"""
-            background-color: {AMBER}33;
-            color: {AMBER};
-            border-radius: 12px;
-            padding: 6px 14px;
-            font-weight: 600;
-            font-size: 12px;
-        """)
+        icon.setStyleSheet("font-size: 28px; background: transparent;")
+        title = QLabel("Local Privacy & Hardening Score")
+        title.setStyleSheet(
+            f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};"
+        )
+
+        self.score_badge = QLabel("0/100")
+        self.score_badge.setObjectName("scoreBadge")
 
         header.addWidget(icon)
         header.addWidget(title)
         header.addStretch()
-        header.addWidget(score_badge)
+        header.addWidget(self.score_badge)
 
-        desc = QLabel("Your privacy protection is moderate. Enable additional features to improve your score.")
-        desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
-        desc.setWordWrap(True)
+        self.score_desc = QLabel("")
+        self.score_desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
+        self.score_desc.setWordWrap(True)
 
-        score_bar = QFrame()
-        score_bar.setObjectName("scoreBar")
-        score_bar.setFixedHeight(8)
-        score_bar.setStyleSheet(f"""
-            QFrame {{
-                background: {TEXT_FAINT}33;
-                border-radius: 4px;
-            }}
-        """)
-        score_bar_layout = QHBoxLayout(score_bar)
-        score_bar_layout.setContentsMargins(0, 0, 0, 0)
-        
-        score_fill = QFrame()
-        score_fill.setFixedWidth(int(score_bar.width() * 0.78) if score_bar.width() > 0 else 0)
-        score_fill.setStyleSheet(f"""
-            QFrame {{
-                background: {AMBER};
-                border-radius: 4px;
-            }}
-        """)
-        score_bar_layout.addWidget(score_fill)
-        score_bar_layout.addStretch()
+        self.score_bar = QProgressBar()
+        self.score_bar.setObjectName("scanBar")
+        self.score_bar.setTextVisible(False)
+        self.score_bar.setFixedHeight(8)
+        self.score_bar.setRange(0, 100)
 
-        recommendations = [
-            "Enable browser tracking protection",
-            "Clear browser cookies regularly",
-            "Use secure DNS",
-        ]
-
-        rec_layout = QVBoxLayout()
-        rec_layout.setSpacing(8)
-        for rec in recommendations:
-            rec_item = self._build_recommendation(rec)
-            rec_layout.addWidget(rec_item)
+        self.rec_layout = QVBoxLayout()
+        self.rec_layout.setSpacing(6)
 
         card_layout.addLayout(header)
-        card_layout.addWidget(desc)
-        card_layout.addSpacing(12)
-        card_layout.addWidget(score_bar)
-        card_layout.addSpacing(16)
-        card_layout.addLayout(rec_layout)
+        card_layout.addWidget(self.score_desc)
+        card_layout.addWidget(self.score_bar)
+        card_layout.addLayout(self.rec_layout)
 
         return card
 
-    def _build_recommendation(self, text):
-        widget = QWidget()
-        item = QHBoxLayout(widget)
-        item.setContentsMargins(0, 0, 0, 0)
-        item.setSpacing(8)
-        
-        bullet = QLabel("→")
-        bullet.setStyleSheet(f"color: {AMBER}; font-size: 14px;")
-        
-        lbl = QLabel(text)
-        lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
-        item.addWidget(bullet)
-        item.addWidget(lbl)
-        item.addStretch()
-        
-        return widget
-
-    def _build_tracking_controls(self):
+    def _build_privacy_controls(self):
         container = QFrame()
-        container.setObjectName("trackingContainer")
+        container.setObjectName("statsCard")
         layout = QVBoxLayout(container)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        tracking_items = [
-            ("Telemetry data collection", False, "Helps improve our services"),
-            ("Usage analytics", True, "Anonymous usage statistics"),
-            ("Crash reports", True, "Automatic error reporting"),
-            ("Location tracking", False, "For region-specific features"),
+        controls = [
+            (
+                "local_diagnostics",
+                "Local debug diagnostics",
+                "Keep local diagnostics off unless troubleshooting detections (off improves privacy)",
+            ),
+            (
+                "auto_quarantine",
+                "Auto-quarantine threats",
+                "Immediately isolate detected threats away from user folders",
+            ),
+            (
+                "scan_cache_enabled",
+                "Local clean-file scan cache",
+                "Store clean file mtime/size cache strictly in local process memory",
+            ),
+            (
+                "notifications",
+                "System tray threat notifications",
+                "Show local desktop notifications when real-time monitoring blocks a file",
+            ),
         ]
 
-        for name, is_enabled, desc in tracking_items:
-            tracking_item = self._build_tracking_item(name, is_enabled, desc)
-            layout.addWidget(tracking_item)
+        for key, name, desc in controls:
+            item = QFrame()
+            row = QHBoxLayout(item)
+            row.setContentsMargins(12, 10, 12, 10)
+            row.setSpacing(12)
+
+            text_col = QVBoxLayout()
+            text_col.setSpacing(3)
+            name_lbl = QLabel(name)
+            name_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
+            desc_lbl = QLabel(desc)
+            desc_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+            desc_lbl.setWordWrap(True)
+            text_col.addWidget(name_lbl)
+            text_col.addWidget(desc_lbl)
+
+            toggle = ToggleSwitch(checked=bool(getattr(self.main_window.settings, key)))
+            toggle.toggled.connect(lambda c, k=key: self._on_pref_toggled(k, c))
+            self.pref_toggles[key] = toggle
+
+            row.addLayout(text_col, 1)
+            row.addWidget(toggle)
+            layout.addWidget(item)
 
         return container
 
-    def _build_tracking_item(self, name, is_enabled, desc):
-        item = QFrame()
-        item.setObjectName("trackingItem")
-        layout = QHBoxLayout(item)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(12)
-
-        text_layout = QVBoxLayout()
-        text_layout.setSpacing(4)
-        name_lbl = QLabel(name)
-        name_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
-        desc_lbl = QLabel(desc)
-        desc_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
-        text_layout.addWidget(name_lbl)
-        text_layout.addWidget(desc_lbl)
-
-        toggle = QPushButton("On" if is_enabled else "Off")
-        toggle.setObjectName("trackingToggle")
-        toggle.setCursor(QCursor(Qt.PointingHandCursor))
-        toggle_color = MINT if is_enabled else TEXT_FAINT
-        toggle.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {toggle_color}22;
-                color: {toggle_color};
-                border: 1px solid {toggle_color};
-                border-radius: 6px;
-                padding: 6px 16px;
-                font-size: 11px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background-color: {toggle_color}33;
-            }}
-        """)
-
-        layout.addLayout(text_layout, 1)
-        layout.addWidget(toggle)
-
-        return item
-
-    def _build_browser_privacy(self):
-        container = QFrame()
-        container.setObjectName("browserContainer")
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
-
-        browser_features = [
-            ("Ad blocker", "Block intrusive advertisements", True),
-            ("Tracker blocker", "Prevent cross-site tracking", True),
-            ("Cookie manager", "Manage browser cookies", False),
-            ("HTTPS everywhere", "Force secure connections", True),
-            ("Fingerprint protection", "Prevent browser fingerprinting", False),
-        ]
-
-        for name, desc, is_enabled in browser_features:
-            feature_item = self._build_browser_feature(name, desc, is_enabled)
-            layout.addWidget(feature_item)
-
-        return container
-
-    def _build_browser_feature(self, name, desc, is_enabled):
-        item = QFrame()
-        item.setObjectName("browserFeature")
-        layout = QHBoxLayout(item)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(12)
-
-        checkbox = QLabel("☑" if is_enabled else "☐")
-        checkbox.setStyleSheet(f"font-size: 16px; color: {MINT if is_enabled else TEXT_FAINT};")
-
-        text_layout = QVBoxLayout()
-        text_layout.setSpacing(4)
-        name_lbl = QLabel(name)
-        name_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
-        desc_lbl = QLabel(desc)
-        desc_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
-        text_layout.addWidget(name_lbl)
-        text_layout.addWidget(desc_lbl)
-
-        status = QLabel("Active" if is_enabled else "Inactive")
-        status_color = MINT if is_enabled else TEXT_FAINT
-        status.setStyleSheet(f"color: {status_color}; font-size: 11px; font-weight: 600;")
-
-        layout.addWidget(checkbox)
-        layout.addLayout(text_layout, 1)
-        layout.addWidget(status)
-
-        return item
+    def _on_pref_toggled(self, key: str, checked: bool):
+        setattr(self.main_window.settings, key, checked)
+        self.main_window.logger.log("INFO", f"Updated privacy setting '{key}' to {checked}")
+        self._recalculate_score()
 
     def _build_secure_cleanup(self):
         container = QFrame()
-        container.setObjectName("cleanupContainer")
+        container.setObjectName("statsCard")
         layout = QVBoxLayout(container)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
 
-        cleanup_options = [
-            ("Browser history", "Chrome, Firefox, Edge", "🌐"),
-            ("Download history", "Clear download records", "📥"),
-            ("Form data", "Autofill and passwords", "📝"),
-            ("Cookies", "All browser cookies", "🍪"),
-            ("Cache", "Temporary browser files", "💾"),
+        options = [
+            ("browser_cache", "Browser Cache", "Local Chrome, Chromium, Edge & Firefox cache directories", "🌐"),
+            ("temp_files", "Temporary Files", "Local user and system temporary files", "📁"),
+            ("app_cache", "Application Cache", "User thumbnail, pip, and pytest cache directories", "💾"),
+            ("activity_logs", "Sentinel Activity Log", "Clear locally stored Sentinel SQLite activity history", "🗒️"),
         ]
 
-        for name, desc, icon in cleanup_options:
-            cleanup_item = self._build_cleanup_option(name, desc, icon)
-            layout.addWidget(cleanup_item)
+        for key, name, desc, icon in options:
+            item = QFrame()
+            row = QHBoxLayout(item)
+            row.setContentsMargins(12, 10, 12, 10)
+            row.setSpacing(12)
+
+            cb = QCheckBox()
+            cb.setChecked(key != "activity_logs")
+            self._cleanup_checks[key] = cb
+
+            icon_lbl = QLabel(icon)
+            icon_lbl.setStyleSheet("font-size: 20px; background: transparent;")
+
+            text_col = QVBoxLayout()
+            text_col.setSpacing(3)
+            name_lbl = QLabel(name)
+            name_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
+            desc_lbl = QLabel(desc)
+            desc_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+            text_col.addWidget(name_lbl)
+            text_col.addWidget(desc_lbl)
+
+            size_lbl = QLabel("Not scanned")
+            size_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-family: '{FONT_MONO}'; font-size: 11.5px;")
+            self._cleanup_size_labels[key] = size_lbl
+
+            row.addWidget(cb)
+            row.addWidget(icon_lbl)
+            row.addLayout(text_col, 1)
+            row.addWidget(size_lbl)
+            layout.addWidget(item)
+
+        btn_row = QHBoxLayout()
+        scan_btn = QPushButton("Scan Local Traces")
+        scan_btn.setProperty("class", "secondaryBtn")
+        scan_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        scan_btn.clicked.connect(self._scan_traces)
 
         clean_btn = QPushButton("Secure Cleanup")
         clean_btn.setObjectName("secureCleanBtn")
         clean_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        clean_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {CORAL};
-                color: white;
-                border: none;
-                border-radius: 8px;
-                padding: 12px;
-                font-weight: 600;
-                font-size: 14px;
-            }}
-            QPushButton:hover {{
-                background-color: #FF6B7D;
-            }}
-        """)
-        layout.addWidget(clean_btn)
+        clean_btn.setStyleSheet(
+            f"background-color: {CORAL}; color: white; border: none; border-radius: 8px;"
+            " padding: 11px 22px; font-weight: 600; font-size: 13.5px;"
+        )
+        clean_btn.clicked.connect(self._run_cleanup)
+
+        btn_row.addWidget(scan_btn)
+        btn_row.addStretch()
+        btn_row.addWidget(clean_btn)
+        layout.addLayout(btn_row)
 
         return container
 
-    def _build_cleanup_option(self, name, desc, icon):
-        item = QFrame()
-        item.setObjectName("cleanupOption")
-        layout = QHBoxLayout(item)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(12)
+    def refresh_data(self):
+        for key, toggle in self.pref_toggles.items():
+            toggle.blockSignals(True)
+            toggle.setChecked(bool(getattr(self.main_window.settings, key)))
+            toggle.blockSignals(False)
+        self._recalculate_score()
+        self._scan_traces()
 
-        icon_lbl = QLabel(icon)
-        icon_lbl.setStyleSheet(f"font-size: 24px; background: transparent;")
+    def _recalculate_score(self):
+        score = 0
+        recommendations = []
 
-        text_layout = QVBoxLayout()
-        text_layout.setSpacing(4)
-        name_lbl = QLabel(name)
-        name_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
-        desc_lbl = QLabel(desc)
-        desc_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
-        text_layout.addWidget(name_lbl)
-        text_layout.addWidget(desc_lbl)
+        if self.main_window.modules.get_module_state("file_shield"):
+            score += 25
+        else:
+            recommendations.append("Enable File System Shield for real-time file monitoring.")
 
-        checkbox = QLabel("☐")
-        checkbox.setStyleSheet(f"font-size: 16px; color: {TEXT_DIM};")
+        if self.main_window.settings.auto_quarantine:
+            score += 20
+        else:
+            recommendations.append("Enable Auto-quarantine so detected threats are isolated automatically.")
 
-        layout.addWidget(icon_lbl)
-        layout.addLayout(text_layout, 1)
-        layout.addWidget(checkbox)
+        if not self.main_window.settings.local_diagnostics:
+            score += 15
+        else:
+            recommendations.append("Disable local debug diagnostics when not troubleshooting.")
 
-        return item
+        if self.main_window.settings.scan_cache_enabled:
+            score += 10
+        else:
+            recommendations.append("Enable local clean-file scan cache for faster repeat scans.")
+
+        if self.main_window.quarantine.get_count() == 0:
+            score += 15
+        else:
+            recommendations.append("Review or permanently delete isolated items in Quarantine.")
+
+        sig_summary = self.sig_db.get_summary()
+        if sig_summary["total"] > 0:
+            score += 15
+        else:
+            recommendations.append("Reload virus definitions in Settings.")
+
+        color = MINT if score >= 80 else (AMBER if score >= 50 else CORAL)
+        label = "Strong" if score >= 80 else ("Moderate" if score >= 50 else "Needs Attention")
+
+        self.score_badge.setText(f"{score}/100 • {label}")
+        self.score_badge.setStyleSheet(
+            f"background-color: {color}33; color: {color}; border-radius: 12px;"
+            " padding: 6px 14px; font-weight: 600; font-size: 12px;"
+        )
+        self.score_bar.setValue(score)
+        self.score_desc.setText(
+            "Computed dynamically from active protection modules, quarantine state, "
+            "definitions, and local privacy settings."
+        )
+
+        _clear_layout(self.rec_layout)
+        if not recommendations:
+            ok_lbl = QLabel("✓ All recommended local privacy and hardening checks are satisfied.")
+            ok_lbl.setStyleSheet(f"color: {MINT}; font-size: 12px;")
+            self.rec_layout.addWidget(ok_lbl)
+        else:
+            for rec in recommendations:
+                row_w = QWidget()
+                rlay = QHBoxLayout(row_w)
+                rlay.setContentsMargins(0, 0, 0, 0)
+                rlay.setSpacing(8)
+                arrow = QLabel("→")
+                arrow.setStyleSheet(f"color: {AMBER}; font-size: 13px;")
+                txt = QLabel(rec)
+                txt.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+                rlay.addWidget(arrow)
+                rlay.addWidget(txt, 1)
+                self.rec_layout.addWidget(row_w)
+
+    def _scan_traces(self):
+        self._trace_categories = {
+            "browser_cache": self.performance_monitor._scan_browser_cache(),
+            "temp_files": self.performance_monitor._scan_temp_files(),
+            "app_cache": self.performance_monitor._scan_application_cache(),
+        }
+        for key, cat in self._trace_categories.items():
+            lbl = self._cleanup_size_labels[key]
+            if cat and cat.size_bytes > 0:
+                lbl.setText(
+                    f"{self.performance_monitor.format_size(cat.size_bytes)} ({cat.file_count} files)"
+                )
+            else:
+                lbl.setText("0 B (clean)")
+
+        log_count = len(self.main_window.logger.get_recent_logs(500))
+        self._cleanup_size_labels["activity_logs"].setText(f"{log_count} log entries")
+
+    def _run_cleanup(self):
+        categories_to_clean = []
+        for key in ("browser_cache", "temp_files", "app_cache"):
+            if self._cleanup_checks[key].isChecked() and self._trace_categories.get(key):
+                categories_to_clean.append(self._trace_categories[key])
+
+        cleaned_files = 0
+        if categories_to_clean:
+            cleaned_files = self.performance_monitor.clean_junk_files(categories_to_clean)
+
+        logs_cleared = False
+        if self._cleanup_checks["activity_logs"].isChecked():
+            self.main_window.db.clear_logs()
+            logs_cleared = True
+            status_page = self.main_window.pages.get("status")
+            if status_page and hasattr(status_page, "_refresh_log"):
+                status_page._refresh_log()
+
+        if cleaned_files > 0:
+            self.main_window.logger.log("OK", f"Secure cleanup removed {cleaned_files} local trace file(s)")
+
+        self._scan_traces()
+        self._recalculate_score()
+
+        QMessageBox.information(
+            self,
+            "Secure Cleanup Complete",
+            f"Removed {cleaned_files} trace file(s)."
+            + ("\nCleared local Sentinel activity logs." if logs_cleared else ""),
+        )

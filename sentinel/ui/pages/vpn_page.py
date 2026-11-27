@@ -1,61 +1,46 @@
-"""VPN page - secure browsing with encrypted connection."""
+"""Network & VPN Inspector page - live host interfaces, tunnel detection, DNS, and config inspection."""
 
+from __future__ import annotations
+
+import shutil
+import socket
+from pathlib import Path
+
+import psutil
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from sentinel.core.constants import (
-    AMBER,
-    BLUE,
-    CORAL,
-    FONT_DISPLAY,
-    MINT,
-    TEXT,
-    TEXT_DIM,
-    TEXT_FAINT,
-)
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM, TEXT_FAINT
 
-# Import icon loader
-import sys
-from pathlib import Path
-ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
+TUNNEL_PREFIXES = ("tun", "tap", "wg", "ppp", "utun", "nordlynx", "tailscale", "proton", "ipsec")
 
-# Color name mapping for icon loader
-HEX_TO_COLOR_NAME = {
-    "#1FE3A8": "mint",
-    "#4C8DFF": "blue", 
-    "#FFB238": "amber",
-    "#FF5266": "coral",
-    "#E7EDF5": "text",
-    "#8C9BB3": "dim",
-    "#5C6B82": "faint",
-    "#062017": "dark",
-    "#FFFFFF": "white",
-}
 
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
+def _fmt_bytes(num_bytes: int) -> str:
+    val = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0:
+            return f"{val:.1f} {unit}"
+        val /= 1024.0
+    return f"{val:.1f} PB"
 
 
 class VPNPage(QWidget):
     def __init__(self, main_window):
         super().__init__()
         self.main_window = main_window
-        self.connected = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -71,321 +56,264 @@ class VPNPage(QWidget):
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
-        content_layout.addLayout(self._section_head("Connection status", ""))
+        content_layout.addLayout(self._section_head("Tunnel & host network status"))
         content_layout.addSpacing(12)
         content_layout.addWidget(self._build_connection_card())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Server locations", "View all"))
+        content_layout.addLayout(self._section_head("Network interfaces"))
         content_layout.addSpacing(12)
-        content_layout.addWidget(self._build_server_list())
+        content_layout.addWidget(self._build_interfaces_table())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Connection stats", ""))
+        content_layout.addLayout(self._section_head("Local VPN tools & configuration"))
         content_layout.addSpacing(12)
-        content_layout.addWidget(self._build_connection_stats())
+        content_layout.addWidget(self._build_tools_card())
         content_layout.addStretch()
 
         layout.addWidget(scroll)
+        self.refresh_data()
 
     def _build_topbar(self):
         row = QHBoxLayout()
-        title = QLabel("VPN")
+        title = QLabel("Network & VPN Inspector")
         title.setObjectName("pageTitle")
         row.addWidget(title)
         row.addStretch()
+
+        refresh_btn = QPushButton("Refresh")
+        refresh_btn.setProperty("class", "secondaryBtn")
+        refresh_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        refresh_btn.clicked.connect(self.refresh_data)
+        row.addWidget(refresh_btn)
         return row
 
-    def _section_head(self, title, link_text):
+    def _section_head(self, title):
         row = QHBoxLayout()
         lbl = QLabel(title)
         lbl.setObjectName("sectionHead")
         row.addWidget(lbl)
         row.addStretch()
-        if link_text:
-            link = QLabel(link_text)
-            link.setObjectName("sectionLink")
-            link.setCursor(QCursor(Qt.PointingHandCursor))
-            row.addWidget(link)
         return row
 
     def _build_connection_card(self):
         card = QFrame()
-        card.setObjectName("vpnConnectionCard")
+        card.setObjectName("statsCard")
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 24, 24, 24)
-        card_layout.setSpacing(16)
+        card_layout.setSpacing(14)
 
         header = QHBoxLayout()
         icon = QLabel("🛡️")
-        icon.setStyleSheet(f"font-size: 32px; background: transparent;")
-        title = QLabel("VPN Connection")
-        title.setObjectName("cardTitle")
-        title.setStyleSheet(f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};")
-        
-        status_badge = QLabel("Disconnected")
-        status_badge.setObjectName("vpnStatusBadge")
-        status_badge.setStyleSheet(f"""
-            background-color: {TEXT_FAINT}33;
-            color: {TEXT_DIM};
-            border-radius: 12px;
-            padding: 6px 14px;
-            font-weight: 600;
-            font-size: 12px;
-        """)
+        icon.setStyleSheet("font-size: 28px; background: transparent;")
+        title = QLabel("VPN Tunnel Detection")
+        title.setStyleSheet(
+            f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};"
+        )
+
+        self.status_badge = QLabel("Checking...")
+        self.status_badge.setObjectName("vpnStatusBadge")
 
         header.addWidget(icon)
         header.addWidget(title)
         header.addStretch()
-        header.addWidget(status_badge)
+        header.addWidget(self.status_badge)
 
-        desc = QLabel("Connect to a VPN server to encrypt your internet traffic and protect your privacy.")
+        desc = QLabel(
+            "Inspects real host network adapters (tun/tap/wg/ppp/utun), DNS resolvers, "
+            "and interface byte counters via psutil."
+        )
         desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
         desc.setWordWrap(True)
 
-        current_server = QHBoxLayout()
-        current_server.setSpacing(12)
-        
-        server_icon = QLabel("🌐")
-        server_icon.setStyleSheet(f"font-size: 20px; background: transparent;")
-        
-        server_info = QVBoxLayout()
-        server_info.setSpacing(4)
-        server_label = QLabel("Not connected")
-        server_label.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 600;")
-        server_ip = QLabel("Your IP: 192.168.1.100")
-        server_ip.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
-        server_info.addWidget(server_label)
-        server_info.addWidget(server_ip)
-
-        current_server.addWidget(server_icon)
-        current_server.addLayout(server_info)
-        current_server.addStretch()
-
-        connect_btn = QPushButton("Connect")
-        connect_btn.setObjectName("vpnConnectBtn")
-        connect_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        connect_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {MINT};
-                color: #062017;
-                border: none;
-                border-radius: 8px;
-                padding: 12px 32px;
-                font-weight: 600;
-                font-size: 14px;
-            }}
-            QPushButton:hover {{
-                background-color: #3EF0BE;
-            }}
-        """)
-        connect_btn.clicked.connect(self._toggle_connection)
+        info_row = QHBoxLayout()
+        info_row.setSpacing(28)
+        self.tunnel_lbl = self._build_info("Tunnel Interface", "None detected", info_row)
+        self.ip_lbl = self._build_info("Primary Host IP", "Unknown", info_row)
+        self.dns_lbl = self._build_info("DNS Servers", "Unknown", info_row)
+        self.traffic_lbl = self._build_info("Total RX / TX", "0 B / 0 B", info_row)
+        info_row.addStretch()
 
         card_layout.addLayout(header)
         card_layout.addWidget(desc)
-        card_layout.addSpacing(16)
-        card_layout.addLayout(current_server)
-        card_layout.addSpacing(16)
-        card_layout.addWidget(connect_btn)
-
-        self.status_badge = status_badge
-        self.server_label = server_label
-        self.server_ip = server_ip
-        self.connect_btn = connect_btn
+        card_layout.addSpacing(8)
+        card_layout.addLayout(info_row)
 
         return card
 
-    def _toggle_connection(self):
-        self.connected = not self.connected
-        
-        if self.connected:
-            self.status_badge.setText("Connected")
-            self.status_badge.setStyleSheet(f"""
-                background-color: {MINT}33;
-                color: {MINT};
-                border-radius: 12px;
-                padding: 6px 14px;
-                font-weight: 600;
-                font-size: 12px;
-            """)
-            self.server_label.setText("United States - New York")
-            self.server_ip.setText("VPN IP: 45.33.32.156")
-            self.connect_btn.setText("Disconnect")
-            self.connect_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {CORAL};
-                    color: white;
-                    border: none;
-                    border-radius: 8px;
-                    padding: 12px 32px;
-                    font-weight: 600;
-                    font-size: 14px;
-                }}
-                QPushButton:hover {{
-                    background-color: #FF6B7D;
-                }}
-            """)
-        else:
-            self.status_badge.setText("Disconnected")
-            self.status_badge.setStyleSheet(f"""
-                background-color: {TEXT_FAINT}33;
-                color: {TEXT_DIM};
-                border-radius: 12px;
-                padding: 6px 14px;
-                font-weight: 600;
-                font-size: 12px;
-            """)
-            self.server_label.setText("Not connected")
-            self.server_ip.setText("Your IP: 192.168.1.100")
-            self.connect_btn.setText("Connect")
-            self.connect_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {MINT};
-                    color: #062017;
-                    border: none;
-                    border-radius: 8px;
-                    padding: 12px 32px;
-                    font-weight: 600;
-                    font-size: 14px;
-                }}
-                QPushButton:hover {{
-                    background-color: #3EF0BE;
-                }}
-            """)
-
-    def _build_server_list(self):
-        container = QFrame()
-        container.setObjectName("serverContainer")
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(8)
-
-        servers = [
-            ("United States", "New York", "🇺🇸", 45, MINT),
-            ("United Kingdom", "London", "🇬🇧", 89, MINT),
-            ("Germany", "Frankfurt", "🇩🇪", 67, MINT),
-            ("Japan", "Tokyo", "🇯🇵", 156, AMBER),
-            ("Australia", "Sydney", "🇦🇺", 234, CORAL),
-            ("Canada", "Toronto", "🇨🇦", 78, MINT),
-        ]
-
-        for country, city, flag, ping, color in servers:
-            server_item = self._build_server_item(country, city, flag, ping, color)
-            layout.addWidget(server_item)
-
-        return container
-
-    def _build_server_item(self, country, city, flag, ping, color):
-        item = QFrame()
-        item.setObjectName("serverItem")
-        layout = QHBoxLayout(item)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(12)
-
-        flag_lbl = QLabel(flag)
-        flag_lbl.setStyleSheet(f"font-size: 24px; background: transparent;")
-
-        location_layout = QVBoxLayout()
-        location_layout.setSpacing(4)
-        country_lbl = QLabel(country)
-        country_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
-        city_lbl = QLabel(city)
-        city_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
-        location_layout.addWidget(country_lbl)
-        location_layout.addWidget(city_lbl)
-
-        ping_lbl = QLabel(f"{ping}ms")
-        ping_lbl.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: 600;")
-
-        connect_btn = QPushButton("Connect")
-        connect_btn.setObjectName("serverConnectBtn")
-        connect_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        connect_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent;
-                color: {BLUE};
-                border: 1px solid {BLUE};
-                border-radius: 6px;
-                padding: 6px 16px;
-                font-size: 11px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background: {BLUE}11;
-            }}
-        """)
-
-        layout.addWidget(flag_lbl)
-        layout.addLayout(location_layout, 1)
-        layout.addWidget(ping_lbl)
-        layout.addWidget(connect_btn)
-
-        return item
-
-    def _build_connection_stats(self):
-        container = QFrame()
-        container.setObjectName("statsContainer")
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(16)
-
-        stats_row = QHBoxLayout()
-        stats_row.setSpacing(16)
-        
-        upload_stat = self._build_stat("Upload", "0 MB/s", TEXT_DIM)
-        download_stat = self._build_stat("Download", "0 MB/s", TEXT_DIM)
-        duration_stat = self._build_stat("Duration", "0:00:00", TEXT_DIM)
-        
-        stats_row.addWidget(upload_stat)
-        stats_row.addWidget(download_stat)
-        stats_row.addWidget(duration_stat)
-
-        protocol_info = QHBoxLayout()
-        protocol_info.setSpacing(24)
-        
-        protocol = self._build_info("Protocol", "OpenVPN")
-        encryption = self._build_info("Encryption", "AES-256")
-        dns = self._build_info("DNS", "Secure DNS")
-        
-        protocol_info.addLayout(protocol)
-        protocol_info.addLayout(encryption)
-        protocol_info.addLayout(dns)
-
-        layout.addLayout(stats_row)
-        layout.addLayout(protocol_info)
-
-        self.upload_stat = upload_stat
-        self.download_stat = download_stat
-        self.duration_stat = duration_stat
-
-        return container
-
-    def _build_stat(self, label, value, color):
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        
+    def _build_info(self, label, value, parent_row):
+        col = QVBoxLayout()
+        col.setSpacing(4)
         val_lbl = QLabel(value)
-        val_lbl.setStyleSheet(f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 20px; color: {color};")
-        
-        lbl_lbl = QLabel(label)
-        lbl_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
-        layout.addWidget(val_lbl)
-        layout.addWidget(lbl_lbl)
-        return widget
-
-    def _build_info(self, label, value):
-        layout = QVBoxLayout()
-        layout.setSpacing(4)
-        
-        val_lbl = QLabel(value)
-        val_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: 600;")
-        
+        val_lbl.setStyleSheet(
+            f"color: {TEXT}; font-family: '{FONT_MONO}'; font-size: 13px; font-weight: 600;"
+        )
         lbl_lbl = QLabel(label)
         lbl_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 11px;")
-        
-        layout.addWidget(val_lbl)
-        layout.addWidget(lbl_lbl)
-        return layout
+        col.addWidget(val_lbl)
+        col.addWidget(lbl_lbl)
+        parent_row.addLayout(col)
+        return val_lbl
+
+    def _build_interfaces_table(self):
+        self.if_table = QTableWidget()
+        self.if_table.setColumnCount(6)
+        self.if_table.setHorizontalHeaderLabels(
+            ["Interface", "Status", "IPv4 Address", "Type", "RX Bytes", "TX Bytes"]
+        )
+        self.if_table.verticalHeader().setVisible(False)
+        self.if_table.setAlternatingRowColors(True)
+        self.if_table.setMinimumHeight(210)
+        self.if_table.horizontalHeader().setStretchLastSection(True)
+        return self.if_table
+
+    def _build_tools_card(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+
+        self.cli_tools_lbl = QLabel("Scanning installed VPN clients...")
+        self.cli_tools_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12.5px;")
+        self.cli_tools_lbl.setWordWrap(True)
+        lay.addWidget(self.cli_tools_lbl)
+
+        btn_row = QHBoxLayout()
+        inspect_btn = QPushButton("Inspect .ovpn / WireGuard .conf Profile")
+        inspect_btn.setObjectName("scanBtn")
+        inspect_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        inspect_btn.clicked.connect(self._inspect_vpn_profile)
+        btn_row.addWidget(inspect_btn)
+        btn_row.addStretch()
+        lay.addLayout(btn_row)
+
+        return card
+
+    def _read_dns_servers(self) -> list[str]:
+        servers = []
+        resolv = Path("/etc/resolv.conf")
+        if resolv.exists():
+            try:
+                for line in resolv.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("nameserver"):
+                        parts = stripped.split()
+                        if len(parts) >= 2:
+                            servers.append(parts[1])
+            except OSError:
+                pass
+        return servers
+
+    def _inspect_vpn_profile(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select OpenVPN or WireGuard Profile",
+            "",
+            "VPN Profiles (*.ovpn *.conf);;All Files (*)",
+        )
+        if not file_path:
+            return
+        try:
+            text = Path(file_path).read_text(encoding="utf-8", errors="ignore")
+        except OSError as exc:
+            QMessageBox.warning(self, "Read Error", str(exc))
+            return
+
+        remotes = []
+        protocols = []
+        ciphers = []
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            low = line.lower()
+            if low.startswith("remote ") or low.startswith("endpoint"):
+                remotes.append(line)
+            elif low.startswith("proto "):
+                protocols.append(line.split(None, 1)[1])
+            elif low.startswith(("cipher ", "data-ciphers ")):
+                ciphers.append(line)
+
+        summary = [f"File: {Path(file_path).name}"]
+        summary.append(f"Endpoints: {', '.join(remotes) if remotes else 'None found'}")
+        if protocols:
+            summary.append(f"Protocol: {', '.join(protocols)}")
+        if ciphers:
+            summary.append(f"Cipher: {', '.join(ciphers)}")
+
+        QMessageBox.information(self, "VPN Profile Summary", "\n".join(summary))
+
+    def refresh_data(self):
+        addrs = psutil.net_if_addrs()
+        stats = psutil.net_if_stats()
+        io_counters = psutil.net_io_counters(pernic=True)
+
+        active_tunnels = []
+        primary_ip = "Unavailable"
+        total_rx = 0
+        total_tx = 0
+
+        self.if_table.setRowCount(0)
+        for iface in sorted(addrs.keys()):
+            iface_addrs = addrs[iface]
+            st = stats.get(iface)
+            is_up = bool(st and st.isup)
+            io = io_counters.get(iface)
+            rx = io.bytes_recv if io else 0
+            tx = io.bytes_sent if io else 0
+            total_rx += rx
+            total_tx += tx
+
+            ipv4 = "—"
+            for addr in iface_addrs:
+                if addr.family == socket.AF_INET:
+                    ipv4 = addr.address
+                    if is_up and not iface.startswith("lo") and primary_ip == "Unavailable":
+                        primary_ip = addr.address
+                    break
+
+            is_tunnel = iface.lower().startswith(TUNNEL_PREFIXES)
+            if is_tunnel and is_up:
+                active_tunnels.append(iface)
+
+            row = self.if_table.rowCount()
+            self.if_table.insertRow(row)
+            self.if_table.setItem(row, 0, QTableWidgetItem(iface))
+            self.if_table.setItem(row, 1, QTableWidgetItem("UP" if is_up else "DOWN"))
+            self.if_table.setItem(row, 2, QTableWidgetItem(ipv4))
+            self.if_table.setItem(row, 3, QTableWidgetItem("VPN / Tunnel" if is_tunnel else "Host Adapter"))
+            self.if_table.setItem(row, 4, QTableWidgetItem(_fmt_bytes(rx)))
+            self.if_table.setItem(row, 5, QTableWidgetItem(_fmt_bytes(tx)))
+
+        if active_tunnels:
+            self.status_badge.setText(f"Tunnel Active ({active_tunnels[0]})")
+            self.status_badge.setStyleSheet(
+                f"background-color: {MINT}33; color: {MINT}; border-radius: 12px;"
+                " padding: 6px 14px; font-weight: 600; font-size: 12px;"
+            )
+            self.tunnel_lbl.setText(", ".join(active_tunnels))
+        else:
+            self.status_badge.setText("No Active VPN Tunnel")
+            self.status_badge.setStyleSheet(
+                f"background-color: {TEXT_FAINT}33; color: {TEXT_DIM}; border-radius: 12px;"
+                " padding: 6px 14px; font-weight: 600; font-size: 12px;"
+            )
+            self.tunnel_lbl.setText("None active")
+
+        self.ip_lbl.setText(primary_ip)
+        dns = self._read_dns_servers()
+        self.dns_lbl.setText(", ".join(dns[:2]) if dns else "System managed")
+        self.traffic_lbl.setText(f"{_fmt_bytes(total_rx)} / {_fmt_bytes(total_tx)}")
+
+        found_tools = [
+            tool for tool in ("wg", "openvpn", "nmcli", "tailscale") if shutil.which(tool)
+        ]
+        if found_tools:
+            self.cli_tools_lbl.setText(
+                f"Detected local VPN CLI tools: {', '.join(found_tools)}. "
+                "Tunnel connections managed via your system VPN client will appear above."
+            )
+        else:
+            self.cli_tools_lbl.setText(
+                "No standalone VPN CLI binaries (wg, openvpn, nmcli, tailscale) detected in PATH. "
+                "Install WireGuard or OpenVPN to establish system tunnels."
+            )

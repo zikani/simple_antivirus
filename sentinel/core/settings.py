@@ -69,6 +69,24 @@ class SettingsStore:
         self.save()
 
     @property
+    def scan_cache_enabled(self) -> bool:
+        return bool(self._data.get("scan_cache_enabled", True))
+
+    @scan_cache_enabled.setter
+    def scan_cache_enabled(self, value: bool) -> None:
+        self._data["scan_cache_enabled"] = value
+        self.save()
+
+    @property
+    def local_diagnostics(self) -> bool:
+        return bool(self._data.get("local_diagnostics", False))
+
+    @local_diagnostics.setter
+    def local_diagnostics(self, value: bool) -> None:
+        self._data["local_diagnostics"] = value
+        self.save()
+
+    @property
     def max_file_size_mb(self) -> int:
         return int(self._data.get("max_file_size_mb", 100))
 

@@ -1,9 +1,14 @@
 """Status page - main dashboard with scan controls and activity log."""
 
-from datetime import datetime
-from PyQt5.QtCore import Qt, QTimer, QSize
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+from PyQt5.QtCore import Qt, QSize, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -20,41 +25,23 @@ from PyQt5.QtWidgets import (
 from sentinel.core import ScanEngine, ScanType, ThreatItem
 from sentinel.core.constants import (
     AMBER,
-    AMBER_DIM,
     BLUE,
-    BLUE_DIM,
     CORAL,
-    CORAL_DIM,
+    EICAR_STRING,
     FONT_DISPLAY,
     FONT_MONO,
-    LINE,
     MINT,
     MINT_DIM,
     TEXT,
     TEXT_DIM,
-    TEXT_FAINT,
 )
 from sentinel.core.models import LogEntry
-from sentinel.ui.widgets.common import ModuleCard, QuickCard, hline
+from sentinel.core.signature_db import SignatureDatabase
+from sentinel.ui.widgets.common import LogRow, ModuleCard, QuickCard, hline
+from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
 from sentinel.ui.widgets.status_ring import StatusRing
 
-# Import icon loader
-import sys
-from pathlib import Path
 ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
-
-# Color name mapping for icon loader
-HEX_TO_COLOR_NAME = {
-    "#1FE3A8": "mint",
-    "#4C8DFF": "blue", 
-    "#FFB238": "amber",
-    "#FF5266": "coral",
-    "#E7EDF5": "text",
-    "#8C9BB3": "dim",
-    "#5C6B82": "faint",
-    "#062017": "dark",
-    "#FFFFFF": "white",
-}
 
 if ASSETS_DIR.exists():
     sys.path.insert(0, str(ASSETS_DIR))
@@ -67,11 +54,16 @@ else:
 
 
 class StatusPage(QWidget):
+    log_received = pyqtSignal(object)
+
     def __init__(self, main_window):
         super().__init__()
         self.main_window = main_window
         self.scanning = False
         self.scan_engine = None
+        self.sig_db = SignatureDatabase()
+
+        self.log_received.connect(self._on_log_added_ui, Qt.QueuedConnection)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -91,7 +83,9 @@ class StatusPage(QWidget):
         content_layout.addSpacing(20)
         content_layout.addLayout(self._build_quick_row())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Protection modules", "Manage all"))
+        content_layout.addLayout(
+            self._section_head("Protection modules", "Toggle all", on_link_click=self._toggle_all_modules)
+        )
         content_layout.addSpacing(12)
         content_layout.addLayout(self._build_modules_grid())
         content_layout.addSpacing(22)
@@ -101,9 +95,10 @@ class StatusPage(QWidget):
         layout.addWidget(scroll)
 
         self._refresh_modules()
+        self._update_protection_state()
         self._refresh_stats()
         self._refresh_log()
-        
+
         self.main_window.logger.add_callback(self._on_log_added)
 
     def _build_topbar(self):
@@ -116,27 +111,25 @@ class StatusPage(QWidget):
         bell = QPushButton()
         bell.setProperty("class", "iconBtn")
         bell.setFixedSize(40, 40)
+        bell.setToolTip("Recent Alerts & Activity")
         bell.setCursor(QCursor(Qt.PointingHandCursor))
         if get_icon:
             bell.setIcon(get_icon("bell", "dim", 24))
             bell.setIconSize(QSize(24, 24))
+        bell.clicked.connect(self._open_alerts_dialog)
 
         help_btn = QPushButton()
         help_btn.setProperty("class", "iconBtn")
         help_btn.setFixedSize(40, 40)
+        help_btn.setToolTip("About Sentinel & Detection Testing")
         help_btn.setCursor(QCursor(Qt.PointingHandCursor))
         if get_icon:
             help_btn.setIcon(get_icon("help_circle", "dim", 24))
             help_btn.setIconSize(QSize(24, 24))
-
-        avatar = QLabel("JM")
-        avatar.setObjectName("avatar")
-        avatar.setFixedSize(36, 36)
-        avatar.setAlignment(Qt.AlignCenter)
+        help_btn.clicked.connect(self._open_help_dialog)
 
         row.addWidget(bell)
         row.addWidget(help_btn)
-        row.addWidget(avatar)
         return row
 
     def _build_hero(self):
@@ -151,27 +144,30 @@ class StatusPage(QWidget):
 
         mid = QVBoxLayout()
         mid.setSpacing(6)
-        eyebrow = QLabel("●  REAL-TIME SHIELD ACTIVE")
-        eyebrow.setObjectName("heroEyebrow")
-        title = QLabel("Your device is secure")
-        title.setObjectName("heroTitle")
-        desc = QLabel(
-            "All protection modules are running. Sentinel is watching files, web\n"
-            "traffic, and email in the background — no action needed right now."
+        self.hero_eyebrow = QLabel("●  REAL-TIME SHIELD ACTIVE")
+        self.hero_eyebrow.setObjectName("heroEyebrow")
+        self.hero_title = QLabel("Your device is protected")
+        self.hero_title.setObjectName("heroTitle")
+        self.hero_desc = QLabel(
+            "Local protection modules are running. Sentinel monitors files and local "
+            "activity in the background."
         )
-        desc.setObjectName("heroDesc")
-        mid.addWidget(eyebrow)
-        mid.addWidget(title)
+        self.hero_desc.setObjectName("heroDesc")
+        self.hero_desc.setWordWrap(True)
+        mid.addWidget(self.hero_eyebrow)
+        mid.addWidget(self.hero_title)
         mid.addSpacing(4)
-        mid.addWidget(desc)
+        mid.addWidget(self.hero_desc)
         mid.addSpacing(14)
 
         meta_row = QHBoxLayout()
         meta_row.setSpacing(28)
         self.last_scan_lbl = self._meta_block("LAST SCAN", "Never")
+        self.files_checked_lbl = self._meta_block("FILES CHECKED", "0")
+        self.definitions_lbl = self._meta_block("DEFINITIONS", self.sig_db.version)
         meta_row.addLayout(self.last_scan_lbl[0])
-        meta_row.addLayout(self._meta_block("FILES CHECKED", "0")[0])
-        meta_row.addLayout(self._meta_block("DEFINITIONS", self.main_window.db.get_stat("threats_blocked"))[0])
+        meta_row.addLayout(self.files_checked_lbl[0])
+        meta_row.addLayout(self.definitions_lbl[0])
         meta_row.addStretch()
         mid.addLayout(meta_row)
         mid.addStretch()
@@ -190,6 +186,7 @@ class StatusPage(QWidget):
         schedule_btn = QPushButton("Schedule scan")
         schedule_btn.setObjectName("scheduleBtn")
         schedule_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        schedule_btn.clicked.connect(self._open_schedule_dialog)
 
         actions.addWidget(self.scan_btn)
         actions.addWidget(schedule_btn)
@@ -235,32 +232,68 @@ class StatusPage(QWidget):
     def _build_quick_row(self):
         row = QHBoxLayout()
         row.setSpacing(14)
-        row.addWidget(QuickCard("wifi", "rgba(76,141,255,34)", BLUE, "Wi-Fi Inspector",
-                                 "Check your network for open ports and weak passwords."))
-        row.addWidget(QuickCard("refresh_sync", MINT_DIM, MINT, "Software Updater",
-                                 "3 apps have security patches waiting to install."))
-        row.addWidget(QuickCard("behavior_shield", "rgba(255,178,56,34)", AMBER, "Performance",
-                                 "Clear junk files and speed up startup."))
-        row.addWidget(QuickCard("virus", "rgba(255,82,102,34)", CORAL, "Quarantine",
-                                 f"{self.main_window.quarantine.get_count()} items isolated and waiting for review."))
+
+        summary = self.sig_db.get_summary()
+
+        self.network_card = QuickCard(
+            "wifi",
+            "rgba(76,141,255,34)",
+            BLUE,
+            "Network Inspector",
+            "Inspect live local sockets and configure firewall monitoring rules.",
+            on_click=lambda: self.main_window._navigate_to("firewall"),
+        )
+        self.definitions_card = QuickCard(
+            "refresh_sync",
+            MINT_DIM,
+            MINT,
+            "Virus Definitions",
+            f"Build {summary['version']} active ({summary['total']} hashes, rules & signatures).",
+            on_click=lambda: self.main_window._navigate_to("settings"),
+        )
+        self.performance_card = QuickCard(
+            "behavior_shield",
+            "rgba(255,178,56,34)",
+            AMBER,
+            "Performance",
+            "Inspect CPU/RAM health, startup apps, and clean local caches.",
+            on_click=lambda: self.main_window._navigate_to("performance"),
+        )
+        self.quarantine_card = QuickCard(
+            "virus",
+            "rgba(255,82,102,34)",
+            CORAL,
+            "Quarantine",
+            f"{self.main_window.quarantine.get_count()} item(s) isolated and waiting for review.",
+            on_click=lambda: self.main_window._navigate_to("quarantine"),
+        )
+
+        row.addWidget(self.network_card)
+        row.addWidget(self.definitions_card)
+        row.addWidget(self.performance_card)
+        row.addWidget(self.quarantine_card)
         return row
 
-    def _section_head(self, title, link_text):
+    def _section_head(self, title, link_text, on_link_click=None):
         row = QHBoxLayout()
         lbl = QLabel(title)
         lbl.setObjectName("sectionHead")
-        link = QLabel(link_text)
-        link.setObjectName("sectionLink")
         row.addWidget(lbl)
         row.addStretch()
-        row.addWidget(link)
+        if link_text:
+            link = QLabel(link_text)
+            link.setObjectName("sectionLink")
+            if on_link_click:
+                link.setCursor(QCursor(Qt.PointingHandCursor))
+                link.mousePressEvent = lambda _e: on_link_click()
+            row.addWidget(link)
         return row
 
     def _build_modules_grid(self):
         grid = QGridLayout()
         grid.setSpacing(14)
         self.module_cards = {}
-        
+
         icon_mapping = {
             "file_shield": "file_shield",
             "web_shield": "web_shield",
@@ -269,15 +302,19 @@ class StatusPage(QWidget):
             "ransomware_shield": "shield_alert",
             "behavior_shield": "behavior_shield",
         }
-        for key, name, desc, default, premium in self.main_window.modules.get_module_definitions():
+        defs = list(self.main_window.modules.get_module_definitions())
+        for idx, (key, name, desc, default, premium) in enumerate(defs):
             checked = self.main_window.modules.get_module_state(key)
             icon_name = icon_mapping.get(key, "shield_check")
             card = ModuleCard(
-                icon_name, name, desc, checked=checked, premium=premium,
-                on_toggle=lambda c, k=key: self._on_module_toggle(k, c)
+                icon_name,
+                name,
+                desc,
+                checked=checked,
+                premium=False,
+                on_toggle=lambda c, k=key: self._on_module_toggle(k, c),
             )
             self.module_cards[key] = card
-            idx = list(self.main_window.modules.get_module_definitions()).index((key, name, desc, default, premium))
             grid.addWidget(card, idx // 3, idx % 3)
         return grid
 
@@ -311,7 +348,9 @@ class StatusPage(QWidget):
             l = QLabel(label)
             l.setProperty("class", "statLabel")
             v = QLabel("0")
-            v.setStyleSheet(f"font-family: '{FONT_MONO}'; font-size: 15px; font-weight: 600; color: {color};")
+            v.setStyleSheet(
+                f"font-family: '{FONT_MONO}'; font-size: 15px; font-weight: 600; color: {color};"
+            )
             srow.addWidget(l)
             srow.addStretch()
             srow.addWidget(v)
@@ -340,9 +379,79 @@ class StatusPage(QWidget):
 
     def _on_module_toggle(self, key, checked):
         self.main_window.modules.set_module_state(key, checked)
+        if key == "file_shield" and hasattr(self.main_window, "realtime"):
+            if checked:
+                self.main_window.realtime.enable()
+            else:
+                self.main_window.realtime.disable()
         self.main_window.logger.log_module_toggled(
             self.main_window.modules.get_module_display_name(key), checked
         )
+        self._update_protection_state()
+        if hasattr(self.main_window, "_sync_tray_protection_state"):
+            self.main_window._sync_tray_protection_state()
+
+    def _toggle_all_modules(self):
+        defs = self.main_window.modules.get_module_definitions()
+        enable_all = self.main_window.modules.get_active_count() < self.main_window.modules.get_total_count()
+        for key, *_ in defs:
+            self.main_window.modules.set_module_state(key, enable_all)
+        if hasattr(self.main_window, "realtime"):
+            if enable_all:
+                self.main_window.realtime.enable()
+            else:
+                self.main_window.realtime.disable()
+        self._refresh_modules()
+        self._update_protection_state()
+        if hasattr(self.main_window, "_sync_tray_protection_state"):
+            self.main_window._sync_tray_protection_state()
+        self.main_window.logger.log(
+            "INFO", f"All protection modules {'enabled' if enable_all else 'disabled'}"
+        )
+
+    def _update_protection_state(self):
+        active = self.main_window.modules.get_active_count()
+        total = self.main_window.modules.get_total_count()
+        realtime_on = self.main_window.realtime.is_enabled() if hasattr(self.main_window, "realtime") else False
+
+        if active == total and total > 0:
+            self.hero_eyebrow.setText(
+                "●  REAL-TIME SHIELD ACTIVE" if realtime_on else "●  MODULES ACTIVE"
+            )
+            self.hero_eyebrow.setStyleSheet(f"color: {MINT};")
+            self.hero_title.setText("Your device is protected")
+            self.hero_desc.setText(
+                f"All {total} protection modules are enabled. Sentinel monitors local files "
+                "and scan targets without feature restrictions."
+            )
+            if not self.scanning:
+                self.ring.set_color(MINT)
+                self.ring.status_lbl.setText("Protected")
+                self.ring.sub_lbl.setText(f"{active}/{total} modules active")
+        elif active > 0:
+            self.hero_eyebrow.setText("●  PARTIAL PROTECTION")
+            self.hero_eyebrow.setStyleSheet(f"color: {AMBER};")
+            self.hero_title.setText("Some modules are turned off")
+            self.hero_desc.setText(
+                f"{active} of {total} protection modules are active. Enable remaining modules "
+                "below for full coverage."
+            )
+            if not self.scanning:
+                self.ring.set_color(AMBER)
+                self.ring.status_lbl.setText("Partial")
+                self.ring.sub_lbl.setText(f"{active}/{total} modules active")
+        else:
+            self.hero_eyebrow.setText("●  PROTECTION DISABLED")
+            self.hero_eyebrow.setStyleSheet(f"color: {CORAL};")
+            self.hero_title.setText("Protection is turned off")
+            self.hero_desc.setText(
+                "All protection modules are disabled. Turn on File System Shield or toggle "
+                "all modules below."
+            )
+            if not self.scanning:
+                self.ring.set_color(CORAL)
+                self.ring.status_lbl.setText("Paused")
+                self.ring.sub_lbl.setText("0 modules active")
 
     def _refresh_modules(self):
         for key, card in self.module_cards.items():
@@ -358,6 +467,24 @@ class StatusPage(QWidget):
         last_scan = self.main_window.db.get_last_scan_display()
         self.last_scan_lbl[1].setText(last_scan)
 
+        total_checked = self.main_window.db.get_stat("files_checked_total")
+        self.files_checked_lbl[1].setText(f"{total_checked:,}")
+
+        summary = self.sig_db.get_summary()
+        self.definitions_lbl[1].setText(str(summary["version"]))
+
+        # Update quick card descriptions dynamically
+        def_desc = self.definitions_card.findChildren(QLabel)
+        for lbl in def_desc:
+            if lbl.property("class") == "quickDesc":
+                lbl.setText(
+                    f"Build {summary['version']} active ({summary['total']} hashes, rules & signatures)."
+                )
+        q_count = self.main_window.quarantine.get_count()
+        for lbl in self.quarantine_card.findChildren(QLabel):
+            if lbl.property("class") == "quickDesc":
+                lbl.setText(f"{q_count} item(s) isolated and waiting for review.")
+
     def _refresh_log(self):
         self.log_list.clear()
         logs = self.main_window.logger.get_recent_logs(50)
@@ -365,7 +492,6 @@ class StatusPage(QWidget):
             self._add_log_row(log)
 
     def _add_log_row(self, log: LogEntry, top=False):
-        from sentinel.ui.widgets.common import LogRow
         item = QListWidgetItem()
         widget = LogRow(log.time_str, log.tag, log.message)
         item.setSizeHint(widget.sizeHint())
@@ -376,12 +502,122 @@ class StatusPage(QWidget):
         self.log_list.setItemWidget(item, widget)
 
     def _on_log_added(self, log: LogEntry):
+        # Thread-safe marshal onto GUI thread
+        self.log_received.emit(log)
+
+    def _on_log_added_ui(self, log: LogEntry):
         self._add_log_row(log, top=True)
+
+    def _open_schedule_dialog(self):
+        dlg = ScheduleScanDialog(
+            self.main_window.scheduler,
+            parent=self,
+            on_changed=self._on_schedules_changed,
+        )
+        dlg.exec_()
+
+    def _on_schedules_changed(self):
+        scans_page = self.main_window.pages.get("scans")
+        if scans_page and hasattr(scans_page, "_refresh_schedules"):
+            scans_page._refresh_schedules()
+
+    def _open_alerts_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Recent Activity & Alerts")
+        dlg.setMinimumSize(540, 400)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+
+        head = QLabel("Recent Security Events")
+        head.setObjectName("sectionHead")
+        lay.addWidget(head)
+
+        events = QListWidget()
+        events.setObjectName("logList")
+        for log in self.main_window.logger.get_recent_logs(100):
+            events.addItem(f"[{log.time_str}] [{log.tag}] {log.message}")
+        if events.count() == 0:
+            events.addItem("No recorded activity yet. Run a scan to generate live events.")
+        lay.addWidget(events, 1)
+
+        btn_row = QHBoxLayout()
+        clear_btn = QPushButton("Clear Logs")
+        clear_btn.setProperty("class", "secondaryBtn")
+        clear_btn.setCursor(QCursor(Qt.PointingHandCursor))
+
+        def clear_all():
+            self.main_window.db.clear_logs()
+            self._refresh_log()
+            events.clear()
+            events.addItem("Activity log cleared.")
+
+        clear_btn.clicked.connect(clear_all)
+        btn_row.addWidget(clear_btn)
+        btn_row.addStretch()
+
+        close_btn = QPushButton("Close")
+        close_btn.setObjectName("scanBtn")
+        close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        close_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+        dlg.exec_()
+
+    def _open_help_dialog(self):
+        summary = self.sig_db.get_summary()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("About Sentinel")
+        dlg.setMinimumWidth(480)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(24, 24, 24, 24)
+        lay.setSpacing(12)
+
+        title = QLabel("Sentinel Open-Source Security Suite")
+        title.setStyleSheet(
+            f"font-family: '{FONT_DISPLAY}'; font-size: 18px; font-weight: 700; color: {TEXT};"
+        )
+        lay.addWidget(title)
+
+        info = QLabel(
+            f"Definitions build: {summary['version']}\n"
+            f"Loaded signatures: {summary['total']} "
+            f"(Hashes: {summary['hashes'] + summary['known_hashes']}, "
+            f"YARA rules: {summary['yara_rules']}, "
+            f"Extensions/Heuristics: {summary['extensions'] + summary['double_extensions']})\n\n"
+            "EICAR Detection Test String:\n"
+            f"{EICAR_STRING.decode('ascii')}"
+        )
+        info.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+        info.setWordWrap(True)
+        info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(info)
+
+        btn_row = QHBoxLayout()
+        settings_btn = QPushButton("Open Settings")
+        settings_btn.setProperty("class", "secondaryBtn")
+        settings_btn.setCursor(QCursor(Qt.PointingHandCursor))
+
+        def go_settings():
+            dlg.accept()
+            self.main_window._navigate_to("settings")
+
+        settings_btn.clicked.connect(go_settings)
+        btn_row.addWidget(settings_btn)
+        btn_row.addStretch()
+
+        close_btn = QPushButton("Close")
+        close_btn.setObjectName("scanBtn")
+        close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        close_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+        dlg.exec_()
 
     def start_scan(self):
         if self.scanning:
             return
-        
+
         self.scanning = True
         self.scan_btn.setEnabled(False)
         self.scan_btn.setText("Scanning…")
@@ -391,18 +627,18 @@ class StatusPage(QWidget):
         self.ring.start_sweep()
         self.ring.status_lbl.setText("Scanning")
         self.ring.sub_lbl.setText("Checking files…")
-        
+
         self.main_window.logger.log_scan_started("quick")
-        
+
         self.scan_engine = ScanEngine(
             ScanType.QUICK,
             settings=self.main_window.settings,
             logger=self.main_window.logger,
             quarantine=self.main_window.quarantine,
         )
-        self.scan_engine.progress.connect(self._on_scan_progress)
-        self.scan_engine.threat_found.connect(self._on_threat_found)
-        self.scan_engine.finished.connect(self._on_scan_finished)
+        self.scan_engine.progress.connect(self._on_scan_progress, Qt.QueuedConnection)
+        self.scan_engine.threat_found.connect(self._on_threat_found, Qt.QueuedConnection)
+        self.scan_engine.finished.connect(self._on_scan_finished, Qt.QueuedConnection)
         self.scan_engine.start()
 
     def _on_scan_progress(self, pct, current_file):
@@ -417,11 +653,11 @@ class StatusPage(QWidget):
     def _on_scan_finished(self, report):
         self.scanning = False
         self.scan_btn.setEnabled(True)
-        self.scan_btn.setText("🔍  Run Smart Scan")
+        self.scan_btn.setText("Run Smart Scan")
         self.ring.stop_sweep()
-        self.ring.set_color(MINT)
+        self.ring.set_progress(100)
         self.progress_wrap.hide()
-        
+
         self.main_window.logger.log_scan_completed(
             report.scan_type.value, report.files_checked, report.threats_found
         )
@@ -434,6 +670,20 @@ class StatusPage(QWidget):
             report.finished_at,
         )
         self.main_window.db.increment_stat("files_checked_total", report.files_checked)
-        
+
+        if report.threats_found > 0:
+            self.ring.set_color(CORAL)
+            self.ring.status_lbl.setText(f"{report.threats_found} Threat(s)")
+            self.ring.sub_lbl.setText(f"{report.files_checked:,} files checked")
+        else:
+            self._update_protection_state()
+
         self._refresh_stats()
         self.main_window.update_quarantine_badge()
+
+        scans_page = self.main_window.pages.get("scans")
+        if scans_page and hasattr(scans_page, "_refresh_history"):
+            scans_page._refresh_history()
+        quarantine_page = self.main_window.pages.get("quarantine")
+        if quarantine_page and hasattr(quarantine_page, "_refresh_quarantine"):
+            quarantine_page._refresh_quarantine()

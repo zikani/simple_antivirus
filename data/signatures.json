@@ -83,11 +83,11 @@
     ".ps1"
   ],
   "yara_rules": [
-    "rule EICAR_Test_File {\\n    strings:\\n        $a = \"X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\"\\n    condition:\\n        $a\\n}",
-    "rule Suspicious_Double_Extension {\\n    strings:\\n        $a1 = /.*\\\\.exe\\\\.js$/\\n        $a2 = /.*\\\\.pdf\\\\.exe$/\\n        $a3 = /.*\\\\.doc\\\\.exe$/\\n    condition:\\n        any of them\\n}",
-    "rule Shellcode_Pattern {\\n    strings:\\n        $nop_sled = { 90 90 90 90 90 90 }\\n        $jmp = { EB 04 C3 }\\n    condition:\\n        $nop_sled and $jmp\\n}",
-    "rule Suspicious_API_Calls {\\n    strings:\\n        $a1 = \"CreateRemoteThread\" nocase\\n        $a2 = \"WriteProcessMemory\" nocase\\n        $a3 = \"VirtualAlloc\" nocase\\n    condition:\\n        2 of them\\n}",
-    "rule Ransomware_Pattern {\\n    strings:\\n        $a1 = \"encrypt\" nocase\\n        $a2 = \"decrypt\" nocase\\n        $a3 = \"bitcoin\" nocase\\n        $a4 = \"payment\" nocase\\n    condition:\\n        3 of them\\n}"
+    "rule EICAR_Test_File {\n    strings:\n        $a = \"X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\"\n    condition:\n        $a\n}",
+    "rule Suspicious_Double_Extension {\n    strings:\n        $a1 = /.*\\.exe\\.js$/\n        $a2 = /.*\\.pdf\\.exe$/\n        $a3 = /.*\\.doc\\.exe$/\n    condition:\n        any of them\n}",
+    "rule Shellcode_Pattern {\n    strings:\n        $nop_sled = { 90 90 90 90 90 90 }\n        $jmp = { EB 04 C3 }\n    condition:\n        $nop_sled and $jmp\n}",
+    "rule Suspicious_API_Calls {\n    strings:\n        $a1 = \"CreateRemoteThread\" nocase\n        $a2 = \"WriteProcessMemory\" nocase\n        $a3 = \"VirtualAlloc\" nocase\n    condition:\n        2 of them\n}",
+    "rule Ransomware_Pattern {\n    strings:\n        $a1 = \"encrypt\" nocase\n        $a2 = \"decrypt\" nocase\n        $a3 = \"bitcoin\" nocase\n        $a4 = \"payment\" nocase\n    condition:\n        3 of them\n}"
   ],
   "file_type_priorities": {
     "high": [

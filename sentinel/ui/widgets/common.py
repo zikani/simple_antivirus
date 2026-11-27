@@ -86,7 +86,6 @@ class QuickCard(QFrame):
 class ModuleCard(QFrame):
     def __init__(self, icon_name, title, desc, checked=True, premium=False, on_toggle=None):
         super().__init__()
-        self.premium = premium
         self.on_toggle = on_toggle
         self.setProperty("class", "moduleCard")
         outer = QVBoxLayout(self)
@@ -95,9 +94,7 @@ class ModuleCard(QFrame):
 
         top = QHBoxLayout()
         self.icon = make_icon_label(icon_name, MINT_DIM, MINT, 32, "moduleIcon")
-        self.toggle = ToggleSwitch(checked=checked and not premium)
-        if premium:
-            self.toggle.setEnabled(False)
+        self.toggle = ToggleSwitch(checked=checked)
         top.addWidget(self.icon)
         top.addStretch()
         top.addWidget(self.toggle)
@@ -116,15 +113,15 @@ class ModuleCard(QFrame):
         outer.addWidget(self.state_lbl)
 
         self.toggle.toggled.connect(self._on_toggled)
-        self._on_toggled(self.toggle.isChecked())
+        self._update_state_ui(self.toggle.isChecked())
 
     def set_checked(self, checked):
         self.toggle.blockSignals(True)
-        self.toggle.setChecked(checked and not self.premium)
+        self.toggle.setChecked(bool(checked))
         self.toggle.blockSignals(False)
-        self._on_toggled(self.toggle.isChecked())
+        self._update_state_ui(bool(checked))
 
-    def _on_toggled(self, checked):
+    def _update_state_ui(self, checked):
         if checked:
             self.state_lbl.setText("Active")
             self.state_lbl.setProperty("class", "moduleStateOn")
@@ -132,13 +129,16 @@ class ModuleCard(QFrame):
                 f"background-color: {MINT_DIM}; color: {MINT}; border-radius: 9px;"
             )
         else:
-            self.state_lbl.setText("Premium — off" if self.premium else "Turned off")
+            self.state_lbl.setText("Turned off")
             self.state_lbl.setProperty("class", "moduleStateOff")
             self.icon.setStyleSheet(
                 "background-color: rgba(148,168,196,26); color: #5C6B82; border-radius: 9px;"
             )
         self.state_lbl.style().unpolish(self.state_lbl)
         self.state_lbl.style().polish(self.state_lbl)
+
+    def _on_toggled(self, checked):
+        self._update_state_ui(checked)
         if self.on_toggle:
             self.on_toggle(checked)
 

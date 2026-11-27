@@ -74,16 +74,18 @@ class RealTimeProtection(QObject):
             return True
         
         try:
-            # Start observer
+            import tempfile
+            if self._observer is None or not self._observer.is_alive():
+                self._observer = Observer()
             self._observer.start()
             
-            # Watch common user directories
             user_profile = Path.home()
             watch_dirs = [
                 user_profile / "Downloads",
                 user_profile / "Desktop",
                 user_profile / "Documents",
                 user_profile / "AppData" / "Local" / "Temp",
+                Path(tempfile.gettempdir()),
             ]
             
             for watch_dir in watch_dirs:
@@ -95,7 +97,10 @@ class RealTimeProtection(QObject):
             return True
             
         except Exception:
-            self._observer.stop()
+            try:
+                self._observer.stop()
+            except Exception:
+                pass
             return False
     
     def disable(self) -> bool:
@@ -111,6 +116,7 @@ class RealTimeProtection(QObject):
             self.protection_status_changed.emit(False)
             return True
         except Exception:
+            self._enabled = False
             return False
     
     def is_enabled(self) -> bool:
@@ -168,7 +174,10 @@ class RealTimeProtection(QObject):
                 return
             
             # Skip if recently scanned (avoid duplicate scans)
-            file_key = (str(file_path), file_path.stat().st_mtime if file_path.exists() else 0)
+            try:
+                file_key = (str(file_path), file_path.stat().st_mtime)
+            except OSError:
+                return
             if file_key in self._scanned_files:
                 return
             
@@ -238,10 +247,19 @@ class RealTimeProtection(QObject):
                     severity="high" if threat_type == ThreatType.KNOWN else "medium",
                 )
                 
-                # Auto-quarantine if enabled
-                if self.settings.auto_quarantine and threat_type != ThreatType.TEST:
-                    self.quarantine.quarantine(file_path, threat_type.value, reason)
-                
+                if self.quarantine and self.quarantine.db:
+                    self.quarantine.db.increment_stat("threats_blocked", 1)
+
+                if self.settings.auto_quarantine and threat_type != ThreatType.TEST and self.quarantine and self.quarantine.db:
+                    record = self.quarantine.quarantine(file_path, threat_type.value, reason)
+                    if record:
+                        threat.action = "quarantined"
+                        if self.logger and self.logger.db:
+                            self.logger.log_threat_quarantined(file_path.name)
+
+                if self.logger and self.logger.db:
+                    self.logger.log_threat_found(str(file_path), threat_type.value)
+
                 return threat
                 
         except Exception:

@@ -59,23 +59,21 @@ class Database:
                 health_status TEXT NOT NULL,
                 timestamp TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS firewall_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                description TEXT NOT NULL,
+                protocol TEXT NOT NULL DEFAULT 'ANY',
+                port INTEGER,
+                action TEXT NOT NULL DEFAULT 'BLOCK',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
             """
         )
         self._conn.commit()
 
     def _seed_if_empty(self) -> None:
         cur = self._conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM activity_log")
-        if cur.fetchone()[0] == 0:
-            seeds = [
-                ("07:42", "OK", "Smart scan completed — no threats found"),
-                ("06:15", "INFO", "Virus definitions updated to build 26.7.2081"),
-                ("Yesterday", "WARN", "Blocked connection to flagged domain login-secure-verify.net"),
-                ("Yesterday", "OK", "Quarantined invoice_2087.exe.js"),
-                ("2 days ago", "INFO", "New network profile detected — Home Wi-Fi"),
-            ]
-            for time_str, tag, message in seeds:
-                self.add_log(time_str, tag, message)
         for key in ("threats_blocked", "sites_blocked", "files_checked_total"):
             cur.execute(
                 "INSERT OR IGNORE INTO stats (key, value) VALUES (?, 0)", (key,)
@@ -313,6 +311,75 @@ class Database:
             }
             for r in cur.fetchall()
         ]
+
+    def clear_logs(self) -> None:
+        """Delete all activity log entries."""
+        cur = self._conn.cursor()
+        cur.execute("DELETE FROM activity_log")
+        self._conn.commit()
+
+    def get_firewall_rules(self) -> list[dict]:
+        """Get all user-configured firewall rules."""
+        cur = self._conn.cursor()
+        cur.execute("SELECT * FROM firewall_rules ORDER BY id DESC")
+        return [
+            {
+                "id": r["id"],
+                "description": r["description"],
+                "protocol": r["protocol"],
+                "port": r["port"],
+                "action": r["action"],
+                "enabled": bool(r["enabled"]),
+                "created_at": r["created_at"],
+            }
+            for r in cur.fetchall()
+        ]
+
+    def add_firewall_rule(
+        self,
+        description: str,
+        protocol: str = "ANY",
+        port: Optional[int] = None,
+        action: str = "BLOCK",
+        enabled: bool = True,
+    ) -> int:
+        """Add a firewall monitoring rule."""
+        cur = self._conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO firewall_rules (description, protocol, port, action, enabled, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                description,
+                protocol.upper(),
+                port,
+                action.upper(),
+                1 if enabled else 0,
+                datetime.now().isoformat(),
+            ),
+        )
+        self._conn.commit()
+        return cur.lastrowid
+
+    def toggle_firewall_rule(self, rule_id: int, enabled: bool) -> None:
+        """Enable or disable a firewall rule."""
+        cur = self._conn.cursor()
+        cur.execute(
+            "UPDATE firewall_rules SET enabled = ? WHERE id = ?",
+            (1 if enabled else 0, rule_id),
+        )
+        self._conn.commit()
+
+    def delete_firewall_rule(self, rule_id: int) -> None:
+        """Delete a firewall rule."""
+        cur = self._conn.cursor()
+        cur.execute("DELETE FROM firewall_rules WHERE id = ?", (rule_id,))
+        self._conn.commit()
+
+    def vacuum(self) -> None:
+        """Compact SQLite database storage."""
+        self._conn.execute("VACUUM")
 
     @staticmethod
     def _format_count(n: int) -> str:

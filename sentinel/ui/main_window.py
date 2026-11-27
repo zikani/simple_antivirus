@@ -1,8 +1,14 @@
 """Main application window with sidebar navigation."""
 
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QCursor, QIcon
 from PyQt5.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -16,43 +22,18 @@ from PyQt5.QtWidgets import (
 )
 
 from sentinel.core import Database
-from sentinel.core.constants import (
-    BG,
-    BG_ELEVATED,
-    FONT_DISPLAY,
-    LINE,
-    LINE_STRONG,
-    MINT,
-    MINT_DIM,
-    TEXT,
-    TEXT_DIM,
-    TEXT_FAINT,
-)
+from sentinel.core.constants import MINT
 from sentinel.core.logger import ActivityLogger
+from sentinel.core.models import ScanType, ThreatItem
 from sentinel.core.modules import ModuleManager
 from sentinel.core.quarantine import QuarantineManager
+from sentinel.core.realtime import RealTimeProtection
 from sentinel.core.scanner import ScanEngine
+from sentinel.core.scheduler import ScanScheduler
 from sentinel.core.settings import SettingsStore
 from sentinel.ui.styles import STYLESHEET
-from sentinel.ui.widgets.placeholder_page import PlaceholderPage
 
-# Import icon loader
-import sys
-from pathlib import Path
 ASSETS_DIR = Path(__file__).parent.parent.parent / "assets"
-
-# Color name mapping for icon loader
-HEX_TO_COLOR_NAME = {
-    "#1FE3A8": "mint",
-    "#4C8DFF": "blue", 
-    "#FFB238": "amber",
-    "#FF5266": "coral",
-    "#E7EDF5": "text",
-    "#8C9BB3": "dim",
-    "#5C6B82": "faint",
-    "#062017": "dark",
-    "#FFFFFF": "white",
-}
 
 if ASSETS_DIR.exists():
     sys.path.insert(0, str(ASSETS_DIR))
@@ -67,7 +48,7 @@ else:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Sentinel — Security Dashboard")
+        self.setWindowTitle("Sentinel — Open-Source Security Suite")
         self.resize(1280, 840)
         self.setStyleSheet(STYLESHEET)
 
@@ -76,10 +57,13 @@ class MainWindow(QMainWindow):
         self.logger = ActivityLogger(self.db)
         self.quarantine = QuarantineManager(self.db)
         self.modules = ModuleManager(self.settings)
-        
+        self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+        self.scheduler = ScanScheduler(self.settings)
+
         self.scan_engine: ScanEngine | None = None
         self.sidebar_collapsed = False
-        
+        self._force_quit = False
+
         # System tray setup
         self._setup_system_tray()
 
@@ -98,9 +82,15 @@ class MainWindow(QMainWindow):
 
         self.pages = {}
         self._init_pages()
-        
-        # Handle close event to minimize to tray
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowCloseButtonHint)
+
+        # Connect real-time & scheduler signals
+        self.realtime.threat_detected.connect(self._on_realtime_threat, Qt.QueuedConnection)
+        self.scheduler.scan_triggered.connect(self._on_scheduled_scan, Qt.QueuedConnection)
+
+        if self.modules.get_module_state("file_shield"):
+            self.realtime.enable()
+
+        self._sync_tray_protection_state()
 
     def _build_sidebar(self):
         sidebar = QFrame()
@@ -136,13 +126,12 @@ class MainWindow(QMainWindow):
             lbl.setObjectName("navGroupLabel")
             lay.addWidget(lbl)
 
-        def add_nav_item(icon_name, text, badge=None, checked=False, page_id=None):
+        def add_nav_item(icon_name, text, checked=False, page_id=None):
             btn = QPushButton(text)
             btn.setProperty("class", "navItem")
             btn.setCheckable(True)
             btn.setChecked(checked)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
-            btn.setStyleSheet("")
             if get_icon and icon_name:
                 btn.setIcon(get_icon(icon_name, "dim", 24))
                 btn.setIconSize(QSize(24, 24))
@@ -153,7 +142,7 @@ class MainWindow(QMainWindow):
             return btn
 
         self.nav_buttons = {}
-        
+
         add_group_label("Overview")
         self.nav_buttons["status"] = add_nav_item("shield_check", "Status", checked=True, page_id="status")
         self.nav_buttons["scans"] = add_nav_item("search", "Scans", page_id="scans")
@@ -164,14 +153,14 @@ class MainWindow(QMainWindow):
         self.nav_buttons["firewall"] = add_nav_item("firewall", "Firewall", page_id="firewall")
         self.nav_buttons["performance"] = add_nav_item("behavior_shield", "Performance", page_id="performance")
         self.nav_buttons["privacy"] = add_nav_item("privacy_lock", "Privacy", page_id="privacy")
-        self.nav_buttons["vpn"] = add_nav_item("shield_plain", "VPN", page_id="vpn")
+        self.nav_buttons["vpn"] = add_nav_item("shield_plain", "Network / VPN", page_id="vpn")
         lay.addSpacing(14)
 
         add_group_label("General")
         self.nav_buttons["settings"] = add_nav_item("settings_gear", "Settings", page_id="settings")
 
         # Add toggle button at bottom
-        toggle_btn = QPushButton()
+        toggle_btn = QPushButton("Collapse")
         toggle_btn.setProperty("class", "navItem")
         toggle_btn.setCheckable(False)
         toggle_btn.setCursor(QCursor(Qt.PointingHandCursor))
@@ -183,25 +172,20 @@ class MainWindow(QMainWindow):
         lay.addWidget(toggle_btn)
         lay.addStretch()
 
-        plan_card = QFrame()
-        plan_card.setObjectName("planCard")
-        pc_lay = QVBoxLayout(plan_card)
-        pc_lay.setContentsMargins(14, 14, 14, 14)
-        pc_lay.setSpacing(4)
-        plan_name = QLabel("Free Plan")
-        plan_name.setObjectName("planName")
-        plan_desc = QLabel("Upgrade to Premium for ransomware shield and automatic updates.")
-        plan_desc.setObjectName("planDesc")
-        plan_desc.setWordWrap(True)
-        upgrade_btn = QPushButton("Upgrade")
-        upgrade_btn.setObjectName("upgradeBtn")
-        upgrade_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        pc_lay.addWidget(plan_name)
-        pc_lay.addWidget(plan_desc)
-        pc_lay.addSpacing(4)
-        pc_lay.addWidget(upgrade_btn)
-        lay.addWidget(plan_card)
-        self.plan_card = plan_card
+        oss_card = QFrame()
+        oss_card.setObjectName("ossCard")
+        oss_lay = QVBoxLayout(oss_card)
+        oss_lay.setContentsMargins(14, 12, 14, 12)
+        oss_lay.setSpacing(4)
+        oss_title = QLabel("Open Source • Free")
+        oss_title.setObjectName("ossTitle")
+        oss_desc = QLabel("All security modules unlocked. Built for community contributors.")
+        oss_desc.setObjectName("ossDesc")
+        oss_desc.setWordWrap(True)
+        oss_lay.addWidget(oss_title)
+        oss_lay.addWidget(oss_desc)
+        lay.addWidget(oss_card)
+        self.oss_card = oss_card
 
         return sidebar
 
@@ -224,57 +208,57 @@ class MainWindow(QMainWindow):
         self.pages["privacy"] = PrivacyPage(self)
         self.pages["vpn"] = VPNPage(self)
 
-        for page_id, page in self.pages.items():
+        for page in self.pages.values():
             self.stack.addWidget(page)
 
         self._update_quarantine_badge()
 
     def _navigate_to(self, page_id: str):
         if page_id in self.pages:
-            self.stack.setCurrentWidget(self.pages[page_id])
+            page = self.pages[page_id]
+            self.stack.setCurrentWidget(page)
             for btn_id, btn in self.nav_buttons.items():
                 btn.setChecked(btn_id == page_id)
+            if hasattr(page, "refresh_data"):
+                page.refresh_data()
+            elif page_id == "quarantine" and hasattr(page, "_refresh_quarantine"):
+                page._refresh_quarantine()
+            elif page_id == "status" and hasattr(page, "_refresh_stats"):
+                page._refresh_stats()
+                page._refresh_modules()
+
+    def _navigate_to_page(self, page_id: str):
+        """Alias for navigation compatibility."""
+        self._navigate_to(page_id)
 
     def _toggle_sidebar(self):
         self.sidebar_collapsed = not self.sidebar_collapsed
         if self.sidebar_collapsed:
             self.sidebar.setFixedWidth(64)
-            # Hide labels and show only icons
             for btn in self.nav_buttons.values():
                 btn.setText("")
-            # Hide brand name
+            self.toggle_btn.setText("")
             self.brand_wrap.findChild(QLabel, "brand").hide()
-            # Hide group labels
             for child in self.sidebar.findChildren(QLabel):
-                if child.property("class") == "navGroupLabel":
+                if child.objectName() == "navGroupLabel":
                     child.hide()
-            # Hide plan card
-            self.plan_card.hide()
-            # Change toggle icon
-            if get_icon:
-                self.toggle_btn.setIcon(get_icon("chevron_right", "dim", 24))
+            self.oss_card.hide()
         else:
             self.sidebar.setFixedWidth(236)
-            # Show labels
             self.nav_buttons["status"].setText("Status")
             self.nav_buttons["scans"].setText("Scans")
-            self.nav_buttons["quarantine"].setText("Quarantine")
+            self.update_quarantine_badge()
             self.nav_buttons["firewall"].setText("Firewall")
             self.nav_buttons["performance"].setText("Performance")
             self.nav_buttons["privacy"].setText("Privacy")
-            self.nav_buttons["vpn"].setText("VPN")
+            self.nav_buttons["vpn"].setText("Network / VPN")
             self.nav_buttons["settings"].setText("Settings")
-            # Show brand name
+            self.toggle_btn.setText("Collapse")
             self.brand_wrap.findChild(QLabel, "brand").show()
-            # Show group labels
             for child in self.sidebar.findChildren(QLabel):
-                if child.property("class") == "navGroupLabel":
+                if child.objectName() == "navGroupLabel":
                     child.show()
-            # Show plan card
-            self.plan_card.show()
-            # Change toggle icon
-            if get_icon:
-                self.toggle_btn.setIcon(get_icon("chevron_right", "dim", 24))
+            self.oss_card.show()
 
     def update_quarantine_badge(self):
         count = self.quarantine.get_count()
@@ -288,131 +272,171 @@ class MainWindow(QMainWindow):
     def _setup_system_tray(self):
         """Setup system tray icon and menu."""
         self.tray_icon = QSystemTrayIcon(self)
-        
-        # Create tray icon
+
         if get_icon:
             tray_pixmap = get_icon("shield_check", "mint", 32).pixmap(32, 32)
             tray_icon = QIcon(tray_pixmap)
         else:
-            # Fallback to simple icon
             tray_icon = self.style().standardIcon(self.style().SP_ComputerIcon)
-        
+
         self.tray_icon.setIcon(tray_icon)
-        
-        # Create context menu
         tray_menu = self._build_tray_menu()
         self.tray_icon.setContextMenu(tray_menu)
-        
-        # Handle tray icon activation
         self.tray_icon.activated.connect(self._on_tray_activated)
-        
-        # Show tray icon
-        self.tray_icon.show()
-        
-        # Show tooltip
-        self.tray_icon.setToolTip("Sentinel Antivirus - Protected")
-    
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray_icon.show()
+        self.tray_icon.setToolTip("Sentinel — Protected")
+
     def _build_tray_menu(self):
         """Build system tray context menu."""
-        from PyQt5.QtWidgets import QMenu, QAction
-        
+        from PyQt5.QtWidgets import QAction, QMenu
+
         menu = QMenu()
-        
-        # Show/Hide window
-        self.show_action = QAction("Show Sentinel", self)
-        self.show_action.triggered.connect(self._show_window)
+
+        self.show_action = QAction("Hide Sentinel", self)
+        self.show_action.triggered.connect(self._toggle_window_visibility)
         menu.addAction(self.show_action)
-        
+
         menu.addSeparator()
-        
-        # Quick scan
+
         quick_scan_action = QAction("Quick Scan", self)
         quick_scan_action.triggered.connect(self._tray_quick_scan)
         menu.addAction(quick_scan_action)
-        
+
         menu.addSeparator()
-        
-        # Protection status
+
         self.protection_action = QAction("Protection: ON", self)
         self.protection_action.setCheckable(True)
         self.protection_action.setChecked(True)
         self.protection_action.triggered.connect(self._toggle_protection)
         menu.addAction(self.protection_action)
-        
+
         menu.addSeparator()
-        
-        # Quit
+
         quit_action = QAction("Quit", self)
         quit_action.triggered.connect(self._quit_application)
         menu.addAction(quit_action)
-        
+
         return menu
-    
+
+    def _sync_tray_protection_state(self):
+        active_count = self.modules.get_active_count()
+        total_count = self.modules.get_total_count()
+        enabled = active_count > 0
+        self.protection_action.blockSignals(True)
+        self.protection_action.setChecked(enabled)
+        self.protection_action.setText(
+            f"Protection: ON ({active_count}/{total_count})" if enabled else "Protection: OFF"
+        )
+        self.protection_action.blockSignals(False)
+        self.tray_icon.setToolTip(
+            f"Sentinel — {active_count}/{total_count} modules active" if enabled else "Sentinel — Unprotected"
+        )
+
     def _on_tray_activated(self, reason):
         """Handle tray icon activation."""
         if reason == QSystemTrayIcon.Trigger:
-            # Single click - toggle window visibility
-            if self.isVisible():
-                self.hide()
-                self.show_action.setText("Show Sentinel")
-            else:
-                self._show_window()
+            self._toggle_window_visibility()
         elif reason == QSystemTrayIcon.DoubleClick:
-            # Double click - always show
             self._show_window()
-    
+
+    def _toggle_window_visibility(self):
+        if self.isVisible():
+            self._hide_window()
+        else:
+            self._show_window()
+
     def _show_window(self):
         """Show the main window."""
         self.showNormal()
         self.activateWindow()
         self.raise_()
         self.show_action.setText("Hide Sentinel")
-    
+
     def _hide_window(self):
         """Hide the main window."""
         self.hide()
         self.show_action.setText("Show Sentinel")
-    
+
     def _tray_quick_scan(self):
         """Start quick scan from tray."""
         self._navigate_to("status")
         self._show_window()
-        # Trigger quick scan on status page
         status_page = self.pages.get("status")
-        if status_page and hasattr(status_page, '_start_quick_scan'):
-            status_page._start_quick_scan()
-    
-    def _toggle_protection(self, enabled):
-        """Toggle protection modules."""
+        if status_page and hasattr(status_page, "start_scan"):
+            status_page.start_scan()
+
+    def _toggle_protection(self, enabled: bool):
+        """Toggle all protection modules and real-time monitoring."""
+        for module_key, *_ in self.modules.get_module_definitions():
+            self.modules.set_module_state(module_key, enabled)
+
         if enabled:
-            self.protection_action.setText("Protection: ON")
-            self.tray_icon.setToolTip("Sentinel Antivirus - Protected")
-            # Enable all modules
-            for module_name in self.modules.modules:
-                self.modules.set_enabled(module_name, True)
+            self.realtime.enable()
         else:
-            self.protection_action.setText("Protection: OFF")
-            self.tray_icon.setToolTip("Sentinel Antivirus - Unprotected")
-            # Disable all modules
-            for module_name in self.modules.modules:
-                self.modules.set_enabled(module_name, False)
-        
-        # Log the action
+            self.realtime.disable()
+
+        self._sync_tray_protection_state()
+
+        status_page = self.pages.get("status")
+        if status_page:
+            status_page._refresh_modules()
+            status_page._update_protection_state()
+
         status = "enabled" if enabled else "disabled"
-        self.logger.log("INFO", f"Protection {status} from system tray")
-    
+        self.logger.log("INFO", f"All protection modules {status} from system tray")
+
+    def _on_realtime_threat(self, threat: ThreatItem):
+        """Handle threat detected by real-time protection."""
+        self.update_quarantine_badge()
+        status_page = self.pages.get("status")
+        if status_page:
+            status_page._refresh_stats()
+        quarantine_page = self.pages.get("quarantine")
+        if quarantine_page:
+            quarantine_page._refresh_quarantine()
+        if self.settings.notifications and QSystemTrayIcon.isSystemTrayAvailable() and self.tray_icon.isVisible():
+            self.tray_icon.showMessage(
+                "Sentinel Threat Detected",
+                f"{threat.threat_type.value}: {Path(threat.path).name} ({threat.action})",
+                QSystemTrayIcon.Warning,
+                5000,
+            )
+
+    def _on_scheduled_scan(self, scan_id: str, scan_type: ScanType, custom_path: str):
+        """Handle scan triggered by ScanScheduler."""
+        scans_page = self.pages.get("scans")
+        if scans_page and not scans_page.scanning:
+            scans_page._start_scan(scan_type, custom_path or None)
+            if hasattr(scans_page, "_refresh_schedules"):
+                scans_page._refresh_schedules()
+
     def _quit_application(self):
-        """Quit the application."""
+        """Quit the application completely."""
+        self._force_quit = True
+        self.realtime.disable()
+        if hasattr(self, "scheduler") and self.scheduler._timer.isActive():
+            self.scheduler._timer.stop()
         self.tray_icon.hide()
         self.close()
-    
+        app = QApplication.instance()
+        if app:
+            app.quit()
+
     def closeEvent(self, event):
-        """Handle close event - minimize to tray instead of closing."""
-        if self.tray_icon.isVisible():
+        """Minimize to tray on window close unless quitting explicitly."""
+        if (
+            not self._force_quit
+            and QSystemTrayIcon.isSystemTrayAvailable()
+            and self.tray_icon.isVisible()
+        ):
             self._hide_window()
             event.ignore()
         else:
+            self.realtime.disable()
+            if hasattr(self, "scheduler") and self.scheduler._timer.isActive():
+                self.scheduler._timer.stop()
             event.accept()
-    
+
     def _update_quarantine_badge(self):
         self.update_quarantine_badge()

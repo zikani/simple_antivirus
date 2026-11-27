@@ -1,15 +1,22 @@
-"""Scans page - scan types, live progress, and scan history."""
+"""Scans page - scan types, scheduled scans, live progress, and scan history."""
+
+from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
+import sys
+
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
+    QMessageBox,
     QProgressBar,
+    QPushButton,
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
@@ -18,36 +25,10 @@ from PyQt5.QtWidgets import (
 )
 
 from sentinel.core import ScanEngine, ScanType, ThreatItem
-from sentinel.core.constants import (
-    AMBER,
-    BLUE,
-    CORAL,
-    FONT_DISPLAY,
-    FONT_MONO,
-    LINE,
-    MINT,
-    TEXT,
-    TEXT_DIM,
-    TEXT_FAINT,
-)
+from sentinel.core.constants import AMBER, BLUE, CORAL, MINT, TEXT, TEXT_DIM
+from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
 
-# Import icon loader
-import sys
-from pathlib import Path
 ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
-
-# Color name mapping for icon loader
-HEX_TO_COLOR_NAME = {
-    "#1FE3A8": "mint",
-    "#4C8DFF": "blue", 
-    "#FFB238": "amber",
-    "#FF5266": "coral",
-    "#E7EDF5": "text",
-    "#8C9BB3": "dim",
-    "#5C6B82": "faint",
-    "#062017": "dark",
-    "#FFFFFF": "white",
-}
 
 if ASSETS_DIR.exists():
     sys.path.insert(0, str(ASSETS_DIR))
@@ -65,7 +46,7 @@ class ScansPage(QWidget):
         self.main_window = main_window
         self.scanning = False
         self.scan_engine = None
-        self.current_threats = []
+        self.current_threats: list[ThreatItem] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -82,19 +63,22 @@ class ScansPage(QWidget):
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
         content_layout.addLayout(self._build_scan_types())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(20)
+        content_layout.addWidget(self._build_schedule_summary())
+        content_layout.addSpacing(24)
         content_layout.addWidget(self._build_progress_section())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Scan results", ""))
+        content_layout.addLayout(self._section_head("Scan results"))
         content_layout.addSpacing(12)
         content_layout.addWidget(self._build_results_table())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Scan history", ""))
+        content_layout.addLayout(self._section_head("Scan history"))
         content_layout.addSpacing(12)
         content_layout.addWidget(self._build_history_table())
         content_layout.addStretch()
 
         layout.addWidget(scroll)
+        self._refresh_schedules()
 
     def _build_topbar(self):
         row = QHBoxLayout()
@@ -102,9 +86,15 @@ class ScansPage(QWidget):
         title.setObjectName("pageTitle")
         row.addWidget(title)
         row.addStretch()
+
+        sched_btn = QPushButton("Manage Schedules")
+        sched_btn.setProperty("class", "secondaryBtn")
+        sched_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        sched_btn.clicked.connect(self._open_schedule_dialog)
+        row.addWidget(sched_btn)
         return row
 
-    def _section_head(self, title, link_text):
+    def _section_head(self, title):
         row = QHBoxLayout()
         lbl = QLabel(title)
         lbl.setObjectName("sectionHead")
@@ -117,16 +107,25 @@ class ScansPage(QWidget):
         grid.setSpacing(14)
 
         quick_card = self._scan_type_card(
-            "search", "Quick Scan", "Scan Downloads, Desktop, Documents, and Temp folders.",
-            MINT, self.start_quick_scan
+            "search",
+            "Quick Scan",
+            "Scan Downloads, Desktop, Documents, and Temp folders.",
+            MINT,
+            self.start_quick_scan,
         )
         full_card = self._scan_type_card(
-            "folder", "Full Scan", "Scan all local drives and user-accessible directories.",
-            BLUE, self.start_full_scan
+            "folder",
+            "Full Scan",
+            "Scan all local drives and user-accessible directories.",
+            BLUE,
+            self.start_full_scan,
         )
         custom_card = self._scan_type_card(
-            "folder", "Custom Scan", "Select specific folders to scan.",
-            AMBER, self.start_custom_scan
+            "folder",
+            "Custom Scan",
+            "Select specific folders to scan.",
+            AMBER,
+            self.start_custom_scan,
         )
 
         grid.addWidget(quick_card, 0, 0)
@@ -137,19 +136,45 @@ class ScansPage(QWidget):
 
     def _scan_type_card(self, icon_name, title, desc, color, on_click):
         from sentinel.ui.widgets.common import QuickCard
+
         return QuickCard(icon_name, f"rgba({color},34)", color, title, desc, on_click=on_click)
+
+    def _build_schedule_summary(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(20, 14, 20, 14)
+        lay.setSpacing(12)
+
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        title = QLabel("Scheduled Scans")
+        title.setStyleSheet(f"color: {TEXT}; font-size: 13.5px; font-weight: 700;")
+        self.schedule_summary_lbl = QLabel("No scheduled scans configured.")
+        self.schedule_summary_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+        col.addWidget(title)
+        col.addWidget(self.schedule_summary_lbl)
+
+        btn = QPushButton("Configure")
+        btn.setProperty("class", "secondaryBtn")
+        btn.setCursor(QCursor(Qt.PointingHandCursor))
+        btn.clicked.connect(self._open_schedule_dialog)
+
+        lay.addLayout(col, 1)
+        lay.addWidget(btn)
+        return card
 
     def _build_progress_section(self):
         card = QWidget()
         card.setObjectName("heroCard")
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(40, 34, 40, 34)
-        lay.setSpacing(16)
+        lay.setContentsMargins(40, 28, 40, 28)
+        lay.setSpacing(14)
 
         header = QHBoxLayout()
         self.progress_title = QLabel("Ready to scan")
         self.progress_title.setObjectName("heroTitle")
-        self.progress_title.setStyleSheet(f"font-size: 21px;")
+        self.progress_title.setStyleSheet("font-size: 21px;")
         header.addWidget(self.progress_title)
         header.addStretch()
         lay.addLayout(header)
@@ -185,67 +210,59 @@ class ScansPage(QWidget):
 
     def _build_results_table(self):
         self.results_table = QTableWidget()
-        self.results_table.setColumnCount(5)
-        self.results_table.setHorizontalHeaderLabels(["File Path", "Threat Type", "Severity", "Action", "Date"])
+        self.results_table.setColumnCount(6)
+        self.results_table.setHorizontalHeaderLabels(
+            ["File Path", "Threat Type", "Severity", "Status", "Date", "Actions"]
+        )
         self.results_table.verticalHeader().setVisible(False)
         self.results_table.setAlternatingRowColors(True)
-        self.results_table.setStyleSheet("""
-            QTableWidget {
-                background: transparent;
-                border: none;
-                gridline-color: rgba(148,168,196,20);
-            }
-            QTableWidget::item {
-                padding: 8px;
-                color: #E7EDF5;
-            }
-            QTableWidget::item:selected {
-                background: rgba(31,227,168,20);
-            }
-            QHeaderView::section {
-                background: rgba(148,168,196,15);
-                color: #8C9BB3;
-                padding: 8px;
-                border: none;
-                border-bottom: 1px solid rgba(148,168,196,30);
-            }
-        """)
+        self.results_table.setMinimumHeight(170)
         self.results_table.horizontalHeader().setStretchLastSection(True)
         return self.results_table
 
     def _build_history_table(self):
         self.history_table = QTableWidget()
         self.history_table.setColumnCount(5)
-        self.history_table.setHorizontalHeaderLabels(["Date", "Type", "Files Checked", "Threats Found", "Duration"])
+        self.history_table.setHorizontalHeaderLabels(
+            ["Date", "Type", "Files Checked", "Threats Found", "Duration"]
+        )
         self.history_table.verticalHeader().setVisible(False)
         self.history_table.setAlternatingRowColors(True)
-        self.history_table.setStyleSheet("""
-            QTableWidget {
-                background: transparent;
-                border: none;
-                gridline-color: rgba(148,168,196,20);
-            }
-            QTableWidget::item {
-                padding: 8px;
-                color: #E7EDF5;
-            }
-            QTableWidget::item:selected {
-                background: rgba(31,227,168,20);
-            }
-            QHeaderView::section {
-                background: rgba(148,168,196,15);
-                color: #8C9BB3;
-                padding: 8px;
-                border: none;
-                border-bottom: 1px solid rgba(148,168,196,30);
-            }
-        """)
+        self.history_table.setMinimumHeight(180)
         self.history_table.horizontalHeader().setStretchLastSection(True)
         self._refresh_history()
         return self.history_table
 
+    def _open_schedule_dialog(self):
+        dlg = ScheduleScanDialog(
+            self.main_window.scheduler,
+            parent=self,
+            on_changed=self._refresh_schedules,
+        )
+        dlg.exec_()
+
+    def _refresh_schedules(self):
+        schedules = self.main_window.scheduler.get_all_schedules()
+        upcoming = self.main_window.scheduler.get_upcoming_scans(limit=1)
+        if not schedules:
+            self.schedule_summary_lbl.setText("No scheduled scans configured.")
+        elif upcoming:
+            nxt, nxt_dt = upcoming[0]
+            self.schedule_summary_lbl.setText(
+                f"{len(schedules)} schedule(s) configured • Next: "
+                f"{nxt.scan_type.value.capitalize()} ({nxt.frequency.value}) at "
+                f"{nxt_dt.strftime('%Y-%m-%d %H:%M')}"
+            )
+        else:
+            self.schedule_summary_lbl.setText(
+                f"{len(schedules)} schedule(s) configured (currently paused)."
+            )
+
+    def refresh_data(self):
+        self._refresh_history()
+        self._refresh_schedules()
+
     def start_quick_scan(self):
-        print("[DEBUG] Starting quick scan")
         self._start_scan(ScanType.QUICK)
 
     def start_full_scan(self):
@@ -257,9 +274,7 @@ class ScansPage(QWidget):
             self._start_scan(ScanType.CUSTOM, custom_path=folder)
 
     def _start_scan(self, scan_type: ScanType, custom_path: str = None):
-        print(f"[DEBUG] _start_scan called: scan_type={scan_type}, custom_path={custom_path}")
         if self.scanning:
-            print("[DEBUG] Scan already in progress, returning")
             return
 
         self.scanning = True
@@ -273,7 +288,6 @@ class ScansPage(QWidget):
 
         self.main_window.logger.log_scan_started(scan_type.value)
 
-        print(f"[DEBUG] Creating ScanEngine...")
         self.scan_engine = ScanEngine(
             scan_type,
             custom_path=custom_path,
@@ -281,12 +295,9 @@ class ScansPage(QWidget):
             logger=self.main_window.logger,
             quarantine=self.main_window.quarantine,
         )
-        # Use queued connections for cross-thread signals
-        print(f"[DEBUG] Connecting signals...")
         self.scan_engine.progress.connect(self._on_scan_progress, Qt.QueuedConnection)
         self.scan_engine.threat_found.connect(self._on_threat_found, Qt.QueuedConnection)
         self.scan_engine.finished.connect(self._on_scan_finished, Qt.QueuedConnection)
-        print(f"[DEBUG] Starting scan engine...")
         self.scan_engine.start()
 
     def stop_scan(self):
@@ -294,13 +305,11 @@ class ScansPage(QWidget):
             self.scan_engine.stop()
 
     def _on_scan_progress(self, pct, current_file):
-        print(f"[DEBUG] Scan progress: {pct}%, file: {current_file}")
         self.progress_bar.setValue(pct)
         self.progress_pct_lbl.setText(f"{pct}%")
         self.current_file_lbl.setText(current_file)
 
     def _on_threat_found(self, threat: ThreatItem):
-        print(f"[DEBUG] Threat found: {threat.path}, type: {threat.threat_type}")
         self.current_threats.append(threat)
         row = self.results_table.rowCount()
         self.results_table.insertRow(row)
@@ -310,12 +319,85 @@ class ScansPage(QWidget):
         self.results_table.setItem(row, 3, QTableWidgetItem(threat.action))
         self.results_table.setItem(row, 4, QTableWidgetItem(datetime.now().strftime("%Y-%m-%d %H:%M")))
 
+        actions_widget = QWidget()
+        actions_lay = QHBoxLayout(actions_widget)
+        actions_lay.setContentsMargins(4, 2, 4, 2)
+        actions_lay.setSpacing(6)
+
+        if threat.action == "detected" and Path(threat.path).exists():
+            q_btn = QPushButton("Quarantine")
+            q_btn.setProperty("class", "actionBtn")
+            q_btn.setCursor(QCursor(Qt.PointingHandCursor))
+            q_btn.clicked.connect(lambda _, r=row, t=threat: self._quarantine_threat(r, t))
+
+            d_btn = QPushButton("Delete")
+            d_btn.setProperty("class", "actionBtn")
+            d_btn.setStyleSheet(f"color: {CORAL};")
+            d_btn.setCursor(QCursor(Qt.PointingHandCursor))
+            d_btn.clicked.connect(lambda _, r=row, t=threat: self._delete_threat(r, t))
+
+            actions_lay.addWidget(q_btn)
+            actions_lay.addWidget(d_btn)
+        else:
+            done_lbl = QLabel(threat.action.capitalize())
+            done_lbl.setStyleSheet(f"color: {MINT}; font-size: 11px;")
+            actions_lay.addWidget(done_lbl)
+
+        actions_lay.addStretch()
+        self.results_table.setCellWidget(row, 5, actions_widget)
+
+    def _quarantine_threat(self, row: int, threat: ThreatItem):
+        target = Path(threat.path)
+        record = self.main_window.quarantine.quarantine(
+            target, threat.threat_type.value, threat.reason
+        )
+        if record:
+            threat.action = "quarantined"
+            self.main_window.logger.log_threat_quarantined(target.name)
+            self.results_table.setItem(row, 3, QTableWidgetItem("quarantined"))
+            lbl = QLabel("Quarantined")
+            lbl.setStyleSheet(f"color: {MINT}; font-size: 11px;")
+            self.results_table.setCellWidget(row, 5, lbl)
+            self.main_window.update_quarantine_badge()
+            q_page = self.main_window.pages.get("quarantine")
+            if q_page and hasattr(q_page, "_refresh_quarantine"):
+                q_page._refresh_quarantine()
+            status_page = self.main_window.pages.get("status")
+            if status_page and hasattr(status_page, "_refresh_stats"):
+                status_page._refresh_stats()
+        else:
+            QMessageBox.warning(self, "Quarantine Failed", f"Could not quarantine {target.name}.")
+
+    def _delete_threat(self, row: int, threat: ThreatItem):
+        target = Path(threat.path)
+        reply = QMessageBox.question(
+            self,
+            "Delete Threat",
+            f"Permanently delete {target.name}?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            try:
+                if target.exists():
+                    target.unlink()
+                threat.action = "deleted"
+                self.main_window.logger.log("WARN", f"Deleted threat file {target.name}")
+                self.results_table.setItem(row, 3, QTableWidgetItem("deleted"))
+                lbl = QLabel("Deleted")
+                lbl.setStyleSheet(f"color: {CORAL}; font-size: 11px;")
+                self.results_table.setCellWidget(row, 5, lbl)
+            except OSError as exc:
+                QMessageBox.warning(self, "Delete Failed", str(exc))
+
     def _on_scan_finished(self, report):
-        print(f"[DEBUG] Scan finished: files_checked={report.files_checked}, threats_found={report.threats_found}")
         self.scanning = False
-        self.progress_title.setText("Scan completed")
+        self.progress_title.setText(
+            f"Scan completed — {report.files_checked:,} files checked, {report.threats_found} threat(s)"
+        )
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(100)
+        self.progress_pct_lbl.setText("100%")
 
         self.main_window.logger.log_scan_completed(
             report.scan_type.value, report.files_checked, report.threats_found
@@ -333,17 +415,26 @@ class ScansPage(QWidget):
         self._refresh_history()
         self.main_window.update_quarantine_badge()
 
+        status_page = self.main_window.pages.get("status")
+        if status_page and hasattr(status_page, "_refresh_stats"):
+            status_page._refresh_stats()
+        quarantine_page = self.main_window.pages.get("quarantine")
+        if quarantine_page and hasattr(quarantine_page, "_refresh_quarantine"):
+            quarantine_page._refresh_quarantine()
+
     def _refresh_history(self):
         history = self.main_window.db.get_scan_history(50)
         self.history_table.setRowCount(0)
         for record in history:
             row = self.history_table.rowCount()
             self.history_table.insertRow(row)
-            self.history_table.setItem(row, 0, QTableWidgetItem(record.started_at.strftime("%Y-%m-%d %H:%M")))
+            self.history_table.setItem(
+                row, 0, QTableWidgetItem(record.started_at.strftime("%Y-%m-%d %H:%M"))
+            )
             self.history_table.setItem(row, 1, QTableWidgetItem(record.scan_type.capitalize()))
             self.history_table.setItem(row, 2, QTableWidgetItem(f"{record.files_checked:,}"))
             self.history_table.setItem(row, 3, QTableWidgetItem(str(record.threats_found)))
-            
+
             mins = int(record.duration_seconds // 60)
             secs = int(record.duration_seconds % 60)
             duration = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"

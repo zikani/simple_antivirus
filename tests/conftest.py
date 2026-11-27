@@ -92,10 +92,15 @@ def qapp():
 @pytest.fixture
 def main_window(qapp):
     """Create main window for UI tests."""
-    from sentinel.app import create_app
-    window = create_app()
+    from sentinel.ui.main_window import MainWindow
+    window = MainWindow()
     window.show()
     yield window
+    window._force_quit = True
+    window.realtime.disable()
+    if hasattr(window, "scheduler") and window.scheduler._timer.isActive():
+        window.scheduler._timer.stop()
+    window.tray_icon.hide()
     window.close()
 
 

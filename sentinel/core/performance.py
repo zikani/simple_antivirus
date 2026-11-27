@@ -136,19 +136,28 @@ class PerformanceMonitor:
     
     def _scan_temp_files(self) -> Optional[JunkFileCategory]:
         """Scan temporary files."""
-        temp_dirs = [
-            Path(os.environ.get('TEMP', '')),
-            Path(os.environ.get('TMP', '')),
-        ]
-        
+        import tempfile
+        temp_dirs = []
+        for env_key in ("TEMP", "TMP", "TMPDIR"):
+            val = os.environ.get(env_key)
+            if val:
+                temp_dirs.append(Path(val))
+        sys_tmp = Path(tempfile.gettempdir())
+        if sys_tmp not in temp_dirs:
+            temp_dirs.append(sys_tmp)
+
         paths = []
         total_size = 0
-        
+        seen = set()
+
         for temp_dir in temp_dirs:
             if temp_dir.exists():
                 try:
-                    for item in temp_dir.rglob('*'):
-                        if item.is_file():
+                    for item in temp_dir.iterdir():
+                        if item in seen:
+                            continue
+                        seen.add(item)
+                        if item.is_file() and not item.name.startswith(".X"):
                             try:
                                 size = item.stat().st_size
                                 total_size += size
@@ -157,44 +166,51 @@ class PerformanceMonitor:
                                 pass
                 except (OSError, PermissionError):
                     pass
-        
+
         if total_size > 0:
             return JunkFileCategory(
                 name="Temporary files",
                 size_bytes=total_size,
                 file_count=len(paths),
-                paths=paths
+                paths=paths,
             )
         return None
-    
+
     def _scan_browser_cache(self) -> Optional[JunkFileCategory]:
         """Scan browser cache directories."""
         cache_dirs = []
-        
-        user_profile = Path(os.environ.get('USERPROFILE', ''))
+        home = Path.home()
+
+        user_profile = os.environ.get("USERPROFILE")
         if user_profile:
-            # Chrome
-            chrome_cache = user_profile / 'AppData/Local/Google/Chrome/User Data/Default/Cache'
-            if chrome_cache.exists():
-                cache_dirs.append(chrome_cache)
-            
-            # Firefox
-            firefox_cache = user_profile / 'AppData/Local/Mozilla/Firefox/Profiles'
-            if firefox_cache.exists():
-                for profile in firefox_cache.glob('*/cache2'):
-                    cache_dirs.append(profile)
-            
-            # Edge
-            edge_cache = user_profile / 'AppData/Local/Microsoft/Edge/User Data/Default/Cache'
-            if edge_cache.exists():
-                cache_dirs.append(edge_cache)
-        
+            up = Path(user_profile)
+            cache_dirs.extend([
+                up / "AppData/Local/Google/Chrome/User Data/Default/Cache",
+                up / "AppData/Local/Microsoft/Edge/User Data/Default/Cache",
+            ])
+            ff = up / "AppData/Local/Mozilla/Firefox/Profiles"
+            if ff.exists():
+                cache_dirs.extend(ff.glob("*/cache2"))
+
+        # Linux / macOS browser caches
+        cache_dirs.extend([
+            home / ".cache/google-chrome/Default/Cache",
+            home / ".cache/chromium/Default/Cache",
+            home / ".cache/microsoft-edge/Default/Cache",
+            home / "Library/Caches/Google/Chrome/Default/Cache",
+        ])
+        linux_ff = home / ".cache/mozilla/firefox"
+        if linux_ff.exists():
+            cache_dirs.extend(linux_ff.glob("*/cache2"))
+
         paths = []
         total_size = 0
-        
+
         for cache_dir in cache_dirs:
+            if not cache_dir.exists():
+                continue
             try:
-                for item in cache_dir.rglob('*'):
+                for item in cache_dir.rglob("*"):
                     if item.is_file():
                         try:
                             size = item.stat().st_size
@@ -204,38 +220,42 @@ class PerformanceMonitor:
                             pass
             except (OSError, PermissionError):
                 pass
-        
+
         if total_size > 0:
             return JunkFileCategory(
                 name="Browser cache",
                 size_bytes=total_size,
                 file_count=len(paths),
-                paths=paths
+                paths=paths,
             )
         return None
-    
+
     def _scan_application_cache(self) -> Optional[JunkFileCategory]:
         """Scan application cache directories."""
         cache_dirs = []
-        
-        user_profile = Path(os.environ.get('USERPROFILE', ''))
+        home = Path.home()
+
+        user_profile = os.environ.get("USERPROFILE")
         if user_profile:
-            # Windows cache
-            windows_cache = user_profile / 'AppData/Local/Temp'
-            if windows_cache.exists():
-                cache_dirs.append(windows_cache)
-            
-            # Prefetch
-            prefetch = Path('C:/Windows/Prefetch')
-            if prefetch.exists():
-                cache_dirs.append(prefetch)
-        
+            cache_dirs.append(Path(user_profile) / "AppData/Local/Temp")
+        win_prefetch = Path("C:/Windows/Prefetch")
+        if win_prefetch.exists():
+            cache_dirs.append(win_prefetch)
+
+        # User pip/thumbnails/fontconfig/app caches (safe user-owned cache subdirs)
+        for sub in (".cache/thumbnails", ".cache/pip", ".pytest_cache"):
+            p = home / sub if sub.startswith(".") else Path(sub)
+            if p.exists():
+                cache_dirs.append(p)
+
         paths = []
         total_size = 0
-        
+
         for cache_dir in cache_dirs:
+            if not cache_dir.exists():
+                continue
             try:
-                for item in cache_dir.rglob('*'):
+                for item in cache_dir.rglob("*"):
                     if item.is_file():
                         try:
                             size = item.stat().st_size
@@ -245,30 +265,31 @@ class PerformanceMonitor:
                             pass
             except (OSError, PermissionError):
                 pass
-        
+
         if total_size > 0:
             return JunkFileCategory(
                 name="Application cache",
                 size_bytes=total_size,
                 file_count=len(paths),
-                paths=paths
+                paths=paths,
             )
         return None
-    
+
     def _scan_system_logs(self) -> Optional[JunkFileCategory]:
-        """Scan system log files."""
+        """Scan rotated/user log files."""
         log_dirs = [
-            Path('C:/Windows/Logs'),
-            Path('C:/Windows/Temp'),
+            Path("C:/Windows/Logs"),
+            Path("C:/Windows/Temp"),
+            Path.home() / ".local/share/xorg",
         ]
-        
+
         paths = []
         total_size = 0
-        
+
         for log_dir in log_dirs:
             if log_dir.exists():
                 try:
-                    for item in log_dir.rglob('*.log'):
+                    for item in log_dir.rglob("*.log"):
                         if item.is_file():
                             try:
                                 size = item.stat().st_size
@@ -278,47 +299,50 @@ class PerformanceMonitor:
                                 pass
                 except (OSError, PermissionError):
                     pass
-        
+
         if total_size > 0:
             return JunkFileCategory(
                 name="System logs",
                 size_bytes=total_size,
                 file_count=len(paths),
-                paths=paths
+                paths=paths,
             )
         return None
-    
+
     def _scan_recycle_bin(self) -> Optional[JunkFileCategory]:
-        """Scan recycle bin."""
-        recycle_dir = Path('C:/$Recycle.Bin')
-        
-        if not recycle_dir.exists():
-            return None
-        
+        """Scan recycle bin / user trash."""
+        trash_dirs = [
+            Path("C:/$Recycle.Bin"),
+            Path.home() / ".local/share/Trash/files",
+        ]
+
         paths = []
         total_size = 0
-        
-        try:
-            for item in recycle_dir.rglob('*'):
-                if item.is_file():
-                    try:
-                        size = item.stat().st_size
-                        total_size += size
-                        paths.append(item)
-                    except (OSError, PermissionError):
-                        pass
-        except (OSError, PermissionError):
-            pass
-        
+
+        for trash_dir in trash_dirs:
+            if not trash_dir.exists():
+                continue
+            try:
+                for item in trash_dir.rglob("*"):
+                    if item.is_file():
+                        try:
+                            size = item.stat().st_size
+                            total_size += size
+                            paths.append(item)
+                        except (OSError, PermissionError):
+                            pass
+            except (OSError, PermissionError):
+                pass
+
         if total_size > 0:
             return JunkFileCategory(
-                name="Recycle bin",
+                name="Trash / Recycle bin",
                 size_bytes=total_size,
                 file_count=len(paths),
-                paths=paths
+                paths=paths,
             )
         return None
-    
+
     def clean_junk_files(self, categories: list[JunkFileCategory]) -> int:
         """Clean junk files from selected categories."""
         total_cleaned = 0
@@ -345,61 +369,69 @@ class PerformanceMonitor:
         return self._startup_programs
     
     def _load_startup_programs(self) -> list[StartupProgram]:
-        """Load startup programs from Windows registry."""
+        """Load startup programs from Windows registry or XDG autostart."""
         programs = []
-        
+
         try:
             import winreg
-            
-            # Current user startup programs
-            startup_key = winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Run"
-            )
-            
-            i = 0
-            while True:
+
+            for root_key in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
                 try:
-                    name, value, _ = winreg.EnumValue(startup_key, i)
-                    impact = self._estimate_startup_impact(value)
-                    programs.append(StartupProgram(
-                        name=name,
-                        path=value,
-                        enabled=True,
-                        impact=impact
-                    ))
-                    i += 1
+                    startup_key = winreg.OpenKey(
+                        root_key,
+                        r"Software\Microsoft\Windows\CurrentVersion\Run",
+                    )
+                    i = 0
+                    while True:
+                        try:
+                            name, value, _ = winreg.EnumValue(startup_key, i)
+                            impact = self._estimate_startup_impact(value)
+                            programs.append(StartupProgram(
+                                name=name,
+                                path=value,
+                                enabled=True,
+                                impact=impact,
+                            ))
+                            i += 1
+                        except OSError:
+                            break
+                    winreg.CloseKey(startup_key)
                 except OSError:
-                    break
-            
-            winreg.CloseKey(startup_key)
-            
-            # All users startup programs
-            startup_key = winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                r"Software\Microsoft\Windows\CurrentVersion\Run"
-            )
-            
-            i = 0
-            while True:
-                try:
-                    name, value, _ = winreg.EnumValue(startup_key, i)
-                    impact = self._estimate_startup_impact(value)
-                    programs.append(StartupProgram(
-                        name=name,
-                        path=value,
-                        enabled=True,
-                        impact=impact
-                    ))
-                    i += 1
-                except OSError:
-                    break
-            
-            winreg.CloseKey(startup_key)
-            
+                    pass
         except (ImportError, OSError):
-            pass
-        
+            # Cross-platform XDG autostart entries on Linux
+            autostart_dirs = [
+                Path.home() / ".config/autostart",
+                Path("/etc/xdg/autostart"),
+            ]
+            seen_names = set()
+            for adir in autostart_dirs:
+                if not adir.exists():
+                    continue
+                for desktop_file in sorted(adir.glob("*.desktop")):
+                    try:
+                        text = desktop_file.read_text(encoding="utf-8", errors="ignore")
+                        name = desktop_file.stem
+                        exec_cmd = str(desktop_file)
+                        enabled = True
+                        for line in text.splitlines():
+                            if line.startswith("Name=") and name == desktop_file.stem:
+                                name = line.split("=", 1)[1].strip()
+                            elif line.startswith("Exec="):
+                                exec_cmd = line.split("=", 1)[1].strip()
+                            elif line.startswith("Hidden=true") or line.startswith("X-GNOME-Autostart-enabled=false"):
+                                enabled = False
+                        if name not in seen_names:
+                            seen_names.add(name)
+                            programs.append(StartupProgram(
+                                name=name,
+                                path=exec_cmd,
+                                enabled=enabled,
+                                impact=self._estimate_startup_impact(exec_cmd),
+                            ))
+                    except OSError:
+                        pass
+
         return programs
     
     def _estimate_startup_impact(self, path: str) -> str:
@@ -460,8 +492,47 @@ class PerformanceMonitor:
                 winreg.CloseKey(startup_key)
                 
         except (ImportError, OSError):
-            pass
-        
+            # Cross-platform XDG autostart toggle on Linux
+            user_autostart = Path.home() / ".config/autostart"
+            system_autostart = Path("/etc/xdg/autostart")
+            target_file = None
+            for directory in (user_autostart, system_autostart):
+                if not directory.exists():
+                    continue
+                for desktop_file in directory.glob("*.desktop"):
+                    try:
+                        content = desktop_file.read_text(encoding="utf-8", errors="ignore")
+                        stem_match = desktop_file.stem == program_name
+                        name_match = any(
+                            line.strip() == f"Name={program_name}"
+                            for line in content.splitlines()
+                        )
+                        if stem_match or name_match:
+                            target_file = desktop_file
+                            break
+                    except OSError:
+                        continue
+                if target_file is not None:
+                    break
+
+            if target_file is not None:
+                try:
+                    content = target_file.read_text(encoding="utf-8", errors="ignore")
+                    lines = [
+                        line for line in content.splitlines()
+                        if not line.startswith("Hidden=")
+                        and not line.startswith("X-GNOME-Autostart-enabled=")
+                    ]
+                    lines.append(f"Hidden={'false' if enable else 'true'}")
+                    lines.append(f"X-GNOME-Autostart-enabled={'true' if enable else 'false'}")
+                    user_autostart.mkdir(parents=True, exist_ok=True)
+                    dest = user_autostart / target_file.name
+                    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    self._startup_programs = None
+                    return True
+                except OSError:
+                    return False
+
         return False
     
     def format_size(self, size_bytes: int) -> str:

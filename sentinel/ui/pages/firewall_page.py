@@ -1,60 +1,116 @@
-"""Firewall page - network traffic monitoring and intrusion detection."""
+"""Firewall page - live local socket inspection and user-managed rules."""
 
+from __future__ import annotations
+
+import psutil
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
+    QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from sentinel.core.constants import (
-    AMBER,
-    BLUE,
-    CORAL,
-    FONT_DISPLAY,
-    MINT,
-    TEXT,
-    TEXT_DIM,
-    TEXT_FAINT,
-)
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM, TEXT_FAINT
+from sentinel.core.signature_db import SignatureDatabase
 
-# Import icon loader
-import sys
-from pathlib import Path
-ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
 
-# Color name mapping for icon loader
-HEX_TO_COLOR_NAME = {
-    "#1FE3A8": "mint",
-    "#4C8DFF": "blue", 
-    "#FFB238": "amber",
-    "#FF5266": "coral",
-    "#E7EDF5": "text",
-    "#8C9BB3": "dim",
-    "#5C6B82": "faint",
-    "#062017": "dark",
-    "#FFFFFF": "white",
-}
+def _clear_layout(lay):
+    while lay.count():
+        item = lay.takeAt(0)
+        w = item.widget()
+        if w is not None:
+            w.setParent(None)
+            w.deleteLater()
 
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
+
+class AddFirewallRuleDialog(QDialog):
+    """Modal dialog to create a persistent monitoring/firewall rule."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Add Firewall Monitoring Rule")
+        self.setMinimumWidth(420)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+
+        lay.addWidget(QLabel("Rule Description"))
+        self.desc_edit = QLineEdit()
+        self.desc_edit.setPlaceholderText("e.g., Flag incoming SSH traffic on port 22")
+        lay.addWidget(self.desc_edit)
+
+        row = QHBoxLayout()
+        proto_col = QVBoxLayout()
+        proto_col.addWidget(QLabel("Protocol"))
+        self.proto_combo = QComboBox()
+        self.proto_combo.addItems(["ANY", "TCP", "UDP"])
+        proto_col.addWidget(self.proto_combo)
+        row.addLayout(proto_col)
+
+        port_col = QVBoxLayout()
+        port_col.addWidget(QLabel("Port (0 = any)"))
+        self.port_spin = QSpinBox()
+        self.port_spin.setRange(0, 65535)
+        self.port_spin.setValue(22)
+        port_col.addWidget(self.port_spin)
+        row.addLayout(port_col)
+
+        action_col = QVBoxLayout()
+        action_col.addWidget(QLabel("Policy"))
+        self.action_combo = QComboBox()
+        self.action_combo.addItems(["BLOCK", "ALLOW"])
+        action_col.addWidget(self.action_combo)
+        row.addLayout(action_col)
+
+        lay.addLayout(row)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setProperty("class", "secondaryBtn")
+        cancel_btn.clicked.connect(self.reject)
+
+        save_btn = QPushButton("Add Rule")
+        save_btn.setObjectName("scanBtn")
+        save_btn.clicked.connect(self._accept_if_valid)
+        btns.addWidget(cancel_btn)
+        btns.addWidget(save_btn)
+        lay.addLayout(btns)
+
+    def _accept_if_valid(self):
+        if not self.desc_edit.text().strip():
+            QMessageBox.warning(self, "Description Required", "Enter a description for this rule.")
+            return
+        self.accept()
+
+    def get_rule_data(self) -> dict:
+        port_val = self.port_spin.value()
+        return {
+            "description": self.desc_edit.text().strip(),
+            "protocol": self.proto_combo.currentText(),
+            "port": port_val if port_val > 0 else None,
+            "action": self.action_combo.currentText(),
+        }
 
 
 class FirewallPage(QWidget):
     def __init__(self, main_window):
         super().__init__()
         self.main_window = main_window
+        self.sig_db = SignatureDatabase()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -70,225 +126,293 @@ class FirewallPage(QWidget):
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
-        content_layout.addLayout(self._section_head("Firewall status", ""))
+        content_layout.addLayout(self._section_head("Network monitor status"))
         content_layout.addSpacing(12)
         content_layout.addWidget(self._build_status_card())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Network rules", "Manage rules"))
+        content_layout.addLayout(self._section_head("Custom monitoring rules"))
         content_layout.addSpacing(12)
         content_layout.addWidget(self._build_rules_list())
         content_layout.addSpacing(28)
-        content_layout.addLayout(self._section_head("Recent activity", "View all"))
+        content_layout.addLayout(self._section_head("Live network connections"))
         content_layout.addSpacing(12)
-        content_layout.addWidget(self._build_activity_log())
+        content_layout.addWidget(self._build_connections_table())
         content_layout.addStretch()
 
         layout.addWidget(scroll)
+        self.refresh_data()
 
     def _build_topbar(self):
         row = QHBoxLayout()
-        title = QLabel("Firewall")
+        title = QLabel("Firewall & Network Inspector")
         title.setObjectName("pageTitle")
         row.addWidget(title)
         row.addStretch()
+
+        refresh_btn = QPushButton("Refresh Sockets")
+        refresh_btn.setProperty("class", "secondaryBtn")
+        refresh_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        refresh_btn.clicked.connect(self.refresh_data)
+        row.addWidget(refresh_btn)
         return row
 
-    def _section_head(self, title, link_text):
+    def _section_head(self, title):
         row = QHBoxLayout()
         lbl = QLabel(title)
         lbl.setObjectName("sectionHead")
         row.addWidget(lbl)
         row.addStretch()
-        if link_text:
-            link = QLabel(link_text)
-            link.setObjectName("sectionLink")
-            link.setCursor(QCursor(Qt.PointingHandCursor))
-            row.addWidget(link)
         return row
 
     def _build_status_card(self):
         card = QFrame()
-        card.setObjectName("statusCard")
+        card.setObjectName("statsCard")
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 24, 24, 24)
-        card_layout.setSpacing(16)
+        card_layout.setSpacing(14)
 
         header = QHBoxLayout()
         icon = QLabel("🔥")
-        icon.setStyleSheet(f"font-size: 32px; background: transparent;")
-        title = QLabel("Firewall Protection")
-        title.setObjectName("cardTitle")
-        title.setStyleSheet(f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};")
-        
-        status_indicator = QLabel("Active")
-        status_indicator.setObjectName("statusBadge")
-        status_indicator.setStyleSheet(f"""
-            background-color: {MINT}33;
-            color: {MINT};
-            border-radius: 12px;
-            padding: 6px 14px;
-            font-weight: 600;
-            font-size: 12px;
-        """)
+        icon.setStyleSheet("font-size: 28px; background: transparent;")
+        title = QLabel("Firewall Traffic Inspector")
+        title.setStyleSheet(
+            f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};"
+        )
+
+        self.status_badge = QLabel("Monitoring")
+        self.status_badge.setObjectName("statusBadge")
 
         header.addWidget(icon)
         header.addWidget(title)
         header.addStretch()
-        header.addWidget(status_indicator)
+        header.addWidget(self.status_badge)
 
-        desc = QLabel("Your firewall is actively monitoring network traffic and blocking unauthorized connections.")
-        desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
-        desc.setWordWrap(True)
+        self.status_desc = QLabel(
+            "Inspecting live host sockets via psutil and matching ports against custom rules "
+            "and Sentinel's suspicious port database."
+        )
+        self.status_desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
+        self.status_desc.setWordWrap(True)
 
         stats_row = QHBoxLayout()
         stats_row.setSpacing(32)
-        
-        blocked_stat = self._build_stat("Blocked connections", "1,247", CORAL)
-        allowed_stat = self._build_stat("Allowed connections", "45,892", MINT)
-        threats_stat = self._build_stat("Threats blocked", "23", AMBER)
-        
-        stats_row.addWidget(blocked_stat)
-        stats_row.addWidget(allowed_stat)
-        stats_row.addWidget(threats_stat)
+        self.active_stat_val = self._build_stat("Active connections", "0", MINT, stats_row)
+        self.listen_stat_val = self._build_stat("Listening ports", "0", BLUE, stats_row)
+        self.flagged_stat_val = self._build_stat("Flagged endpoints", "0", CORAL, stats_row)
         stats_row.addStretch()
 
         card_layout.addLayout(header)
-        card_layout.addWidget(desc)
-        card_layout.addSpacing(16)
+        card_layout.addWidget(self.status_desc)
+        card_layout.addSpacing(8)
         card_layout.addLayout(stats_row)
 
         return card
 
-    def _build_stat(self, label, value, color):
+    def _build_stat(self, label, value, color, parent_row):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        
+
         val_lbl = QLabel(value)
-        val_lbl.setStyleSheet(f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 24px; color: {color};")
-        
+        val_lbl.setStyleSheet(
+            f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 24px; color: {color};"
+        )
         lbl_lbl = QLabel(label)
         lbl_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        
+
         layout.addWidget(val_lbl)
         layout.addWidget(lbl_lbl)
-        return widget
+        parent_row.addWidget(widget)
+        return val_lbl
 
     def _build_rules_list(self):
         container = QFrame()
-        container.setObjectName("rulesContainer")
+        container.setObjectName("statsCard")
         layout = QVBoxLayout(container)
         layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(8)
+        layout.setSpacing(10)
 
-        rules = [
-            ("Block incoming connections on port 22", True, "SSH"),
-            ("Allow HTTP/HTTPS traffic", True, "Web"),
-            ("Block P2P file sharing", False, "P2P"),
-            ("Allow local network traffic", True, "LAN"),
-        ]
-
-        for rule_text, is_active, tag in rules:
-            rule_item = self._build_rule_item(rule_text, is_active, tag)
-            layout.addWidget(rule_item)
+        self.rules_list_layout = QVBoxLayout()
+        self.rules_list_layout.setSpacing(8)
+        layout.addLayout(self.rules_list_layout)
 
         add_btn = QPushButton("+ Add new rule")
         add_btn.setObjectName("addRuleBtn")
         add_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        add_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent;
-                color: {MINT};
-                border: 1px dashed {MINT};
-                border-radius: 8px;
-                padding: 12px;
-                font-weight: 600;
-                font-size: 13px;
-            }}
-            QPushButton:hover {{
-                background: {MINT}11;
-            }}
-        """)
+        add_btn.setStyleSheet(
+            f"background: transparent; color: {MINT}; border: 1px dashed {MINT};"
+            " border-radius: 8px; padding: 10px; font-weight: 600; font-size: 13px;"
+        )
+        add_btn.clicked.connect(self._open_add_rule_dialog)
         layout.addWidget(add_btn)
 
         return container
 
-    def _build_rule_item(self, text, is_active, tag):
+    def _build_rule_item(self, rule: dict):
         item = QFrame()
         item.setObjectName("ruleItem")
         layout = QHBoxLayout(item)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(12)
 
+        is_active = bool(rule["enabled"])
         status_dot = QLabel("●")
-        status_color = MINT if is_active else TEXT_FAINT
-        status_dot.setStyleSheet(f"color: {status_color}; font-size: 12px;")
+        status_dot.setStyleSheet(f"color: {MINT if is_active else TEXT_FAINT}; font-size: 12px;")
 
-        text_lbl = QLabel(text)
+        port_txt = f":{rule['port']}" if rule.get("port") else " (Any port)"
+        text_lbl = QLabel(f"{rule['description']} [{rule['protocol']}{port_txt}]")
         text_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         text_lbl.setWordWrap(True)
 
-        tag_lbl = QLabel(tag)
-        tag_lbl.setObjectName("ruleTag")
-        tag_lbl.setStyleSheet(f"""
-            background: {BLUE}22;
-            color: {BLUE};
-            border-radius: 6px;
-            padding: 4px 10px;
-            font-size: 11px;
-            font-weight: 600;
-        """)
+        action_color = CORAL if rule["action"] == "BLOCK" else MINT
+        tag_lbl = QLabel(rule["action"])
+        tag_lbl.setStyleSheet(
+            f"background: {action_color}22; color: {action_color}; border-radius: 6px;"
+            " padding: 4px 10px; font-size: 11px; font-weight: 600;"
+        )
+
+        toggle_btn = QPushButton("Disable" if is_active else "Enable")
+        toggle_btn.setProperty("class", "actionBtn")
+        toggle_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        toggle_btn.clicked.connect(
+            lambda _c, rid=rule["id"], en=is_active: self._toggle_rule(rid, not en)
+        )
+
+        del_btn = QPushButton("Delete")
+        del_btn.setProperty("class", "actionBtn")
+        del_btn.setStyleSheet(f"color: {CORAL};")
+        del_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        del_btn.clicked.connect(lambda _c, rid=rule["id"]: self._delete_rule(rid))
 
         layout.addWidget(status_dot)
         layout.addWidget(text_lbl, 1)
         layout.addWidget(tag_lbl)
-
+        layout.addWidget(toggle_btn)
+        layout.addWidget(del_btn)
         return item
 
-    def _build_activity_log(self):
-        container = QFrame()
-        container.setObjectName("activityContainer")
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(0)
+    def _build_connections_table(self):
+        self.connections_table = QTableWidget()
+        self.connections_table.setColumnCount(6)
+        self.connections_table.setHorizontalHeaderLabels(
+            ["Process", "Proto", "Local Address", "Remote Address", "Status", "Inspection"]
+        )
+        self.connections_table.verticalHeader().setVisible(False)
+        self.connections_table.setAlternatingRowColors(True)
+        self.connections_table.setMinimumHeight(250)
+        self.connections_table.horizontalHeader().setStretchLastSection(True)
+        return self.connections_table
 
-        activities = [
-            ("Blocked connection from 192.168.1.45", "2 minutes ago", CORAL),
-            ("Allowed outbound connection to api.example.com", "5 minutes ago", MINT),
-            ("Blocked suspicious port scan", "12 minutes ago", AMBER),
-            ("Allowed local network discovery", "1 hour ago", MINT),
-        ]
+    def _open_add_rule_dialog(self):
+        dlg = AddFirewallRuleDialog(self)
+        if dlg.exec_() == QDialog.Accepted:
+            data = dlg.get_rule_data()
+            self.main_window.db.add_firewall_rule(
+                description=data["description"],
+                protocol=data["protocol"],
+                port=data["port"],
+                action=data["action"],
+            )
+            self.main_window.logger.log("INFO", f"Added firewall rule: {data['description']}")
+            self.refresh_data()
 
-        for i, (activity, time, color) in enumerate(activities):
-            activity_item = self._build_activity_item(activity, time, color)
-            layout.addWidget(activity_item)
-            if i < len(activities) - 1:
-                line = QLabel()
-                line.setFixedHeight(1)
-                line.setStyleSheet(f"background: {TEXT_FAINT}33;")
-                layout.addWidget(line)
+    def _toggle_rule(self, rule_id: int, enabled: bool):
+        self.main_window.db.toggle_firewall_rule(rule_id, enabled)
+        self.refresh_data()
 
-        return container
+    def _delete_rule(self, rule_id: int):
+        self.main_window.db.delete_firewall_rule(rule_id)
+        self.refresh_data()
 
-    def _build_activity_item(self, activity, time, color):
-        item = QWidget()
-        layout = QHBoxLayout(item)
-        layout.setContentsMargins(0, 12, 0, 12)
-        layout.setSpacing(12)
+    def refresh_data(self):
+        fw_enabled = self.main_window.modules.get_module_state("firewall")
+        badge_color = MINT if fw_enabled else AMBER
+        self.status_badge.setText("Active" if fw_enabled else "Module Paused")
+        self.status_badge.setStyleSheet(
+            f"background-color: {badge_color}33; color: {badge_color};"
+            " border-radius: 12px; padding: 6px 14px; font-weight: 600; font-size: 12px;"
+        )
 
-        icon = QLabel("●")
-        icon.setStyleSheet(f"color: {color}; font-size: 8px;")
+        # Refresh rules
+        _clear_layout(self.rules_list_layout)
+        rules = self.main_window.db.get_firewall_rules()
+        if not rules:
+            empty = QLabel(
+                "No custom monitoring rules configured yet. Add a rule to flag or track specific ports."
+            )
+            empty.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12.5px; padding: 8px;")
+            self.rules_list_layout.addWidget(empty)
+        else:
+            for rule in rules:
+                self.rules_list_layout.addWidget(self._build_rule_item(rule))
 
-        activity_lbl = QLabel(activity)
-        activity_lbl.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
-        activity_lbl.setWordWrap(True)
+        # Inspect live sockets
+        blocked_ports = {
+            r["port"]
+            for r in rules
+            if r["enabled"] and r["action"] == "BLOCK" and r.get("port")
+        }
+        suspicious_ports = set()
+        for p in self.sig_db.behavioral_signatures.get("suspicious_network_ports", []):
+            try:
+                suspicious_ports.add(int(p))
+            except (TypeError, ValueError):
+                pass
 
-        time_lbl = QLabel(time)
-        time_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+        try:
+            conns = psutil.net_connections(kind="inet")
+        except (psutil.AccessDenied, OSError):
+            conns = []
 
-        layout.addWidget(icon)
-        layout.addWidget(activity_lbl, 1)
-        layout.addWidget(time_lbl)
+        proc_names: dict[int, str] = {}
+        active_count = 0
+        listen_count = 0
+        flagged_count = 0
 
-        return item
+        self.connections_table.setRowCount(0)
+        for conn in conns[:100]:
+            laddr = f"{conn.laddr.ip}:{conn.laddr.port}" if conn.laddr else "—"
+            raddr = f"{conn.raddr.ip}:{conn.raddr.port}" if conn.raddr else "—"
+            lport = conn.laddr.port if conn.laddr else None
+            rport = conn.raddr.port if conn.raddr else None
+
+            proto = "TCP" if conn.type == 1 else ("UDP" if conn.type == 2 else str(conn.type))
+            status = conn.status or "OPEN"
+
+            if status == "LISTEN":
+                listen_count += 1
+            elif status == "ESTABLISHED":
+                active_count += 1
+
+            pid = conn.pid
+            if pid and pid not in proc_names:
+                try:
+                    proc_names[pid] = psutil.Process(pid).name()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    proc_names[pid] = f"pid:{pid}"
+            proc_name = proc_names.get(pid, "system") if pid else "system"
+
+            inspection = "Allowed"
+            if (lport in blocked_ports) or (rport in blocked_ports):
+                inspection = "Matches BLOCK Rule"
+                flagged_count += 1
+            elif (lport in suspicious_ports) or (rport in suspicious_ports):
+                inspection = "Suspicious Port Signature"
+                flagged_count += 1
+
+            row = self.connections_table.rowCount()
+            self.connections_table.insertRow(row)
+            self.connections_table.setItem(row, 0, QTableWidgetItem(proc_name))
+            self.connections_table.setItem(row, 1, QTableWidgetItem(proto))
+            self.connections_table.setItem(row, 2, QTableWidgetItem(laddr))
+            self.connections_table.setItem(row, 3, QTableWidgetItem(raddr))
+            self.connections_table.setItem(row, 4, QTableWidgetItem(status))
+            insp_item = QTableWidgetItem(inspection)
+            if inspection != "Allowed":
+                insp_item.setForeground(Qt.red)
+            self.connections_table.setItem(row, 5, insp_item)
+
+        self.active_stat_val.setText(str(active_count))
+        self.listen_stat_val.setText(str(listen_count))
+        self.flagged_stat_val.setText(str(flagged_count))

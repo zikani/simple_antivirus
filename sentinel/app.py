@@ -8,7 +8,7 @@ from sentinel.utils.headless_display import ensure_display
 def create_app():
     from PyQt5.QtWidgets import QApplication
 
-    app = QApplication(sys.argv)
+    app = QApplication(sys.argv[:1])
     app.setApplicationName("Sentinel")
     app.setOrganizationName("Sentinel Security")
     return app

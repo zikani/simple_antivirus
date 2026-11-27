@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -14,149 +15,147 @@ try:
 except ImportError:
     YARA_AVAILABLE = False
 
-from sentinel.utils.paths import app_data_dir
+from sentinel.utils.paths import app_data_dir, signatures_path
 
 
 class SignatureDatabase:
     """SQLite-based signature database for virus definitions."""
     
-    def __init__(self, db_path: Optional[Path] = None):
+    def __init__(self, db_path: Optional[Path] = None, auto_seed: bool = True):
+        self._is_default_db = db_path is None
         self.db_path = db_path or app_data_dir() / "signatures.db"
         self._yara_rules: Optional["yara.Rules"] = None
         self._connection: Optional[sqlite3.Connection] = None
-        self._initialize_db()
+        self._initialize_db(auto_seed=auto_seed)
     
     def _get_connection(self) -> sqlite3.Connection:
         """Get database connection (thread-safe)."""
-        # Create a new connection for each call to avoid threading issues
         conn = sqlite3.connect(str(self.db_path))
         conn.row_factory = sqlite3.Row
         return conn
     
-    def _initialize_db(self) -> None:
-        """Initialize database schema."""
-        conn = self._get_connection()
-        cursor = conn.cursor()
-        
-        # Version table
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS db_version (
-                id INTEGER PRIMARY KEY,
-                version TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
-        
-        # Hash blacklist
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS hash_blacklist (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                hash TEXT NOT NULL UNIQUE,
-                category TEXT,
-                added_at TEXT NOT NULL
-            )
-        """)
-        
-        # Suspicious extensions
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS suspicious_extensions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                extension TEXT NOT NULL UNIQUE,
-                description TEXT
-            )
-        """)
-        
-        # Double extension patterns
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS double_extension_patterns (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                pattern TEXT NOT NULL UNIQUE
-            )
-        """)
-        
-        # Heuristic folders
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS heuristic_folders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                folder_path TEXT NOT NULL UNIQUE
-            )
-        """)
-        
-        # Heuristic extensions
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS heuristic_extensions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                extension TEXT NOT NULL UNIQUE
-            )
-        """)
-        
-        # YARA rules
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS yara_rules (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                rule_name TEXT NOT NULL UNIQUE,
-                rule_content TEXT NOT NULL,
-                enabled INTEGER DEFAULT 1,
-                added_at TEXT NOT NULL
-            )
-        """)
-        
-        # File type priorities
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS file_type_priorities (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                extension TEXT NOT NULL UNIQUE,
-                priority TEXT NOT NULL
-            )
-        """)
-        
-        # Known malware hashes by category
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS known_malware_hashes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                hash TEXT NOT NULL,
-                category TEXT NOT NULL,
-                added_at TEXT NOT NULL,
-                UNIQUE(hash, category)
-            )
-        """)
-        
-        # Behavioral signatures
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS behavioral_signatures (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                type TEXT NOT NULL,
-                value TEXT NOT NULL,
-                description TEXT
-            )
-        """)
-        
-        conn.commit()
-        
-        # Load YARA rules
-        self._load_yara_rules()
+    def _initialize_db(self, auto_seed: bool = True) -> None:
+        """Initialize database schema and seed default definitions if empty."""
+        with closing(self._get_connection()) as conn:
+            cursor = conn.cursor()
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS db_version (
+                    id INTEGER PRIMARY KEY,
+                    version TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS hash_blacklist (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    hash TEXT NOT NULL UNIQUE,
+                    category TEXT,
+                    added_at TEXT NOT NULL
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS suspicious_extensions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    extension TEXT NOT NULL UNIQUE,
+                    description TEXT
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS double_extension_patterns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    pattern TEXT NOT NULL UNIQUE
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS heuristic_folders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    folder_path TEXT NOT NULL UNIQUE
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS heuristic_extensions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    extension TEXT NOT NULL UNIQUE
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS yara_rules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    rule_name TEXT NOT NULL UNIQUE,
+                    rule_content TEXT NOT NULL,
+                    enabled INTEGER DEFAULT 1,
+                    added_at TEXT NOT NULL
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS file_type_priorities (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    extension TEXT NOT NULL UNIQUE,
+                    priority TEXT NOT NULL
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS known_malware_hashes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    hash TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    added_at TEXT NOT NULL,
+                    UNIQUE(hash, category)
+                )
+            """)
+            
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS behavioral_signatures (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    type TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    description TEXT,
+                    UNIQUE(type, value)
+                )
+            """)
+            
+            conn.commit()
+            
+            cursor.execute("SELECT COUNT(*) FROM db_version")
+            is_empty = cursor.fetchone()[0] == 0
+
+        if auto_seed and is_empty and signatures_path().exists():
+            self.import_from_json(signatures_path())
+        else:
+            self._load_yara_rules()
     
     def _load_yara_rules(self) -> None:
         """Load YARA rules from database."""
         if not YARA_AVAILABLE:
             return
         
-        conn = self._get_connection()
-        cursor = conn.cursor()
-        
-        cursor.execute("""
-            SELECT rule_content FROM yara_rules WHERE enabled = 1
-        """)
-        
-        rules_data = cursor.fetchall()
+        with closing(self._get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT rule_name, rule_content FROM yara_rules WHERE enabled = 1
+            """)
+            rules_data = cursor.fetchall()
+
         if rules_data:
             try:
-                rules_dict = {}
-                for i, row in enumerate(rules_data):
-                    rules_dict[f"rule_{i}"] = row["rule_content"]
-                self._yara_rules = yara.compile(source=rules_dict)
+                rules_dict = {
+                    row["rule_name"]: row["rule_content"]
+                    for row in rules_data
+                }
+                self._yara_rules = yara.compile(sources=rules_dict)
             except Exception:
                 self._yara_rules = None
+        else:
+            self._yara_rules = None
     
     def close(self) -> None:
         """Close database connection."""
@@ -404,15 +403,22 @@ class SignatureDatabase:
     
     def add_behavioral_signature(self, sig_type: str, value: str, description: Optional[str] = None) -> None:
         """Add behavioral signature."""
-        conn = self._get_connection()
-        cursor = conn.cursor()
-        
-        cursor.execute("""
-            INSERT OR REPLACE INTO behavioral_signatures (type, value, description)
-            VALUES (?, ?, ?)
-        """, (sig_type, value, description))
-        
-        conn.commit()
+        val_str = str(value)
+        with closing(self._get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id FROM behavioral_signatures WHERE type = ? AND value = ?",
+                (sig_type, val_str),
+            )
+            if cursor.fetchone() is None:
+                cursor.execute(
+                    """
+                    INSERT INTO behavioral_signatures (type, value, description)
+                    VALUES (?, ?, ?)
+                    """,
+                    (sig_type, val_str, description),
+                )
+                conn.commit()
     
     def import_from_json(self, json_path: Path) -> None:
         """Import signatures from JSON file."""
@@ -464,9 +470,44 @@ class SignatureDatabase:
         behavioral = data.get("behavioral_signatures", {})
         for sig_type, values in behavioral.items():
             for value in values:
-                self.add_behavioral_signature(sig_type, value)
+                self.add_behavioral_signature(sig_type, str(value))
+
+    def get_summary(self) -> dict[str, int | str]:
+        """Return counts of loaded signatures and version."""
+        with closing(self._get_connection()) as conn:
+            cursor = conn.cursor()
+            counts = {}
+            for key, table in (
+                ("hashes", "hash_blacklist"),
+                ("known_hashes", "known_malware_hashes"),
+                ("extensions", "suspicious_extensions"),
+                ("double_extensions", "double_extension_patterns"),
+                ("yara_rules", "yara_rules"),
+                ("behavioral", "behavioral_signatures"),
+            ):
+                cursor.execute(f"SELECT COUNT(*) FROM {table}")
+                counts[key] = int(cursor.fetchone()[0])
+        counts["version"] = self.version
+        counts["total"] = (
+            counts["hashes"]
+            + counts["known_hashes"]
+            + counts["extensions"]
+            + counts["double_extensions"]
+            + counts["yara_rules"]
+            + counts["behavioral"]
+        )
+        return counts
+
+    def vacuum(self) -> None:
+        """Compact SQLite database storage."""
+        with closing(self._get_connection()) as conn:
+            conn.execute("VACUUM")
     
-    def reload(self) -> str:
-        """Reload database."""
-        self._load_yara_rules()
+    def reload(self, json_path: Optional[Path] = None) -> str:
+        """Reload definitions from JSON (if available) and recompile YARA rules."""
+        src = json_path or (signatures_path() if self._is_default_db else None)
+        if src and src.exists():
+            self.import_from_json(src)
+        else:
+            self._load_yara_rules()
         return self.version

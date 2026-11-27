@@ -44,23 +44,13 @@ QPushButton.navItem {{
 QPushButton.navItem:hover {{ background: rgba(148,168,196,15); color: {TEXT}; }}
 QPushButton.navItem:checked {{ background: {MINT_DIM}; color: {MINT}; font-weight: 600; }}
 
-QFrame#planCard {{
-    background-color: rgba(31,227,168,18);
-    border: 1px solid {LINE_STRONG};
+QFrame#ossCard {{
+    background-color: rgba(31,227,168,12);
+    border: 1px solid {LINE};
     border-radius: 12px;
 }}
-QLabel#planName {{ font-family: "{FONT_DISPLAY}"; font-weight: 700; font-size: 13px; color: {TEXT}; }}
-QLabel#planDesc {{ font-size: 11.5px; color: {TEXT_DIM}; }}
-QPushButton#upgradeBtn {{
-    background-color: {MINT};
-    color: #062017;
-    border: none;
-    border-radius: 8px;
-    padding: 8px;
-    font-weight: 700;
-    font-size: 12px;
-}}
-QPushButton#upgradeBtn:hover {{ background-color: #3EF0BE; }}
+QLabel#ossTitle {{ font-family: "{FONT_DISPLAY}"; font-weight: 700; font-size: 12.5px; color: {MINT}; }}
+QLabel#ossDesc {{ font-size: 11px; color: {TEXT_DIM}; }}
 
 QLabel#pageTitle {{ font-family: "{FONT_DISPLAY}"; font-size: 21px; font-weight: 700; }}
 QPushButton.iconBtn {{
@@ -71,13 +61,21 @@ QPushButton.iconBtn {{
     font-size: 15px;
 }}
 QPushButton.iconBtn:hover {{ background-color: {BG_CARD_HOVER}; color: {TEXT}; }}
-QLabel#avatar {{
-    background-color: {MINT};
-    color: #06121A;
-    border-radius: 18px;
-    font-weight: 700;
-    font-size: 13px;
-    font-family: "{FONT_DISPLAY}";
+QDialog {{
+    background-color: {BG};
+    color: {TEXT};
+}}
+QComboBox, QSpinBox, QTimeEdit {{
+    background-color: {BG_ELEVATED};
+    border: 1px solid {LINE_STRONG};
+    border-radius: 8px;
+    color: {TEXT};
+    padding: 6px 10px;
+}}
+QComboBox QAbstractItemView {{
+    background-color: {BG_ELEVATED};
+    color: {TEXT};
+    selection-background-color: {MINT_DIM};
 }}
 
 QFrame#heroCard {{

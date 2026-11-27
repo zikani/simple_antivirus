@@ -31,6 +31,6 @@ MODULE_DEFINITIONS = [
     ("web_shield", "Web Shield", "Blocks malicious and phishing sites before they load.", True, False),
     ("email_guard", "Email Guard", "Filters dangerous attachments and links from incoming mail.", True, False),
     ("firewall", "Firewall", "Monitors inbound and outbound traffic on this device.", True, False),
-    ("ransomware_shield", "Ransomware Shield", "Stops unauthorized apps from encrypting protected folders.", False, True),
+    ("ransomware_shield", "Ransomware Shield", "Stops unauthorized apps from encrypting protected folders.", True, False),
     ("behavior_shield", "Behavior Shield", "Watches running apps for suspicious activity in real time.", True, False),
 ]

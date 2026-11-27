@@ -38,9 +38,6 @@ class ModuleManager:
         return MODULE_DEFINITIONS
 
     def is_module_premium(self, key: str) -> bool:
-        for module_key, _, _, _, premium in MODULE_DEFINITIONS:
-            if module_key == key:
-                return premium
         return False
 
     def get_module_display_name(self, key: str) -> str:

@@ -35,15 +35,12 @@ class ScanEngine(QThread):
         super().__init__()
         self.scan_type = scan_type
         self.custom_path = custom_path
-        # Store settings data only - recreate objects in run()
-        self._settings_data = settings._data.copy() if settings else {}
-        
-        # Don't create any objects here - create in run() to avoid Qt threading issues
-        self.settings = None
-        self.logger = None
-        self.quarantine = None
-        self.signature_db = None
-        self.signature_checker = None
+        self.settings = settings or SettingsStore()
+        self._settings_data = self.settings._data.copy()
+        self.logger = logger
+        self.quarantine = quarantine
+        self.signature_db = SignatureDatabase()
+        self.signature_checker = SignatureChecker(self.signature_db)
         
         self._stopped = False
         self._files_checked = 0
@@ -243,7 +240,10 @@ class ScanEngine(QThread):
             if size_mb > max_size_mb and not scan_large:
                 return None
             
-            threat_type, reason = self.signature_checker.classify_threat(file_path, max_size_mb)
+            use_cache = self.settings.scan_cache_enabled if self.settings else True
+            threat_type, reason = self.signature_checker.classify_threat(
+                file_path, max_size_mb, use_cache=use_cache
+            )
             
             if threat_type:
                 threat = ThreatItem(
@@ -254,7 +254,10 @@ class ScanEngine(QThread):
                     action="detected"
                 )
                 
-                if self.settings.auto_quarantine and threat_type != ThreatType.TEST:
+                if self.quarantine and self.quarantine.db:
+                    self.quarantine.db.increment_stat("threats_blocked", 1)
+
+                if self.quarantine and self.settings and self.settings.auto_quarantine and threat_type != ThreatType.TEST:
                     self.quarantine.quarantine(file_path, threat_type.value, reason)
                     threat.action = "quarantined"
                 
