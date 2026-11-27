@@ -369,7 +369,7 @@ class PerformanceMonitor:
                         impact=impact
                     ))
                     i += 1
-                except WindowsError:
+                except OSError:
                     break
             
             winreg.CloseKey(startup_key)
@@ -392,12 +392,12 @@ class PerformanceMonitor:
                         impact=impact
                     ))
                     i += 1
-                except WindowsError:
+                except OSError:
                     break
             
             winreg.CloseKey(startup_key)
             
-        except (ImportError, WindowsError, OSError):
+        except (ImportError, OSError):
             pass
         
         return programs
@@ -440,7 +440,7 @@ class PerformanceMonitor:
                 winreg.CloseKey(startup_key)
                 self._startup_programs = None
                 return True
-            except WindowsError:
+            except OSError:
                 winreg.CloseKey(startup_key)
             
             # Try local machine
@@ -456,10 +456,10 @@ class PerformanceMonitor:
                 winreg.CloseKey(startup_key)
                 self._startup_programs = None
                 return True
-            except WindowsError:
+            except OSError:
                 winreg.CloseKey(startup_key)
                 
-        except (ImportError, WindowsError, OSError):
+        except (ImportError, OSError):
             pass
         
         return False

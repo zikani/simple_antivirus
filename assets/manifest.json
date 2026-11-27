@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-07-29T14:27:20",
+  "generated_at": "2026-11-27T19:56:56",
   "icon_count": 26,
   "color_count": 9,
   "sizes": [
@@ -3420,5 +3420,18 @@
         }
       }
     }
+  },
+  "app_icon": {
+    "png_sizes": [
+      16,
+      24,
+      32,
+      48,
+      64,
+      128,
+      256,
+      512
+    ],
+    "ico": "icons/sentinel.ico"
   }
 }

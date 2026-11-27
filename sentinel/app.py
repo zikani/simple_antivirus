@@ -2,12 +2,12 @@
 
 import sys
 
-from PyQt5.QtWidgets import QApplication
-
-from sentinel.ui.main_window import MainWindow
+from sentinel.utils.headless_display import ensure_display
 
 
 def create_app():
+    from PyQt5.QtWidgets import QApplication
+
     app = QApplication(sys.argv)
     app.setApplicationName("Sentinel")
     app.setOrganizationName("Sentinel Security")
@@ -15,7 +15,13 @@ def create_app():
 
 
 def main():
+    virtual_display = ensure_display()
+    from sentinel.ui.main_window import MainWindow
+
     app = create_app()
     window = MainWindow()
-    window.show()
+    if virtual_display:
+        window.showMaximized()
+    else:
+        window.show()
     sys.exit(app.exec_())

@@ -1,6 +1,7 @@
 """Application path helpers."""
 
 import os
+import tempfile
 from pathlib import Path
 
 
@@ -39,13 +40,19 @@ def default_config_path() -> Path:
 
 def quick_scan_roots() -> list[Path]:
     home = Path.home()
+    temp_dir = Path(os.environ.get("TEMP") or tempfile.gettempdir())
     candidates = [
         home / "Downloads",
         home / "Desktop",
         home / "Documents",
-        Path(os.environ.get("TEMP", home / "AppData" / "Local" / "Temp")),
+        home / "AppData" / "Local" / "Temp",
+        temp_dir,
     ]
-    return [p for p in candidates if p.exists()]
+    roots: list[Path] = []
+    for p in candidates:
+        if p.exists() and p not in roots:
+            roots.append(p)
+    return roots
 
 
 def full_scan_roots() -> list[Path]:
