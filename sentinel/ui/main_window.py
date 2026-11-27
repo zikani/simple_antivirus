@@ -5,8 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from PyQt5.QtCore import Qt, QSize
-from PyQt5.QtGui import QCursor, QIcon
+from PyQt5.QtCore import (
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPropertyAnimation,
+    QSize,
+    Qt,
+)
+from PyQt5.QtGui import QCursor, QIcon, QTransform
 from PyQt5.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -22,7 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from sentinel.core import Database
-from sentinel.core.constants import MINT
+from sentinel.core.constants import BG_ELEVATED, MINT
 from sentinel.core.logger import ActivityLogger
 from sentinel.core.models import ScanType, ThreatItem
 from sentinel.core.modules import ModuleManager
@@ -44,12 +50,37 @@ if ASSETS_DIR.exists():
 else:
     get_icon = None
 
+SIDEBAR_EXPANDED = 248
+SIDEBAR_COLLAPSED = 76
+
+
+def _load_window_icon() -> QIcon:
+    icon = QIcon()
+    icons_dir = ASSETS_DIR / "icons"
+    for size in (16, 24, 32, 48, 64, 128, 256, 512):
+        candidate = icons_dir / f"sentinel_{size}.png"
+        if candidate.exists():
+            icon.addFile(str(candidate))
+    return icon
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Sentinel — Open-Source Security Suite")
-        self.resize(1280, 840)
+        self.setWindowFlags(
+            Qt.Window
+            | Qt.WindowTitleHint
+            | Qt.WindowSystemMenuHint
+            | Qt.WindowMinimizeButtonHint
+            | Qt.WindowMaximizeButtonHint
+            | Qt.WindowCloseButtonHint
+        )
+        win_icon = _load_window_icon()
+        if not win_icon.isNull():
+            self.setWindowIcon(win_icon)
+        self.resize(1220, 780)
+        self.setMinimumSize(980, 660)
         self.setStyleSheet(STYLESHEET)
 
         self.db = Database()
@@ -62,6 +93,7 @@ class MainWindow(QMainWindow):
 
         self.scan_engine: ScanEngine | None = None
         self.sidebar_collapsed = False
+        self._sidebar_anim: QParallelAnimationGroup | None = None
         self._force_quit = False
 
         # System tray setup
@@ -87,28 +119,43 @@ class MainWindow(QMainWindow):
         self.realtime.threat_detected.connect(self._on_realtime_threat, Qt.QueuedConnection)
         self.scheduler.scan_triggered.connect(self._on_scheduled_scan, Qt.QueuedConnection)
 
-        if self.modules.get_module_state("file_shield"):
+        if self.modules.get_module_state("file_shield") and self.settings.realtime_on_startup:
             self.realtime.enable()
 
         self._sync_tray_protection_state()
 
+    def _chevron_icon(self, collapsed: bool) -> QIcon:
+        if not get_icon:
+            return QIcon()
+        base = get_icon("chevron_right", "dim", 32).pixmap(28, 28)
+        if not collapsed:
+            base = base.transformed(QTransform().rotate(180), Qt.SmoothTransformation)
+        return QIcon(base)
+
     def _build_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(236)
+        sidebar.setMinimumWidth(SIDEBAR_EXPANDED)
+        sidebar.setMaximumWidth(SIDEBAR_EXPANDED)
         lay = QVBoxLayout(sidebar)
         lay.setContentsMargins(16, 24, 16, 20)
-        lay.setSpacing(2)
+        lay.setSpacing(4)
+        self.sidebar_layout = lay
 
         brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
         if get_icon:
             brand_icon = QLabel()
-            brand_icon.setPixmap(get_icon("shield_check", "mint", 24).pixmap(24, 24))
+            brand_icon.setFixedSize(36, 36)
+            brand_icon.setAlignment(Qt.AlignCenter)
+            brand_icon.setPixmap(get_icon("shield_check", "mint", 48).pixmap(36, 36))
         else:
             brand_icon = QLabel("🛡")
-            brand_icon.setStyleSheet(f"font-size: 24px; color: {MINT}; background: transparent;")
+            brand_icon.setStyleSheet(f"font-size: 30px; color: {MINT}; background: transparent;")
         brand_name = QLabel("Sentinel.")
         brand_name.setObjectName("brand")
+        self.brand_icon_lbl = brand_icon
+        self.brand_name_lbl = brand_name
         brand_row.addWidget(brand_icon)
         brand_row.addWidget(brand_name)
         brand_row.addStretch()
@@ -116,26 +163,32 @@ class MainWindow(QMainWindow):
         brand_wrap.setLayout(brand_row)
         self.brand_wrap = brand_wrap
         lay.addWidget(brand_wrap)
-        lay.addSpacing(24)
+        lay.addSpacing(22)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
+        self.nav_group_labels: list[QLabel] = []
+        self.nav_labels: dict[str, str] = {}
 
         def add_group_label(text):
             lbl = QLabel(text.upper())
             lbl.setObjectName("navGroupLabel")
+            self.nav_group_labels.append(lbl)
             lay.addWidget(lbl)
 
         def add_nav_item(icon_name, text, checked=False, page_id=None):
             btn = QPushButton(text)
             btn.setProperty("class", "navItem")
+            btn.setProperty("collapsed", False)
             btn.setCheckable(True)
             btn.setChecked(checked)
+            btn.setToolTip(text)
             btn.setCursor(QCursor(Qt.PointingHandCursor))
             if get_icon and icon_name:
-                btn.setIcon(get_icon(icon_name, "dim", 24))
-                btn.setIconSize(QSize(24, 24))
+                btn.setIcon(get_icon(icon_name, "dim", 32))
+                btn.setIconSize(QSize(28, 28))
             if page_id:
+                self.nav_labels[page_id] = text
                 btn.clicked.connect(lambda: self._navigate_to(page_id))
             self.nav_group.addButton(btn)
             lay.addWidget(btn)
@@ -147,26 +200,28 @@ class MainWindow(QMainWindow):
         self.nav_buttons["status"] = add_nav_item("shield_check", "Status", checked=True, page_id="status")
         self.nav_buttons["scans"] = add_nav_item("search", "Scans", page_id="scans")
         self.nav_buttons["quarantine"] = add_nav_item("virus", "Quarantine", page_id="quarantine")
-        lay.addSpacing(14)
+        lay.addSpacing(12)
 
         add_group_label("Protection")
         self.nav_buttons["firewall"] = add_nav_item("firewall", "Firewall", page_id="firewall")
         self.nav_buttons["performance"] = add_nav_item("behavior_shield", "Performance", page_id="performance")
         self.nav_buttons["privacy"] = add_nav_item("privacy_lock", "Privacy", page_id="privacy")
         self.nav_buttons["vpn"] = add_nav_item("shield_plain", "Network / VPN", page_id="vpn")
-        lay.addSpacing(14)
+        lay.addSpacing(12)
 
         add_group_label("General")
         self.nav_buttons["settings"] = add_nav_item("settings_gear", "Settings", page_id="settings")
 
-        # Add toggle button at bottom
+        # Sidebar collapse/expand toggle button
         toggle_btn = QPushButton("Collapse")
         toggle_btn.setProperty("class", "navItem")
+        toggle_btn.setProperty("collapsed", False)
         toggle_btn.setCheckable(False)
+        toggle_btn.setToolTip("Collapse sidebar")
         toggle_btn.setCursor(QCursor(Qt.PointingHandCursor))
         if get_icon:
-            toggle_btn.setIcon(get_icon("chevron_right", "dim", 24))
-            toggle_btn.setIconSize(QSize(24, 24))
+            toggle_btn.setIcon(self._chevron_icon(False))
+            toggle_btn.setIconSize(QSize(28, 28))
         toggle_btn.clicked.connect(self._toggle_sidebar)
         self.toggle_btn = toggle_btn
         lay.addWidget(toggle_btn)
@@ -231,34 +286,72 @@ class MainWindow(QMainWindow):
         """Alias for navigation compatibility."""
         self._navigate_to(page_id)
 
-    def _toggle_sidebar(self):
-        self.sidebar_collapsed = not self.sidebar_collapsed
-        if self.sidebar_collapsed:
-            self.sidebar.setFixedWidth(64)
+    def _apply_sidebar_collapsed_visuals(self, collapsed: bool):
+        for btn in list(self.nav_buttons.values()) + [self.toggle_btn]:
+            btn.setProperty("collapsed", collapsed)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+        if collapsed:
+            self.sidebar_layout.setContentsMargins(10, 20, 10, 16)
             for btn in self.nav_buttons.values():
                 btn.setText("")
             self.toggle_btn.setText("")
-            self.brand_wrap.findChild(QLabel, "brand").hide()
-            for child in self.sidebar.findChildren(QLabel):
-                if child.objectName() == "navGroupLabel":
-                    child.hide()
+            self.toggle_btn.setToolTip("Expand sidebar")
+            self.toggle_btn.setIcon(self._chevron_icon(True))
+            self.brand_name_lbl.hide()
+            for lbl in self.nav_group_labels:
+                lbl.hide()
             self.oss_card.hide()
         else:
-            self.sidebar.setFixedWidth(236)
-            self.nav_buttons["status"].setText("Status")
-            self.nav_buttons["scans"].setText("Scans")
-            self.update_quarantine_badge()
-            self.nav_buttons["firewall"].setText("Firewall")
-            self.nav_buttons["performance"].setText("Performance")
-            self.nav_buttons["privacy"].setText("Privacy")
-            self.nav_buttons["vpn"].setText("Network / VPN")
-            self.nav_buttons["settings"].setText("Settings")
-            self.toggle_btn.setText("Collapse")
-            self.brand_wrap.findChild(QLabel, "brand").show()
-            for child in self.sidebar.findChildren(QLabel):
-                if child.objectName() == "navGroupLabel":
-                    child.show()
-            self.oss_card.show()
+            self.sidebar_layout.setContentsMargins(16, 24, 16, 20)
+            self.toggle_btn.setToolTip("Collapse sidebar")
+            self.toggle_btn.setIcon(self._chevron_icon(False))
+
+    def _restore_sidebar_expanded_labels(self):
+        if self.sidebar_collapsed:
+            return
+        for page_id, btn in self.nav_buttons.items():
+            if page_id == "quarantine":
+                self.update_quarantine_badge()
+            else:
+                btn.setText(self.nav_labels.get(page_id, ""))
+        self.toggle_btn.setText("Collapse")
+        self.brand_name_lbl.show()
+        for lbl in self.nav_group_labels:
+            lbl.show()
+        self.oss_card.show()
+
+    def _toggle_sidebar(self):
+        self.sidebar_collapsed = not self.sidebar_collapsed
+        target_width = SIDEBAR_COLLAPSED if self.sidebar_collapsed else SIDEBAR_EXPANDED
+        start_width = self.sidebar.width() or (
+            SIDEBAR_EXPANDED if self.sidebar_collapsed else SIDEBAR_COLLAPSED
+        )
+
+        if self._sidebar_anim is not None:
+            self._sidebar_anim.stop()
+            try:
+                self._sidebar_anim.finished.disconnect()
+            except TypeError:
+                pass
+
+        self._apply_sidebar_collapsed_visuals(self.sidebar_collapsed)
+
+        group = QParallelAnimationGroup(self)
+        for prop in (b"minimumWidth", b"maximumWidth"):
+            anim = QPropertyAnimation(self.sidebar, prop)
+            anim.setDuration(220)
+            anim.setStartValue(start_width)
+            anim.setEndValue(target_width)
+            anim.setEasingCurve(QEasingCurve.InOutCubic)
+            group.addAnimation(anim)
+
+        if not self.sidebar_collapsed:
+            group.finished.connect(self._restore_sidebar_expanded_labels)
+
+        self._sidebar_anim = group
+        group.start()
 
     def update_quarantine_badge(self):
         count = self.quarantine.get_count()
@@ -267,6 +360,7 @@ class MainWindow(QMainWindow):
             text = "Quarantine"
             if count > 0:
                 text += f" ({count})"
+            btn.setToolTip(text)
             btn.setText(text if not self.sidebar_collapsed else "")
 
     def _setup_system_tray(self):
@@ -274,7 +368,7 @@ class MainWindow(QMainWindow):
         self.tray_icon = QSystemTrayIcon(self)
 
         if get_icon:
-            tray_pixmap = get_icon("shield_check", "mint", 32).pixmap(32, 32)
+            tray_pixmap = get_icon("shield_check", "mint", 64).pixmap(64, 64)
             tray_icon = QIcon(tray_pixmap)
         else:
             tray_icon = self.style().standardIcon(self.style().SP_ComputerIcon)
@@ -424,9 +518,10 @@ class MainWindow(QMainWindow):
             app.quit()
 
     def closeEvent(self, event):
-        """Minimize to tray on window close unless quitting explicitly."""
+        """Minimize to tray on window close if enabled, unless quitting explicitly."""
         if (
             not self._force_quit
+            and self.settings.minimize_to_tray
             and QSystemTrayIcon.isSystemTrayAvailable()
             and self.tray_icon.isVisible()
         ):

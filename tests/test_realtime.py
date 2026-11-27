@@ -95,6 +95,7 @@ class TestRealTimeProtection:
     
     def test_should_scan_file_large(self, protection: RealTimeProtection, temp_file_dir: Path):
         """Test that large files are skipped."""
+        protection.settings.max_file_size_mb = 50
         large_file = temp_file_dir / "large.txt"
         large_file.write_text("x" * 60 * 1024 * 1024)  # 60 MB
         

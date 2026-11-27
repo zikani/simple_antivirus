@@ -91,17 +91,14 @@ class ScanEngine(QThread):
         print(f"[DEBUG] Excluded folders: {excluded}")
         print(f"[DEBUG] Max file size: {max_size_mb}MB, scan large: {scan_large}")
         
-        # Log scan roots for debugging
-        self.logger.log("INFO", f"Scan roots: {roots}")
+        if self.settings.local_diagnostics:
+            self.logger.log("INFO", f"Scan roots: {roots}")
         
-        print(f"[DEBUG] Collecting files with priority...")
         # Collect all files with priorities
         all_files = self._collect_files_with_priority(roots, excluded)
         
-        print(f"[DEBUG] Files collected: {len(all_files)}")
-        
-        # Log file count for debugging
-        self.logger.log("INFO", f"Files to scan: {len(all_files)}")
+        if self.settings.local_diagnostics:
+            self.logger.log("INFO", f"Files queued for scan: {len(all_files)}")
         
         # Sort by priority (high first)
         all_files.sort(key=lambda x: self._priority_value(x[1]), reverse=True)
@@ -215,6 +212,7 @@ class ScanEngine(QThread):
         return priority_map.get(priority, 1)
 
     def _walk_directory(self, root: Path, excluded: list[str]):
+        excluded_exts = set(self.settings.excluded_extensions) if self.settings else set()
         try:
             for item in root.rglob("*"):
                 if self._stopped:
@@ -223,6 +221,9 @@ class ScanEngine(QThread):
                 if not item.is_file():
                     continue
                 
+                if excluded_exts and item.suffix.lower() in excluded_exts:
+                    continue
+
                 str_path = str(item)
                 if any(excl in str_path for excl in excluded):
                     continue
@@ -241,8 +242,16 @@ class ScanEngine(QThread):
                 return None
             
             use_cache = self.settings.scan_cache_enabled if self.settings else True
+            yara_on = self.settings.yara_enabled if self.settings else True
+            behav_on = self.settings.behavioral_enabled if self.settings else True
+            sensitivity = self.settings.heuristic_sensitivity if self.settings else "medium"
             threat_type, reason = self.signature_checker.classify_threat(
-                file_path, max_size_mb, use_cache=use_cache
+                file_path,
+                max_size_mb,
+                use_cache=use_cache,
+                yara_enabled=yara_on,
+                behavioral_enabled=behav_on,
+                heuristic_sensitivity=sensitivity,
             )
             
             if threat_type:

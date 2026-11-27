@@ -85,8 +85,10 @@ class RealTimeProtection(QObject):
                 user_profile / "Desktop",
                 user_profile / "Documents",
                 user_profile / "AppData" / "Local" / "Temp",
-                Path(tempfile.gettempdir()),
             ]
+            tmp_dir = Path(tempfile.gettempdir())
+            if str(tmp_dir) != "/tmp":
+                watch_dirs.append(tmp_dir)
             
             for watch_dir in watch_dirs:
                 if watch_dir.exists():
@@ -204,30 +206,38 @@ class RealTimeProtection(QObject):
         if not file_path.exists():
             return False
         
-        # Check file extension
         ext = file_path.suffix.lower()
-        high_priority_exts = [
-            ".exe", ".dll", ".sys", ".bat", ".cmd", ".ps1", 
-            ".vbs", ".js", ".jar", ".msi", ".scr", ".com"
-        ]
-        
-        if ext in high_priority_exts:
-            return True
-        
-        # Check file size (skip very large files)
-        try:
-            size_mb = file_path.stat().st_size / (1024 * 1024)
-            if size_mb > 50:  # Skip files larger than 50MB
-                return False
-        except Exception:
+
+        # Never quarantine/lock active SQLite databases or system lock files
+        if ext in {".db", ".db-journal", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".lock"}:
             return False
-        
-        # Check if in excluded folders
+
+        # Skip excluded extensions first
+        if ext and ext in set(self.settings.excluded_extensions):
+            return False
+
+        # Skip excluded folders
         excluded = self.settings.excluded_folders
         str_path = str(file_path)
         if any(excl in str_path for excl in excluded):
             return False
-        
+
+        high_priority_exts = [
+            ".exe", ".dll", ".sys", ".bat", ".cmd", ".ps1",
+            ".vbs", ".js", ".jar", ".msi", ".scr", ".com"
+        ]
+        if ext in high_priority_exts:
+            return True
+
+        # Check file size (respect user cap)
+        max_mb = self.settings.max_file_size_mb
+        try:
+            size_mb = file_path.stat().st_size / (1024 * 1024)
+            if size_mb > max_mb and not self.settings.scan_large_files:
+                return False
+        except Exception:
+            return False
+
         return True
     
     def _scan_file(self, file_path: Path) -> Optional[ThreatItem]:
@@ -235,8 +245,11 @@ class RealTimeProtection(QObject):
         try:
             threat_type, reason = self.signature_checker.classify_threat(
                 file_path, 
-                max_size_mb=50,
-                use_cache=False  # Don't use cache for real-time scanning
+                max_size_mb=self.settings.max_file_size_mb,
+                use_cache=False,  # Don't use cache for real-time scanning
+                yara_enabled=self.settings.yara_enabled,
+                behavioral_enabled=self.settings.behavioral_enabled,
+                heuristic_sensitivity=self.settings.heuristic_sensitivity,
             )
             
             if threat_type:

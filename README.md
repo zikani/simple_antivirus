@@ -1,13 +1,13 @@
-# 🛡️ Sentinel Antivirus
+# Sentinel Security Suite
 
 <div align="center">
 
-![Python](https://img.shields.io/badge/Python-3.8%2B-blue)
+![Python](https://img.shields.io/badge/Python-3.9%2B-blue)
 ![PyQt5](https://img.shields.io/badge/PyQt5-5.15%2B-green)
-![License](https://img.shields.io/badge/License-Educational-orange)
-![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
+![License](https://img.shields.io/badge/License-GPL--3.0-emerald)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
-**A modern PyQt5-based antivirus desktop application with real-time scanning, quarantine management, and comprehensive protection modules.**
+**An open-source PyQt5 desktop security suite with real-time file monitoring, YARA & hash detection, quarantine management, firewall/network inspection, performance optimization, and scheduled scanning.**
 
 [Installation](#-installation) • [Documentation](#-documentation) • [Features](#-features) • [Contributing](#-contributing)
 
@@ -15,36 +15,39 @@
 
 ---
 
-## ✨ Features
+## Features
 
-- 🔍 **Real-time Scanning** - Quick, Full, and Custom scan types with heuristic detection
-- 📦 **Quarantine System** - Isolate and manage detected threats with restore/delete options
-- 🛡️ **Protection Modules** - Toggleable File Shield, Web Shield, Email Guard, Firewall, and more
-- 📝 **Activity Logging** - Real-time activity log with threat detection events
-- 💾 **Persistent Settings** - Configuration persistence across application restarts
-- 🧪 **EICAR Detection** - Standard EICAR test file detection for verification
-- 🎨 **Modern UI** - Clean, dark-themed interface inspired by Avast/AVG
+- **Open Source & Fully Unlocked** — No accounts, login gates, telemetry paywalls, or locked tiers; all security modules and tools are free for users and contributors.
+- **Multi-Engine Threat Detection** — Combines EICAR verification, MD5/SHA-256 hash matching, compiled YARA rules (`yara-python`), behavioral name/port matching, suspicious/double extensions, and configurable heuristic sensitivity.
+- **Real-Time File System Shield** — Watches Downloads, Desktop, Documents, and system temporary directories via `watchdog`, respecting folder/extension exclusions and file size limits.
+- **On-Demand & Scheduled Scans** — Quick, Full, and Custom folder scans in background `QThread` workers plus daily/weekly/monthly scheduled scans via `ScanScheduler`.
+- **Quarantine Vault** — Safely isolates detected threats with UUID filenames in local storage with one-click Restore and Permanent Delete actions.
+- **Firewall & Network Inspector** — Inspects live host sockets (`psutil.net_connections`), flags suspicious ports from `SignatureDatabase`, and persists custom monitoring rules.
+- **Performance & Privacy Tools** — Live CPU/memory/disk health monitoring, junk/cache scanner & cleaner, startup program manager, database compaction, and local privacy posture scoring.
+- **Network / VPN Inspector** — Detects active tunnel adapters (`tun`, `tap`, `wg`, `utun`, etc.), DNS resolvers, interface counters, and inspects `.ovpn` / WireGuard `.conf` profiles.
+- **General & Advanced Settings** — Complete configuration UI with startup/tray behavior, scan size caps, heuristic sensitivity, YARA/behavioral toggles, scan cache clearing, excluded folders/extensions, and JSON config import/export/reset.
 
-## 📸 Screenshots
+---
 
-### Status Page
-Main dashboard with scan controls, module toggles, and activity log.
+## Pages
 
-### Scans Page
-Scan type selection, live progress, results table, and scan history.
+- **Status** — Main protection dashboard with `StatusRing`, quick-access summary cards, protection module toggles, monthly counters, live activity log, and alerts/help dialogs.
+- **Scans** — Quick, Full, and Custom scan launchers, schedule summary/configuration dialog, real-time progress bar, results table with quarantine/delete controls, and scan history.
+- **Quarantine** — View isolated items, restore false positives to their original path, or permanently remove quarantined files.
+- **Firewall** — Inspect live network sockets, match against custom allow/block rules and suspicious port signatures.
+- **Performance** — Real-time CPU/RAM/disk telemetry, temp/browser/app cache cleaner, startup program inspection, SQLite `VACUUM`, and live Process & Memory Inspector.
+- **Privacy** — Dynamic 0–100 local privacy & hardening posture score with recommendations, privacy toggles, and secure local trace cleanup.
+- **Network / VPN** — Live interface table, tunnel status detection, DNS check, installed VPN CLI detection, and profile parser.
+- **Settings** — Divided into **General settings**, **Advanced settings**, **Excluded folders**, **Virus definitions**, and **About / EICAR test reference**.
 
-### Quarantine Page
-View and manage quarantined files with restore/delete actions.
+---
 
-### Settings Page
-Configure auto-quarantine, exclusions, and update definitions.
-
-## 🚀 Installation
+## Installation
 
 ### Prerequisites
 
-- Python 3.8 or higher
-- Windows 10 or later
+- Python 3.9 or higher
+- Windows 10/11, Linux (X11/Wayland or headless Xvfb), or macOS
 
 ### Quick Start
 
@@ -56,133 +59,124 @@ cd sentinel-antivirus
 # Install dependencies
 pip install -r requirements.txt
 
-# Run the application
+# Run the desktop application
 python main.py
 ```
 
-For detailed installation instructions, see the [Installation Guide](docs/INSTALLATION.md).
+For platform-specific dependencies and headless Linux setup (`Xvfb` + `noVNC`), see the [Installation Guide](docs/INSTALLATION.md).
 
-## 📖 Documentation
+---
 
-- **[Installation Guide](docs/INSTALLATION.md)** - Detailed setup instructions
-- **[Architecture Documentation](docs/ARCHITECTURE.md)** - System design and components
-- **[API Documentation](docs/API.md)** - Public API reference
-- **[Contributing Guide](docs/CONTRIBUTING.md)** - How to contribute
+## Documentation
 
-## 🏗️ Project Structure
+- **[Installation Guide](docs/INSTALLATION.md)** — Cross-platform setup, dependencies, and troubleshooting
+- **[Architecture Documentation](docs/ARCHITECTURE.md)** — Layer design, threading, and data flow
+- **[API Documentation](docs/API.md)** — Public core services, models, and extension points
+- **[Contributing Guide](docs/CONTRIBUTING.md)** — Development setup, testing, and PR workflow
+
+---
+
+## Project Structure
 
 ```
 sentinel/
-├── main.py                      # Entry point
-├── requirements.txt             # Dependencies
-├── README.md                    # This file
-├── docs/                        # Documentation
+├── main.py                        # Desktop entry point
+├── requirements.txt               # Python runtime dependencies
+├── README.md
+├── assets/                        # Generated PNG icons & loader (icons_loader.py, icons/)
+├── config/
+│   └── default_config.json        # Default General, Advanced, and module settings
+├── data/
+│   └── signatures.json            # Initial hashes, YARA rules, behavioral & heuristic signatures
+├── docs/
 │   ├── INSTALLATION.md
 │   ├── ARCHITECTURE.md
 │   ├── API.md
 │   └── CONTRIBUTING.md
-├── config/
-│   └── default_config.json      # Default settings
-├── data/
-│   └── signatures.json          # Detection signatures
 ├── sentinel/
-│   ├── app.py                   # Application bootstrap
+│   ├── app.py                     # QApplication bootstrap, app icon, headless display support
 │   ├── core/
-│   │   ├── constants.py         # UI constants and colors
-│   │   ├── models.py            # Data models
-│   │   ├── settings.py          # Settings persistence
-│   │   ├── database.py          # SQLite database
-│   │   ├── signatures.py        # Signature detection
-│   │   ├── scanner.py           # Scan engine (QThread)
-│   │   ├── quarantine.py        # Quarantine management
-│   │   ├── modules.py           # Module state management
-│   │   └── logger.py            # Activity logging
+│   │   ├── constants.py           # Palette, typography, module definitions, EICAR test string
+│   │   ├── database.py            # Thread-safe SQLite storage (logs, history, quarantine, rules, schedules)
+│   │   ├── logger.py              # ActivityLogger with live UI callback dispatch
+│   │   ├── models.py              # Dataclasses & enums (ThreatItem, ScanReport, ThreatType, etc.)
+│   │   ├── modules.py             # Protection module state manager
+│   │   ├── performance.py         # Real CPU/RAM/disk telemetry, junk cleanup, startup manager
+│   │   ├── quarantine.py          # UUID quarantine isolation, restore & permanent delete
+│   │   ├── realtime.py            # Watchdog-based RealTimeProtection monitor
+│   │   ├── scanner.py             # QThread-based ScanEngine
+│   │   ├── scheduler.py           # QTimer-based ScanScheduler
+│   │   ├── settings.py            # SettingsStore with General/Advanced settings & import/export
+│   │   ├── signature_db.py        # SQLite SignatureDatabase seeded from data/signatures.json
+│   │   └── signatures.py          # SignatureChecker (EICAR, MD5/SHA-256, YARA, heuristics, cache)
 │   ├── ui/
-│   │   ├── styles.py            # UI stylesheet
+│   │   ├── main_window.py         # MainWindow with animated collapsible sidebar & system tray
+│   │   ├── styles.py              # Global PyQt5 QSS theme
 │   │   ├── widgets/
-│   │   │   ├── toggle_switch.py
-│   │   │   ├── status_ring.py
-│   │   │   ├── common.py        # Shared widgets
-│   │   │   └── placeholder_page.py
-│   │   ├── pages/
-│   │   │   ├── status_page.py
-│   │   │   ├── scans_page.py
-│   │   │   ├── quarantine_page.py
-│   │   │   └── settings_page.py
-│   │   └── main_window.py       # Main window
+│   │   │   ├── common.py          # QuickCard, ModuleCard, LogRow, icon badge helpers
+│   │   │   ├── schedule_dialog.py # Recurring scan schedule manager dialog
+│   │   │   ├── status_ring.py     # Animated circular protection status ring
+│   │   │   └── toggle_switch.py   # Custom pill toggle switch
+│   │   └── pages/
+│   │       ├── status_page.py
+│   │       ├── scans_page.py
+│   │       ├── quarantine_page.py
+│   │       ├── firewall_page.py
+│   │       ├── performance_page.py
+│   │       ├── privacy_page.py
+│   │       ├── vpn_page.py
+│   │       └── settings_page.py
 │   └── utils/
-│       └── paths.py             # Path helpers
+│       ├── headless_display.py    # Optional Xvfb/Openbox/x11vnc/noVNC helper for headless Linux
+│       └── paths.py               # Cross-platform data, config, quarantine, and scan root paths
+└── tests/                         # Pytest suite (core & UI)
 ```
-
-## 🔬 Detection Rules
-
-Sentinel uses multiple detection methods:
-
-1. **EICAR Standard Test String** - Detects the standard EICAR test file
-2. **Hash Blacklist** - Matches files against known threat hashes (configurable in `data/signatures.json`)
-3. **Suspicious Extensions** - Flags files with dangerous extensions (`.exe.js`, `.scr`, double extensions)
-4. **Heuristic Detection** - Identifies small executables in high-risk folders (Downloads, Temp)
-
-## 🧪 EICAR Test File
-
-To verify Sentinel's detection capabilities, you can create an EICAR test file:
-
-1. Create a new text file (e.g., `eicar_test.txt`)
-2. Paste the following string:
-   ```
-   X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*
-   ```
-3. Save the file in your Downloads folder
-4. Run a Quick scan from the Status page
-5. Sentinel will detect this as a `TestThreat` (safe to use for testing)
-
-> **Note**: The EICAR test string is harmless and is used by antivirus vendors worldwide to verify detection capabilities.
-
-## 💾 Data Storage
-
-- **Configuration**: `%APPDATA%\Sentinel\config.json`
-- **Database**: `%APPDATA%\Sentinel\sentinel.db`
-- **Quarantine**: `%APPDATA%\Sentinel\quarantine\`
-
-## 📄 Pages
-
-- **Status** - Main dashboard with scan controls, module toggles, and activity log
-- **Scans** - Scan type selection, live progress, results table, and scan history
-- **Quarantine** - View and manage quarantined files with restore/delete actions
-- **Settings** - Configure auto-quarantine, exclusions, and update definitions
-- **Firewall/Performance/Privacy/VPN** - Premium features (placeholder pages)
-
-## 🛠️ Dependencies
-
-```
-PyQt5>=5.15
-pytest>=7.0
-```
-
-## 🤝 Contributing
-
-Contributions are welcome! Please read the [Contributing Guide](docs/CONTRIBUTING.md) for details on our code of conduct and the process for submitting pull requests.
-
-## 📝 License
-
-This is a demonstration/educational project. Not intended for production use as a real antivirus solution.
-
-## ⚠️ Disclaimer
-
-Sentinel Antivirus is a educational/demonstration project. It is **not** intended for production use as a real antivirus solution. The detection methods are simplified and should not be relied upon for actual security protection.
-
-## 🙏 Acknowledgments
-
-- UI design inspired by Avast/AVG antivirus interfaces
-- PyQt5 for the excellent GUI framework
-- EICAR test file standard for verification capabilities
 
 ---
 
-<div align="center">
+## Detection Rules
 
-**Built with ❤️ using PyQt5**
+Sentinel runs files through the following detection pipeline in `SignatureChecker`:
 
-[⬆ Back to top](#-sentinel-antivirus)
+1. **EICAR Standard Test String** — Safely verifies end-to-end scan, UI reporting, and logging.
+2. **Hash Blacklist & Known Malware Hashes** — Computes MD5 and SHA-256 digests against SQLite-backed signature tables.
+3. **YARA Rules** — Compiles and runs YARA rules stored in `SignatureDatabase` (configurable in Advanced Settings).
+4. **Behavioral Signatures** — Checks suspicious process/file name patterns and flags suspicious network ports on the Firewall page.
+5. **Suspicious & Double Extensions** — Flags dangerous scripts/executables and masqueraded double extensions (e.g. `.pdf.exe`).
+6. **Heuristic Analysis** — Identifies unusually small executables in high-risk folders (`Downloads`, `Desktop`, `Temp`) according to the chosen `Low` / `Medium` / `High` sensitivity threshold.
 
-</div>
+---
+
+## EICAR Test File
+
+To verify Sentinel's detection capabilities:
+
+1. Create a text file (e.g., `eicar_test.txt`) containing:
+   ```
+   X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*
+   ```
+2. Save it in `Downloads` or run a Custom Scan on its folder.
+3. Sentinel detects it as `TestThreat` (`EICAR test string detected`) without auto-deleting or modifying the harmless test file.
+
+---
+
+## Data Storage
+
+- **Windows**: `%APPDATA%\Sentinel\` (`config.json`, `sentinel.db`, `signatures.db`, `quarantine\`)
+- **Linux / macOS**: `~/Sentinel/` (`config.json`, `sentinel.db`, `signatures.db`, `quarantine/`)
+
+---
+
+## Testing
+
+```bash
+QT_QPA_PLATFORM=offscreen pytest -v tests/test_scan_engine.py tests/test_signature_checker.py tests/test_signature_db.py tests/test_realtime.py tests/test_scheduler.py
+```
+
+---
+
+## Contributing & License
+
+Contributions are welcome under **GPL-3.0**. See [CONTRIBUTING.md](docs/CONTRIBUTING.md) to get started.
+
+> **Disclaimer**: Sentinel is an open-source educational and security-tooling project intended for learning, experimentation, and local host inspection rather than replacing kernel-level commercial endpoint protection.

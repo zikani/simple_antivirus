@@ -110,22 +110,22 @@ class StatusPage(QWidget):
 
         bell = QPushButton()
         bell.setProperty("class", "iconBtn")
-        bell.setFixedSize(40, 40)
+        bell.setFixedSize(46, 46)
         bell.setToolTip("Recent Alerts & Activity")
         bell.setCursor(QCursor(Qt.PointingHandCursor))
         if get_icon:
-            bell.setIcon(get_icon("bell", "dim", 24))
-            bell.setIconSize(QSize(24, 24))
+            bell.setIcon(get_icon("bell", "dim", 32))
+            bell.setIconSize(QSize(28, 28))
         bell.clicked.connect(self._open_alerts_dialog)
 
         help_btn = QPushButton()
         help_btn.setProperty("class", "iconBtn")
-        help_btn.setFixedSize(40, 40)
+        help_btn.setFixedSize(46, 46)
         help_btn.setToolTip("About Sentinel & Detection Testing")
         help_btn.setCursor(QCursor(Qt.PointingHandCursor))
         if get_icon:
-            help_btn.setIcon(get_icon("help_circle", "dim", 24))
-            help_btn.setIconSize(QSize(24, 24))
+            help_btn.setIcon(get_icon("help_circle", "dim", 32))
+            help_btn.setIconSize(QSize(28, 28))
         help_btn.clicked.connect(self._open_help_dialog)
 
         row.addWidget(bell)
@@ -179,8 +179,8 @@ class StatusPage(QWidget):
         self.scan_btn.setObjectName("scanBtn")
         self.scan_btn.setCursor(QCursor(Qt.PointingHandCursor))
         if get_icon:
-            self.scan_btn.setIcon(get_icon("search", "text", 20))
-            self.scan_btn.setIconSize(QSize(20, 20))
+            self.scan_btn.setIcon(get_icon("search", "dark", 24))
+            self.scan_btn.setIconSize(QSize(24, 24))
         self.scan_btn.clicked.connect(self.start_scan)
 
         schedule_btn = QPushButton("Schedule scan")

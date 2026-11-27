@@ -1,299 +1,89 @@
 # Architecture Documentation
 
-This document describes the architecture and design decisions behind Sentinel Antivirus.
+This document outlines the architecture and design patterns behind Sentinel Security Suite.
 
 ## Overview
 
-Sentinel is a modular PyQt5 desktop application with a clean separation between UI, business logic, and data persistence layers. The application follows a service-oriented architecture pattern with dependency injection.
+Sentinel is a modular PyQt5 desktop application organized cleanly across three layers:
 
-## System Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        Presentation Layer                     │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
-│  │  MainWindow  │  │   Pages      │  │   Widgets    │      │
-│  │  (Navigation)│  │ (Status,     │  │ (Reusable    │      │
-│  │              │  │  Scans,      │  │  Components) │      │
-│  └──────────────┘  │  Quarantine, │  └──────────────┘      │
-│                   │  Settings)    │                         │
-│                   └──────────────┘                         │
-└─────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────┐
-│                         Service Layer                        │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
-│  │ ScanEngine   │  │QuarantineMgr │  │ActivityLogger│      │
-│  │ (QThread)    │  │              │  │              │      │
-│  └──────────────┘  └──────────────┘  └──────────────┘      │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
-│  │ModuleManager │  │SignatureCheck│  │ SettingsStore│      │
-│  │              │  │              │  │              │      │
-│  └──────────────┘  └──────────────┘  └──────────────┘      │
-└─────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────┐
-│                          Data Layer                          │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐      │
-│  │   Database   │  │ SignatureDB  │  │  Config JSON │      │
-│  │  (SQLite)    │  │              │  │              │      │
-│  └──────────────┘  └──────────────┘  └──────────────┘      │
-│  ┌──────────────┐                                              │
-│  │ Quarantine FS│                                              │
-│  │ (File System)│                                              │
-│  └──────────────┘                                              │
-└─────────────────────────────────────────────────────────────┘
-```
-
-## Core Components
-
-### 1. Presentation Layer (`sentinel/ui/`)
-
-#### MainWindow
-- **Purpose**: Main application window with sidebar navigation
-- **Responsibilities**:
-  - Manages page navigation via QStackedWidget
-  - Coordinates between pages and services
-  - Updates quarantine badge count
-  - Initializes and holds references to all services
-
-#### Pages
-- **StatusPage**: Main dashboard with scan controls, module toggles, activity log
-- **ScansPage**: Scan type selection, live progress, results table, scan history
-- **QuarantinePage**: Quarantine management with restore/delete actions
-- **SettingsPage**: Configuration UI for app settings
-- **PlaceholderPage**: Coming soon pages for premium features
-
-#### Widgets
-- **StatusRing**: Circular progress indicator with radar sweep animation
-- **ToggleSwitch**: Custom pill-shaped on/off switch
-- **QuickCard**: Reusable card component for quick actions
-- **ModuleCard**: Card with toggle for protection modules
-- **LogRow**: Activity log entry widget
-
-### 2. Service Layer (`sentinel/core/`)
-
-#### ScanEngine
-- **Purpose**: Thread-based file scanning engine
-- **Implementation**: QThread for non-blocking UI
-- **Signals**:
-  - `progress(int, str)`: Scan percentage and current file
-  - `threat_found(ThreatItem)`: Threat detection event
-  - `finished(ScanReport)`: Scan completion with results
-- **Scan Types**:
-  - Quick: Downloads, Desktop, Documents, Temp
-  - Full: All accessible drives
-  - Custom: User-selected folder
-
-#### QuarantineManager
-- **Purpose**: Isolate and manage detected threats
-- **Operations**:
-  - `quarantine()`: Move file to quarantine with UUID rename
-  - `restore()`: Move file back to original location
-  - `delete_permanently()`: Remove quarantined file
-- **Storage**: `%APPDATA%\Sentinel\quarantine\`
-
-#### ActivityLogger
-- **Purpose**: Centralized logging service
-- **Features**:
-  - Callback system for real-time UI updates
-  - Predefined log methods for common events
-  - SQLite persistence
-- **Log Types**: OK, WARN, INFO, DANGER
-
-#### ModuleManager
-- **Purpose**: Protection module state management
-- **Features**:
-  - Toggle module on/off
-  - Persist state to config
-  - Callback notifications for UI updates
-- **Modules**: File Shield, Web Shield, Email Guard, Firewall, Ransomware Shield, Behavior Shield
-
-#### SignatureChecker
-- **Purpose**: Threat detection and classification
-- **Detection Methods**:
-  - EICAR test string detection
-  - Hash blacklist matching
-  - Suspicious extension checking
-  - Double extension patterns
-  - Heuristic analysis (small executables in risky folders)
-
-#### SettingsStore
-- **Purpose**: Application configuration persistence
-- **Storage**: JSON file at `%APPDATA%\Sentinel\config.json`
-- **Settings**: Auto-quarantine, scan large files, notifications, exclusions, module states
-
-### 3. Data Layer (`sentinel/core/`)
-
-#### Database
-- **Purpose**: SQLite persistence for application data
-- **Tables**:
-  - `activity_log`: Timestamped log entries
-  - `scan_history`: Scan records with metadata
-  - `quarantine`: Quarantined file metadata
-  - `stats`: Aggregate statistics
-- **Features**: Thread-safe operations, automatic schema initialization
-
-#### SignatureDB
-- **Purpose**: Load and manage detection signatures
-- **Storage**: JSON file at `data/signatures.json`
-- **Contents**: Hash blacklist, suspicious extensions, heuristic rules
-
-## Data Flow
-
-### Scan Operation Flow
+1. **Presentation Layer (`sentinel/ui/`)** — Framed `MainWindow` with an animated collapsible sidebar, system tray integration, shared custom widgets, and eight functional pages.
+2. **Service Layer (`sentinel/core/`)** — Background threads, watchdog listeners, schedulers, SQLite persistence managers, signature matchers, and host resource/network inspectors.
+3. **Data Layer (`config/`, `data/`, local SQLite + JSON)** — Auto-seeded SQLite databases (`sentinel.db`, `signatures.db`), `config.json`, and UUID-isolated quarantine vault.
 
 ```
-User clicks "Run Smart Scan"
-    ↓
-StatusPage.start_scan()
-    ↓
-ScanEngine (QThread) started
-    ↓
-Walk directories (respecting exclusions)
-    ↓
-For each file:
-    - Check file size limits
-    - Skip quarantine folder
-    - SignatureChecker.classify_threat()
-    ↓
-If threat detected:
-    - Emit threat_found signal
-    - Auto-quarantine if enabled
-    - Log to activity log
-    ↓
-Emit progress signals
-    ↓
-On completion:
-    - Emit finished signal
-    - Save scan history to DB
-    - Update statistics
-    - Refresh UI
+┌────────────────────────────────────────────────────────────────────┐
+│                        Presentation Layer                          │
+│  MainWindow (Framed Window, Animated Sidebar, System Tray)         │
+│  Pages: Status • Scans • Quarantine • Firewall • Performance •     │
+│         Privacy • Network / VPN • Settings (General & Advanced)    │
+│  Widgets: StatusRing • ToggleSwitch • QuickCard • ModuleCard •     │
+│           ScheduleScanDialog • LogRow                              │
+└────────────────────────────────────────────────────────────────────┘
+                                  │
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│                          Service Layer                             │
+│  ScanEngine (QThread)   RealTimeProtection (watchdog)              │
+│  ScanScheduler (QTimer) SignatureChecker (EICAR/Hash/YARA/Heur)    │
+│  QuarantineManager      ModuleManager       PerformanceMonitor     │
+│  ActivityLogger         SettingsStore                              │
+└────────────────────────────────────────────────────────────────────┘
+                                  │
+                                  ▼
+┌────────────────────────────────────────────────────────────────────┐
+│                            Data Layer                              │
+│  Database (sentinel.db)     SignatureDatabase (signatures.db)      │
+│  Settings JSON (config.json) Quarantine Filesystem (quarantine/)   │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
-### Quarantine Flow
+---
 
-```
-Threat detected during scan
-    ↓
-QuarantineManager.quarantine()
-    ↓
-Generate UUID filename
-    ↓
-Move file to quarantine directory
-    ↓
-Save metadata to database
-    ↓
-Update quarantine badge
-```
+## 1. Presentation Layer (`sentinel/ui/`)
 
-### Module Toggle Flow
+### `MainWindow` (`sentinel/ui/main_window.py`)
+- Standard decorated desktop window (`Qt.Window` with title bar, minimize, maximize, close buttons, and multi-resolution `sentinel_<size>.png` window icon).
+- **Animated Sidebar**: Uses a `QParallelAnimationGroup` animating `minimumWidth` and `maximumWidth` smoothly (`220ms`, `InOutCubic`) between `248px` (expanded) and `76px` (collapsed), hiding labels during collapse, rotating the chevron indicator, and centering enlarged nav icons cleanly.
+- **System Tray**: `QSystemTrayIcon` supporting Show/Hide, Quick Scan trigger, master Protection ON/OFF toggle synchronized with `ModuleManager` and `RealTimeProtection`, desktop threat notifications, and `minimize_to_tray` close behavior.
 
-```
-User toggles module switch
-    ↓
-ModuleCard._on_toggled()
-    ↓
-ModuleManager.set_module_state()
-    ↓
-SettingsStore.save()
-    ↓
-ActivityLogger.log_module_toggled()
-    ↓
-UI callback updates display
-```
+### Pages (`sentinel/ui/pages/`)
+- **StatusPage**: Protection overview ring, monthly stats, quick-action cards, module toggle grid, live activity log, Alerts dialog, and Help/EICAR dialog.
+- **ScansPage**: Quick/Full/Custom scan triggers, scheduled scan summary, live progress & stop control, threat actions table, and scan history table.
+- **QuarantinePage**: Isolated file counter, restore-to-origin workflow, and permanent deletion.
+- **FirewallPage**: Live host socket table (`psutil.net_connections`), suspicious port matching against `SignatureDatabase`, and custom persistent allow/block rules.
+- **PerformancePage**: 5-second live CPU/RAM/disk health polling, temp/cache cleanup categories, OS startup item inspection, SQLite `VACUUM`, and live Process & Memory Inspector dialog.
+- **PrivacyPage**: Dynamic 0–100 security & privacy posture score with actionable recommendations, local privacy toggles, and real trace cleanup.
+- **VPNPage**: Live adapter interface list, active tunnel detection (`tun`/`tap`/`wg`/`utun`/etc.), DNS server lookup, CLI client detection, and `.ovpn` / `.conf` profile inspector.
+- **SettingsPage**:
+  - **General settings**: `auto_quarantine`, `realtime_on_startup`, `start_minimized`, `minimize_to_tray`, `notifications`.
+  - **Advanced settings**: `max_file_size_mb`, `scan_large_files`, `heuristic_sensitivity` (`low`/`medium`/`high`), `yara_enabled`, `behavioral_enabled`, `scan_cache_enabled` + cache clear action, `local_diagnostics`, `excluded_extensions`, and config Export/Import/Reset Defaults.
+  - **Excluded folders**, **Virus definitions** reload/verify, and **About**.
 
-## Design Patterns
+---
 
-### Dependency Injection
-Services are injected into pages via MainWindow constructor, enabling easy testing and loose coupling.
+## 2. Service Layer (`sentinel/core/`)
 
-### Observer Pattern
-ActivityLogger uses callbacks to notify UI components of new log entries in real-time.
+- **`ScanEngine` (`scanner.py`)**: `QThread` worker walking scan roots (`quick_scan_roots()`, `full_scan_roots()`, or custom path), filtering excluded folders/extensions and size caps, sorting files by priority, scanning via `SignatureChecker`, auto-quarantining non-test threats if configured, and emitting `progress`, `threat_found`, and `finished` signals.
+- **`RealTimeProtection` (`realtime.py`)**: `watchdog` `Observer` watching user folders (`Downloads`, `Desktop`, `Documents`, Temp), honoring `excluded_extensions`, `excluded_folders`, `max_file_size_mb`, `yara_enabled`, `behavioral_enabled`, and `heuristic_sensitivity`, with `try/except OSError` protection against transient temp-file races.
+- **`ScanScheduler` (`scheduler.py`)**: `QTimer`-driven schedule manager supporting Once, Daily, Weekly, and Monthly scans stored in `sentinel.db`.
+- **`SignatureChecker` (`signatures.py`)**: Evaluates files in order:
+  1. In-memory clean/result cache `(path, size, mtime)` (optional via `scan_cache_enabled`)
+  2. EICAR test string (`ThreatType.TEST`)
+  3. MD5 & SHA-256 hash lookup (`ThreatType.KNOWN`)
+  4. Compiled YARA rule match (`ThreatType.KNOWN`, gated by `yara_enabled`)
+  5. Behavioral filename pattern match (`ThreatType.SUSPICIOUS`, gated by `behavioral_enabled`)
+  6. Suspicious & double extension matching (`ThreatType.SUSPICIOUS`)
+  7. Heuristic folder + small-executable threshold (`ThreatType.HEURISTIC`, scaled by `heuristic_sensitivity`)
+- **`SignatureDatabase` (`signature_db.py`)**: SQLite database auto-seeded from `data/signatures.json` on first run, storing hashes, extensions, heuristic rules, behavioral rules, and compiling YARA rules via `yara.compile(sources=...)`.
+- **`QuarantineManager` (`quarantine.py`)**: Moves files safely into `quarantine/` under UUID filenames with SQLite metadata tracking for restore or permanent removal.
+- **`SettingsStore` (`settings.py`)**: Persists General, Advanced, exclusion, and module settings to `config.json`, merging new defaults from `config/default_config.json` automatically and supporting `reset_defaults()`, `export_to()`, and `import_from()`.
+- **`PerformanceMonitor` (`performance.py`)**: Reads cross-platform telemetry (`psutil`), inspects cleanable user caches/temp folders, and reads startup entries.
 
-### Strategy Pattern
-Different scan types (Quick, Full, Custom) use the same ScanEngine with different root directories.
+---
 
-### Repository Pattern
-Database and SettingsStore abstract data access, providing clean interfaces for persistence.
+## 3. Threading & Concurrency
 
-## Threading Model
-
-- **Main Thread**: UI rendering and event handling
-- **Scan Thread**: QThread-based ScanEngine for file scanning
-- **Signal/Slot**: Thread-safe communication between scan thread and UI
-
-## Security Considerations
-
-### Quarantine Implementation
-- Files are renamed with UUID to prevent name collisions
-- Original path preserved for restoration
-- Quarantine directory excluded from scans
-
-### File Access
-- Permission errors are caught and logged
-- System-protected paths are skipped
-- File size limits prevent memory issues
-
-### Data Storage
-- Database uses SQLite with proper transaction handling
-- Config file stored in user AppData (protected)
-- No hardcoded credentials or sensitive data
-
-## Performance Optimizations
-
-### Scanning
-- File size limits prevent scanning large binaries
-- Heuristic checks only on small files in risky folders
-- Progress updates throttled (every 50 files)
-
-### UI
-- QThread prevents UI blocking during scans
-- Lazy loading of page content
-- Efficient widget reuse
-
-### Database
-- Indexed queries on common fields
-- Connection pooling via single Database instance
-- Batch operations for statistics
-
-## Extension Points
-
-### Adding New Scan Types
-1. Add new `ScanType` enum value
-2. Implement root directory logic in `ScanEngine._get_scan_roots()`
-3. Add UI button in ScansPage
-
-### Adding New Detection Rules
-1. Add rule to `SignatureChecker`
-2. Update `data/signatures.json` if needed
-3. Add corresponding `ThreatType` enum value
-
-### Adding New Protection Modules
-1. Add module definition to `MODULE_DEFINITIONS` in constants
-2. Update default config
-3. ModuleCard will auto-render from definitions
-
-## Technology Stack
-
-- **GUI Framework**: PyQt5
-- **Database**: SQLite (via sqlite3 stdlib)
-- **Configuration**: JSON
-- **Scanning**: Python stdlib (os, pathlib, hashlib)
-- **Testing**: pytest
-
-## Future Enhancements
-
-### Planned Features
-- Real-time file system monitoring
-- Scheduled scans
-- Cloud-based signature updates
-- Network traffic analysis
-- Behavior-based threat detection
-
-### Scalability Considerations
-- Plugin architecture for custom scanners
-- REST API for remote management
-- Distributed scanning for enterprise deployments
+- **Main Qt Thread**: All widget creation, layout animations, dialogs, and tray menus.
+- **Scan Thread (`ScanEngine`)**: Opens its own thread-local `Database` and `SignatureDatabase` SQLite connections inside `run()`, communicating back strictly via `Qt.QueuedConnection` signals.
+- **Watchdog Thread (`RealTimeProtection`)**: Serializes event scans under `threading.Lock` and emits `threat_detected` onto the main thread via `Qt.QueuedConnection`.
+- **ActivityLogger**: Dispatches new log entries to UI listeners via Qt signals (`log_received`) to remain thread-safe across background threads.

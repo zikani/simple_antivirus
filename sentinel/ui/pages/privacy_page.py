@@ -17,9 +17,10 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core.constants import AMBER, CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, MINT_DIM, TEXT, TEXT_DIM
 from sentinel.core.performance import PerformanceMonitor
 from sentinel.core.signature_db import SignatureDatabase
+from sentinel.ui.widgets.common import make_icon_label
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch
 
 
@@ -103,8 +104,8 @@ class PrivacyPage(QWidget):
         card_layout.setSpacing(14)
 
         header = QHBoxLayout()
-        icon = QLabel("🔒")
-        icon.setStyleSheet("font-size: 28px; background: transparent;")
+        header.setSpacing(12)
+        icon = make_icon_label("privacy_lock", MINT_DIM, MINT, size=46, glyph_size=30)
         title = QLabel("Local Privacy & Hardening Score")
         title.setStyleSheet(
             f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};"
@@ -207,13 +208,13 @@ class PrivacyPage(QWidget):
         layout.setSpacing(12)
 
         options = [
-            ("browser_cache", "Browser Cache", "Local Chrome, Chromium, Edge & Firefox cache directories", "🌐"),
-            ("temp_files", "Temporary Files", "Local user and system temporary files", "📁"),
-            ("app_cache", "Application Cache", "User thumbnail, pip, and pytest cache directories", "💾"),
-            ("activity_logs", "Sentinel Activity Log", "Clear locally stored Sentinel SQLite activity history", "🗒️"),
+            ("browser_cache", "Browser Cache", "Local Chrome, Chromium, Edge & Firefox cache directories", ("web_shield", "rgba(76,141,255,34)", BLUE)),
+            ("temp_files", "Temporary Files", "Local user and system temporary files", ("folder", "rgba(255,178,56,34)", AMBER)),
+            ("app_cache", "Application Cache", "User thumbnail, pip, and pytest cache directories", ("behavior_shield", MINT_DIM, MINT)),
+            ("activity_logs", "Sentinel Activity Log", "Clear locally stored Sentinel SQLite activity history", ("info", "rgba(255,82,102,34)", CORAL)),
         ]
 
-        for key, name, desc, icon in options:
+        for key, name, desc, icon_spec in options:
             item = QFrame()
             row = QHBoxLayout(item)
             row.setContentsMargins(12, 10, 12, 10)
@@ -223,8 +224,8 @@ class PrivacyPage(QWidget):
             cb.setChecked(key != "activity_logs")
             self._cleanup_checks[key] = cb
 
-            icon_lbl = QLabel(icon)
-            icon_lbl.setStyleSheet("font-size: 20px; background: transparent;")
+            icon_name, bg_col, fg_col = icon_spec
+            icon_lbl = make_icon_label(icon_name, bg_col, fg_col, size=40, glyph_size=26)
 
             text_col = QVBoxLayout()
             text_col.setSpacing(3)

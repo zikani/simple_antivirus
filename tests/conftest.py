@@ -1,5 +1,7 @@
 """Pytest configuration and fixtures."""
 
+import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -15,6 +17,22 @@ from sentinel.core.signatures import SignatureChecker
 # Add project root to path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_sentinel_appdata() -> Generator[Path, None, None]:
+    """Isolate Sentinel app_data_dir during tests so real user data isn't modified."""
+    prev_appdata = os.environ.get("APPDATA")
+    tmp_dir = Path(tempfile.mkdtemp(prefix="sentinel_pytest_appdata_"))
+    os.environ["APPDATA"] = str(tmp_dir)
+    try:
+        yield tmp_dir
+    finally:
+        if prev_appdata is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = prev_appdata
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 @pytest.fixture

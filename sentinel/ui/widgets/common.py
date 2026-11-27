@@ -38,19 +38,23 @@ else:
     get_icon = None
 
 
-def make_icon_label(icon_name, bg_color, fg_color, size=32, css_class="quickIcon"):
+def make_icon_label(icon_name, bg_color, fg_color, size=48, css_class="quickIcon", glyph_size=None):
     lbl = QLabel()
     lbl.setFixedSize(size, size)
     lbl.setAlignment(Qt.AlignCenter)
     lbl.setProperty("class", css_class)
+    radius = max(10, size // 4)
+    lbl.setStyleSheet(
+        f"background-color: {bg_color}; color: {fg_color}; border-radius: {radius}px;"
+    )
     if get_icon and icon_name:
-        # Convert hex color to color name for icon loader
         color_name = HEX_TO_COLOR_NAME.get(fg_color.upper(), "text")
-        lbl.setPixmap(get_icon(icon_name, color_name, size).pixmap(size, size))
-    else:
-        lbl.setStyleSheet(
-            f"background-color: {bg_color}; color: {fg_color}; border-radius: {size // 2 - 8}px;"
-        )
+        render_size = glyph_size or max(28, int(size * 0.68))
+        # Choose closest generated PNG size for sharp scaling
+        supported = (16, 20, 24, 32, 48, 64, 96, 128, 256)
+        asset_size = next((s for s in supported if s >= render_size), 64)
+        pixmap = get_icon(icon_name, color_name, asset_size).pixmap(render_size, render_size)
+        lbl.setPixmap(pixmap)
     return lbl
 
 
@@ -71,7 +75,7 @@ class QuickCard(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(10)
-        lay.addWidget(make_icon_label(icon_name, bg, fg, 32))
+        lay.addWidget(make_icon_label(icon_name, bg, fg, size=48, glyph_size=32))
         title_lbl = QLabel(title)
         title_lbl.setProperty("class", "quickTitle")
         desc_lbl = QLabel(desc)
@@ -93,7 +97,7 @@ class ModuleCard(QFrame):
         outer.setSpacing(10)
 
         top = QHBoxLayout()
-        self.icon = make_icon_label(icon_name, MINT_DIM, MINT, 32, "moduleIcon")
+        self.icon = make_icon_label(icon_name, MINT_DIM, MINT, size=46, css_class="moduleIcon", glyph_size=30)
         self.toggle = ToggleSwitch(checked=checked)
         top.addWidget(self.icon)
         top.addStretch()
@@ -126,13 +130,13 @@ class ModuleCard(QFrame):
             self.state_lbl.setText("Active")
             self.state_lbl.setProperty("class", "moduleStateOn")
             self.icon.setStyleSheet(
-                f"background-color: {MINT_DIM}; color: {MINT}; border-radius: 9px;"
+                f"background-color: {MINT_DIM}; color: {MINT}; border-radius: 12px;"
             )
         else:
             self.state_lbl.setText("Turned off")
             self.state_lbl.setProperty("class", "moduleStateOff")
             self.icon.setStyleSheet(
-                "background-color: rgba(148,168,196,26); color: #5C6B82; border-radius: 9px;"
+                "background-color: rgba(148,168,196,26); color: #5C6B82; border-radius: 12px;"
             )
         self.state_lbl.style().unpolish(self.state_lbl)
         self.state_lbl.style().polish(self.state_lbl)

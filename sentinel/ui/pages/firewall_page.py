@@ -22,8 +22,9 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM, TEXT_FAINT
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, MINT_DIM, TEXT, TEXT_DIM, TEXT_FAINT
 from sentinel.core.signature_db import SignatureDatabase
+from sentinel.ui.widgets.common import make_icon_label
 
 
 def _clear_layout(lay):
@@ -172,8 +173,8 @@ class FirewallPage(QWidget):
         card_layout.setSpacing(14)
 
         header = QHBoxLayout()
-        icon = QLabel("🔥")
-        icon.setStyleSheet("font-size: 28px; background: transparent;")
+        header.setSpacing(12)
+        icon = make_icon_label("firewall", MINT_DIM, MINT, size=46, glyph_size=30)
         title = QLabel("Firewall Traffic Inspector")
         title.setStyleSheet(
             f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};"

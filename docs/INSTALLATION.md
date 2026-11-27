@@ -1,45 +1,35 @@
 # Installation Guide
 
-This guide will help you install and set up Sentinel Antivirus on your system.
+This guide covers installing and running Sentinel Security Suite across **Windows**, **Linux**, and **macOS**.
 
 ## System Requirements
 
-- **Operating System**: Windows 10 or later
-- **Python**: Python 3.8 or higher
-- **Memory**: Minimum 4GB RAM (8GB recommended)
-- **Disk Space**: 100MB for application, additional space for quarantine and database
-
-## Prerequisites
-
-### Python Installation
-
-1. Download Python from [python.org](https://www.python.org/downloads/)
-2. During installation, check **"Add Python to PATH"**
-3. Verify installation:
-   ```bash
-   python --version
-   ```
-
-### PyQt5 Dependencies
-
-Sentinel uses PyQt5 for the GUI. This will be installed automatically with pip.
+- **Operating System**: Windows 10/11, modern Linux (Ubuntu/Debian/Fedora/Arch), or macOS 12+
+- **Python**: Python 3.9 or higher
+- **Memory**: Minimum 2 GB RAM (4 GB+ recommended)
+- **Disk Space**: 150 MB for dependencies, plus space for local quarantine and SQLite databases
 
 ## Installation Steps
 
-### 1. Clone or Download the Repository
+### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/yourusername/sentinel-antivirus.git
+git clone https://github.com/zikani/simple_antivirus.git
 cd sentinel-antivirus
 ```
 
-Or download and extract the ZIP file from the releases page.
+### 2. Create a Virtual Environment (Recommended)
 
-### 2. Create Virtual Environment (Recommended)
-
+**Windows (PowerShell / CMD):**
 ```bash
 python -m venv venv
 venv\Scripts\activate
+```
+
+**Linux / macOS:**
+```bash
+python3 -m venv venv
+source venv/bin/activate
 ```
 
 ### 3. Install Dependencies
@@ -48,93 +38,60 @@ venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-This will install:
-- PyQt5 >= 5.15 (GUI framework)
-- pytest >= 7.0 (Testing framework)
+Core runtime dependencies installed from `requirements.txt`:
+- `PyQt5>=5.15.0` — Desktop GUI framework
+- `yara-python>=4.3.0` — Pattern-based YARA rule engine
+- `watchdog>=2.1.6` — Cross-platform file system event monitoring
+- `psutil>=5.9.0` — Live CPU, RAM, disk, process, socket, and interface inspection
+- `cryptography>=41.0.1`, `Pillow>=9.0.0`, `requests>=2.31.0`, `python-magic>=0.4.27`, `python-dotenv>=1.0.0`
+- `pywin32` / `python-magic-bin` (automatically installed on Windows only)
 
-### 4. Verify Installation
+> **Linux note (`python-magic`)**: On Debian/Ubuntu, ensure `libmagic1` and Qt XCB runtime libraries are available:
+> ```bash
+> sudo apt-get install -y libmagic1 libgl1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0
+> ```
 
-Run the application to verify everything is working:
+### 4. Launch Sentinel
 
 ```bash
 python main.py
 ```
 
-The Sentinel window should open with the Status page displayed.
+The Sentinel desktop window will open cleanly framed with the **Status** dashboard.
+
+### Headless / Container Display (Optional Linux Mode)
+
+When running inside a headless Linux container without an existing `DISPLAY`:
+- If `Xvfb`, `openbox`, `x11vnc`, and `websockify` are installed and `PORT` (e.g. `PORT=3000`) is set, `sentinel/utils/headless_display.py` starts a virtual X11 display and streams the desktop window via noVNC.
+- For automated tests without any X server, run Qt in offscreen mode:
+  ```bash
+  QT_QPA_PLATFORM=offscreen pytest -v
+  ```
 
 ## Data Locations
 
-Sentinel stores data in your user AppData folder:
+Sentinel stores all user state locally in a single folder:
 
-- **Configuration**: `%APPDATA%\Sentinel\config.json`
-- **Database**: `%APPDATA%\Sentinel\sentinel.db`
-- **Quarantine**: `%APPDATA%\Sentinel\quarantine\`
+- **Windows**: `%APPDATA%\Sentinel\`
+- **Linux / macOS**: `~/Sentinel/`
 
-To access these folders:
-1. Press `Win + R`
-2. Type `%APPDATA%` and press Enter
-3. Navigate to the `Sentinel` folder
+Files created inside this directory:
+- `config.json` — General settings, Advanced settings, exclusions, and protection module toggles
+- `sentinel.db` — SQLite activity logs, scan history, quarantine records, firewall monitoring rules, scheduled scans, and telemetry stats
+- `signatures.db` — SQLite virus definitions (auto-seeded from `data/signatures.json`)
+- `quarantine/` — Isolated threat payloads stored safely under UUID filenames
 
-## Uninstallation
+You can export, import, or factory-reset your configuration at any time under **Settings → Advanced settings**.
 
-To completely remove Sentinel:
+## Running Tests
 
-1. Delete the application folder
-2. Delete the data folder:
-   - Navigate to `%APPDATA%\Sentinel`
-   - Delete the entire `Sentinel` folder
-3. (Optional) Remove the virtual environment if you created one
+```bash
+pip install pytest
+QT_QPA_PLATFORM=offscreen pytest -v tests/test_scan_engine.py tests/test_signature_checker.py tests/test_signature_db.py tests/test_realtime.py tests/test_scheduler.py
+```
 
 ## Troubleshooting
 
-### Import Errors
-
-If you encounter import errors:
-
-```bash
-pip install --upgrade pip
-pip install --force-reinstall -r requirements.txt
-```
-
-### PyQt5 Display Issues
-
-If the window doesn't display properly:
-
-1. Ensure your graphics drivers are up to date
-2. Try running with high DPI awareness:
-   ```bash
-   python main.py
-   ```
-
-### Database Lock Errors
-
-If you see database lock errors:
-1. Close all instances of Sentinel
-2. Delete `sentinel.db` from `%APPDATA%\Sentinel\`
-3. Restart the application (it will recreate the database)
-
-## Portable Installation
-
-For a portable installation (without system-wide changes):
-
-1. Extract the application folder to a USB drive or desired location
-2. Run `python main.py` directly from that folder
-3. Data will still be stored in `%APPDATA%\Sentinel`
-
-## Development Installation
-
-For development purposes:
-
-```bash
-# Install in editable mode
-pip install -e .
-
-# Install development dependencies
-pip install pytest pytest-cov black flake8
-```
-
-## Next Steps
-
-- Read the [Architecture Documentation](ARCHITECTURE.md) to understand the system design
-- Check the [API Documentation](API.md) for integration details
-- See [Contributing Guide](CONTRIBUTING.md) if you want to contribute
+- **Missing `yara` or `libmagic` on Linux**: Reinstall `yara-python` inside your active virtual environment and ensure `libmagic1` is installed via your OS package manager.
+- **Database Reset**: Close Sentinel completely and remove `sentinel.db` or `signatures.db` from the Sentinel data directory; both schemas and default definitions automatically regenerate on the next launch.
+- **Permission Errors During Full Scans**: System-protected OS paths are skipped gracefully without interrupting scans; run with appropriate permissions only when auditing privileged system directories.

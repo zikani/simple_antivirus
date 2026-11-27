@@ -23,7 +23,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM, TEXT_FAINT
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, MINT_DIM, TEXT, TEXT_DIM, TEXT_FAINT
+from sentinel.ui.widgets.common import make_icon_label
 
 TUNNEL_PREFIXES = ("tun", "tap", "wg", "ppp", "utun", "nordlynx", "tailscale", "proton", "ipsec")
 
@@ -102,8 +103,8 @@ class VPNPage(QWidget):
         card_layout.setSpacing(14)
 
         header = QHBoxLayout()
-        icon = QLabel("🛡️")
-        icon.setStyleSheet("font-size: 28px; background: transparent;")
+        header.setSpacing(12)
+        icon = make_icon_label("shield_plain", "rgba(76,141,255,34)", BLUE, size=46, glyph_size=30)
         title = QLabel("VPN Tunnel Detection")
         title.setStyleSheet(
             f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};"

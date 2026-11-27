@@ -1,8 +1,21 @@
 """Application bootstrap for Sentinel."""
 
+from pathlib import Path
 import sys
 
 from sentinel.utils.headless_display import ensure_display
+
+
+def _load_app_icon():
+    from PyQt5.QtGui import QIcon
+
+    icon = QIcon()
+    icons_dir = Path(__file__).resolve().parent.parent / "assets" / "icons"
+    for size in (16, 24, 32, 48, 64, 128, 256, 512):
+        candidate = icons_dir / f"sentinel_{size}.png"
+        if candidate.exists():
+            icon.addFile(str(candidate))
+    return icon
 
 
 def create_app():
@@ -11,17 +24,23 @@ def create_app():
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Sentinel")
     app.setOrganizationName("Sentinel Security")
+    app_icon = _load_app_icon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
     return app
 
 
 def main():
     virtual_display = ensure_display()
+    from PyQt5.QtWidgets import QSystemTrayIcon
     from sentinel.ui.main_window import MainWindow
 
     app = create_app()
     window = MainWindow()
     if virtual_display:
-        window.showMaximized()
+        window.resize(1220, 780)
+    if window.settings.start_minimized and QSystemTrayIcon.isSystemTrayAvailable() and window.tray_icon.isVisible():
+        window._hide_window()
     else:
         window.show()
     sys.exit(app.exec_())

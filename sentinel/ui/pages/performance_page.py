@@ -22,9 +22,10 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM, TEXT_FAINT
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, MINT_DIM, TEXT, TEXT_DIM, TEXT_FAINT
 from sentinel.core.performance import PerformanceMonitor
 from sentinel.core.signature_db import SignatureDatabase
+from sentinel.ui.widgets.common import make_icon_label
 
 
 def _clear_layout(lay):
@@ -190,8 +191,8 @@ class PerformancePage(QWidget):
         card_layout.setSpacing(14)
 
         header = QHBoxLayout()
-        icon = QLabel("⚡")
-        icon.setStyleSheet("font-size: 28px; background: transparent;")
+        header.setSpacing(12)
+        icon = make_icon_label("behavior_shield", MINT_DIM, MINT, size=46, glyph_size=30)
         title = QLabel("System Health")
         title.setStyleSheet(
             f"font-family: {FONT_DISPLAY}; font-weight: 700; font-size: 18px; color: {TEXT};"
@@ -250,8 +251,8 @@ class PerformancePage(QWidget):
         layout.setSpacing(14)
 
         header = QHBoxLayout()
-        icon = QLabel("🗑️")
-        icon.setStyleSheet("font-size: 24px; background: transparent;")
+        header.setSpacing(12)
+        icon = make_icon_label("folder", "rgba(255,178,56,34)", AMBER, size=44, glyph_size=28)
 
         title_layout = QVBoxLayout()
         title = QLabel("Junk Files")
@@ -455,43 +456,43 @@ class PerformancePage(QWidget):
             (
                 "Clean Temp & Caches",
                 "Scan and purge temporary files, thumbnails, and browser cache directories",
-                "🧹",
+                ("close_x", "rgba(255,82,102,34)", CORAL),
                 self._tool_clean_caches,
             ),
             (
                 "Compact Databases",
                 "Run SQLite VACUUM on Sentinel activity and virus signature databases",
-                "🗜️",
+                ("refresh_sync", MINT_DIM, MINT),
                 self._tool_compact_databases,
             ),
             (
                 "Process & Memory Inspector",
                 "Inspect live running processes sorted by memory consumption",
-                "🧠",
+                ("behavior_shield", "rgba(76,141,255,34)", BLUE),
                 self._tool_process_inspector,
             ),
             (
                 "Refresh Startup & Telemetry",
                 "Re-scan startup entries and refresh system health metrics",
-                "⚙️",
+                ("settings_gear", "rgba(255,178,56,34)", AMBER),
                 self._tool_refresh_all,
             ),
         ]
 
-        for name, desc, icon, handler in tools:
-            layout.addWidget(self._build_tool_item(name, desc, icon, handler))
+        for name, desc, icon_spec, handler in tools:
+            layout.addWidget(self._build_tool_item(name, desc, icon_spec, handler))
 
         return container
 
-    def _build_tool_item(self, name, desc, icon, handler):
+    def _build_tool_item(self, name, desc, icon_spec, handler):
         item = QFrame()
         item.setObjectName("toolItem")
         layout = QHBoxLayout(item)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(12)
 
-        icon_lbl = QLabel(icon)
-        icon_lbl.setStyleSheet("font-size: 22px; background: transparent;")
+        icon_name, bg_col, fg_col = icon_spec
+        icon_lbl = make_icon_label(icon_name, bg_col, fg_col, size=40, glyph_size=26)
 
         text_layout = QVBoxLayout()
         text_layout.setSpacing(4)

@@ -33,13 +33,17 @@ QLabel#navGroupLabel {{
 }}
 QPushButton.navItem {{
     text-align: left;
-    padding: 9px 10px;
-    border-radius: 9px;
+    padding: 10px 12px;
+    border-radius: 10px;
     border: none;
     background: transparent;
     color: {TEXT_DIM};
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
+}}
+QPushButton.navItem[collapsed="true"] {{
+    text-align: center;
+    padding: 10px 6px;
 }}
 QPushButton.navItem:hover {{ background: rgba(148,168,196,15); color: {TEXT}; }}
 QPushButton.navItem:checked {{ background: {MINT_DIM}; color: {MINT}; font-weight: 600; }}
