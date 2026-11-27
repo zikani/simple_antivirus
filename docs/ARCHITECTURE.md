@@ -42,7 +42,7 @@ Sentinel is a modular PyQt5 desktop application organized cleanly across three l
 ## 1. Presentation Layer (`sentinel/ui/`)
 
 ### `MainWindow` (`sentinel/ui/main_window.py`)
-- Standard decorated desktop window (`Qt.Window` with title bar, minimize, maximize, close buttons, and multi-resolution `sentinel_<size>.png` window icon).
+- Uses `Qt.Window | Qt.CustomizeWindowHint` (avoiding `Qt.FramelessWindowHint` while hiding the OS window titlebar) with a multi-resolution `sentinel_<size>.png` application icon and an integrated draggable window control strip (minimize, maximize/restore, close).
 - **Animated Sidebar**: Uses a `QParallelAnimationGroup` animating `minimumWidth` and `maximumWidth` smoothly (`220ms`, `InOutCubic`) between `248px` (expanded) and `76px` (collapsed), hiding labels during collapse, rotating the chevron indicator, and centering enlarged nav icons cleanly.
 - **System Tray**: `QSystemTrayIcon` supporting Show/Hide, Quick Scan trigger, master Protection ON/OFF toggle synchronized with `ModuleManager` and `RealTimeProtection`, desktop threat notifications, and `minimize_to_tray` close behavior.
 

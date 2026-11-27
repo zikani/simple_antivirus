@@ -16,12 +16,19 @@ from sentinel.ui.widgets.common import ModuleCard, QuickCard
 from sentinel.ui.widgets.status_ring import StatusRing
 
 
-def test_main_window_is_framed_and_has_icon(main_window):
+def test_main_window_has_no_os_titlebar_and_is_not_frameless(main_window):
     flags = main_window.windowFlags()
     assert not bool(flags & Qt.FramelessWindowHint)
-    assert bool(flags & Qt.WindowTitleHint)
-    assert bool(flags & Qt.WindowCloseButtonHint)
+    assert not bool(flags & Qt.WindowTitleHint)
+    assert bool(flags & Qt.CustomizeWindowHint)
     assert not main_window.windowIcon().isNull()
+    assert main_window.window_bar.min_btn is not None
+    assert main_window.window_bar.max_btn is not None
+    assert main_window.window_bar.close_btn is not None
+    main_window.window_bar._toggle_maximize()
+    assert main_window.isMaximized()
+    main_window.window_bar._toggle_maximize()
+    assert not main_window.isMaximized()
 
 
 def test_sidebar_animated_collapse_and_expand(main_window):

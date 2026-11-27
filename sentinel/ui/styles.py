@@ -65,6 +65,26 @@ QPushButton.iconBtn {{
     font-size: 15px;
 }}
 QPushButton.iconBtn:hover {{ background-color: {BG_CARD_HOVER}; color: {TEXT}; }}
+QFrame#windowDragBar {{
+    background-color: {BG};
+    border-bottom: 1px solid {LINE};
+}}
+QPushButton.winCtrlBtn, QPushButton.winCtrlClose {{
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: {TEXT_DIM};
+    font-size: 13px;
+    font-weight: 600;
+}}
+QPushButton.winCtrlBtn:hover {{
+    background-color: rgba(148,168,196,24);
+    color: {TEXT};
+}}
+QPushButton.winCtrlClose:hover {{
+    background-color: {CORAL};
+    color: #FFFFFF;
+}}
 QDialog {{
     background-color: {BG};
     color: {TEXT};

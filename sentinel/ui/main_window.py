@@ -8,6 +8,7 @@ import sys
 from PyQt5.QtCore import (
     QEasingCurve,
     QParallelAnimationGroup,
+    QPoint,
     QPropertyAnimation,
     QSize,
     Qt,
@@ -64,18 +65,94 @@ def _load_window_icon() -> QIcon:
     return icon
 
 
+class _WindowControlBar(QFrame):
+    """Subtle draggable header strip providing minimize/maximize/close without an OS titlebar."""
+
+    def __init__(self, main_window: "MainWindow"):
+        super().__init__(main_window)
+        self._win = main_window
+        self._drag_offset: QPoint | None = None
+        self.setObjectName("windowDragBar")
+        self.setFixedHeight(36)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 4, 10, 4)
+        lay.setSpacing(6)
+        lay.addStretch()
+
+        self.min_btn = QPushButton("—")
+        self.min_btn.setProperty("class", "winCtrlBtn")
+        self.min_btn.setFixedSize(32, 26)
+        self.min_btn.setToolTip("Minimize")
+        self.min_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.min_btn.clicked.connect(self._win.showMinimized)
+
+        self.max_btn = QPushButton("□")
+        self.max_btn.setProperty("class", "winCtrlBtn")
+        self.max_btn.setFixedSize(32, 26)
+        self.max_btn.setToolTip("Maximize / Restore")
+        self.max_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.max_btn.clicked.connect(self._toggle_maximize)
+
+        self.close_btn = QPushButton("✕")
+        self.close_btn.setProperty("class", "winCtrlClose")
+        self.close_btn.setFixedSize(32, 26)
+        self.close_btn.setToolTip("Close")
+        self.close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.close_btn.clicked.connect(self._win.close)
+
+        lay.addWidget(self.min_btn)
+        lay.addWidget(self.max_btn)
+        lay.addWidget(self.close_btn)
+
+    def _toggle_maximize(self):
+        if self._win.isMaximized():
+            self._win.showNormal()
+            self.max_btn.setText("□")
+        else:
+            self._win.showMaximized()
+            self.max_btn.setText("❐")
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            handle = self._win.windowHandle()
+            if handle is not None and hasattr(handle, "startSystemMove"):
+                if handle.startSystemMove():
+                    event.accept()
+                    return
+            self._drag_offset = event.globalPos() - self._win.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_offset is not None and (event.buttons() & Qt.LeftButton):
+            if self._win.isMaximized():
+                self._win.showNormal()
+                self.max_btn.setText("□")
+            self._win.move(event.globalPos() - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_offset = None
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._toggle_maximize()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Sentinel — Open-Source Security Suite")
-        self.setWindowFlags(
-            Qt.Window
-            | Qt.WindowTitleHint
-            | Qt.WindowSystemMenuHint
-            | Qt.WindowMinimizeButtonHint
-            | Qt.WindowMaximizeButtonHint
-            | Qt.WindowCloseButtonHint
-        )
+        self.setWindowTitle("Sentinel")
+        # Hide native OS window titlebar without using Qt.FramelessWindowHint
+        self.setWindowFlags(Qt.Window | Qt.CustomizeWindowHint)
         win_icon = _load_window_icon()
         if not win_icon.isNull():
             self.setWindowIcon(win_icon)
@@ -109,8 +186,17 @@ class MainWindow(QMainWindow):
         self.sidebar = self._build_sidebar()
         root_layout.addWidget(self.sidebar)
 
+        content_col = QWidget()
+        content_col_lay = QVBoxLayout(content_col)
+        content_col_lay.setContentsMargins(0, 0, 0, 0)
+        content_col_lay.setSpacing(0)
+
+        self.window_bar = _WindowControlBar(self)
+        content_col_lay.addWidget(self.window_bar)
+
         self.stack = QStackedWidget()
-        root_layout.addWidget(self.stack, 1)
+        content_col_lay.addWidget(self.stack, 1)
+        root_layout.addWidget(content_col, 1)
 
         self.pages = {}
         self._init_pages()
