@@ -392,8 +392,17 @@ class ScansPage(QWidget):
 
     def _on_scan_finished(self, report):
         self.scanning = False
+        summary = getattr(self.scan_engine, "last_summary", None) if self.scan_engine else None
+        extra_notes = []
+        if summary is not None:
+            unscanned = summary.skipped + summary.inaccessible + summary.unsupported + summary.error
+            if unscanned > 0:
+                extra_notes.append(f"{unscanned:,} skipped/inaccessible")
+            if summary.cancelled > 0:
+                extra_notes.append(f"{summary.cancelled:,} cancelled")
+        suffix = f" ({', '.join(extra_notes)})" if extra_notes else ""
         self.progress_title.setText(
-            f"Scan completed — {report.files_checked:,} files checked, {report.threats_found} threat(s)"
+            f"Scan completed — {report.files_checked:,} files checked{suffix}, {report.threats_found} threat(s)"
         )
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(100)

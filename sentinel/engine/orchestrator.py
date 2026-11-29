@@ -1,0 +1,363 @@
+"""Scan orchestration coordinating traversal, cache, archives, detectors, and verdicts."""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from sentinel.engine.config import EngineConfig
+from sentinel.engine.detection.base import Detector, FileContext
+from sentinel.engine.intelligence.definitions import DefinitionStore
+from sentinel.engine.models import (
+    CancellationToken,
+    DetectionEvidence,
+    FileOutcome,
+    FileScanResult,
+    ProgressCallback,
+    ScanProgress,
+    ScanRequest,
+    ScanResult,
+    ScanSummary,
+    Verdict,
+)
+from sentinel.engine.scanning.archive_scanner import ArchiveScanner
+from sentinel.engine.scanning.cache import ScanCache
+from sentinel.engine.scanning.file_identity import identify_file_type
+from sentinel.engine.scanning.file_reader import compute_sha256_streaming, read_header_bytes
+from sentinel.engine.scanning.traversal import DiscoveredItem, iter_scan_targets
+from sentinel.engine.scanning.workers import run_bounded_pipeline
+from sentinel.engine.verdict import VerdictPolicy
+
+logger = logging.getLogger("sentinel.engine")
+
+
+class ScanOrchestrator:
+    """Coordinates streaming discovery, bounded scanning, archive inspection, caching, and verdicts."""
+
+    def __init__(
+        self,
+        *,
+        config: EngineConfig,
+        definition_store: DefinitionStore,
+        detectors: list[Detector],
+        cache: ScanCache,
+        archive_scanner: Optional[ArchiveScanner] = None,
+        system_exclusions: Optional[list[Path]] = None,
+    ) -> None:
+        self.config = config
+        self.definition_store = definition_store
+        self.detectors = list(detectors)
+        self.cache = cache
+        self.archive_scanner = archive_scanner or ArchiveScanner()
+        self.system_exclusions = list(system_exclusions or [])
+        for db_file in (definition_store.db_path, cache.db_path):
+            self.system_exclusions.extend(
+                [
+                    db_file,
+                    Path(f"{db_file}-wal"),
+                    Path(f"{db_file}-shm"),
+                    Path(f"{db_file}-journal"),
+                ]
+            )
+
+    def register_detector(self, detector: Detector) -> None:
+        self.detectors.append(detector)
+
+    def remove_detector(self, name: str) -> bool:
+        before = len(self.detectors)
+        self.detectors = [d for d in self.detectors if d.name != name]
+        return len(self.detectors) < before
+
+    def _policy_signature(self, request: ScanRequest) -> str:
+        detector_sig = ",".join(f"{d.name}:{d.version}" for d in self.detectors)
+        return (
+            f"p={VerdictPolicy.version}|y={int(request.yara_enabled)}|"
+            f"b={int(request.behavioral_enabled)}|s={request.heuristic_sensitivity}|"
+            f"a={int(request.scan_archives)}|{detector_sig}"
+        )
+
+    def _run_detectors(self, context: FileContext) -> tuple[list[DetectionEvidence], list[str]]:
+        evidence: list[DetectionEvidence] = []
+        errors: list[str] = []
+        for detector in self.detectors:
+            if context.cancellation_token and context.cancellation_token.is_cancelled:
+                break
+            try:
+                evidence.extend(detector.inspect(context))
+            except Exception as exc:
+                logger.warning("Detector %s failed on %s: %s", detector.name, context.path, exc)
+                errors.append(f"{detector.name}: {exc}")
+        return evidence, errors
+
+    def _inspect_archive_member(
+        self, member_path: Path, request: ScanRequest
+    ) -> list[DetectionEvidence]:
+        try:
+            header = read_header_bytes(member_path, limit=8192)
+            sha256, size_bytes = compute_sha256_streaming(
+                member_path, cancellation_token=request.cancellation_token
+            )
+            file_type = identify_file_type(header, member_path)
+            ctx = FileContext(
+                path=member_path,
+                file_type=file_type,
+                size_bytes=size_bytes,
+                sha256=sha256,
+                header=header,
+                yara_enabled=request.yara_enabled,
+                behavioral_enabled=request.behavioral_enabled,
+                heuristic_sensitivity=request.heuristic_sensitivity,
+                cancellation_token=request.cancellation_token,
+            )
+            ev, _ = self._run_detectors(ctx)
+            return ev
+        except OSError as exc:
+            logger.debug("Archive member inspection skipped for %s: %s", member_path, exc)
+            return []
+
+    def inspect_discovered_item(
+        self, item: DiscoveredItem, request: ScanRequest
+    ) -> FileScanResult:
+        t0 = time.perf_counter()
+        token = request.cancellation_token
+
+        if token and token.is_cancelled:
+            return FileScanResult(
+                path=item.path,
+                status=FileOutcome.CANCELLED,
+                verdict=Verdict.UNKNOWN,
+                reason="Scan cancelled.",
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        if item.direct_outcome is not None:
+            return FileScanResult(
+                path=item.path,
+                status=item.direct_outcome,
+                verdict=Verdict.UNKNOWN,
+                size_bytes=item.size_bytes,
+                reason=item.reason,
+                error_message=item.reason if item.direct_outcome in (FileOutcome.INACCESSIBLE, FileOutcome.ERROR) else None,
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        max_bytes = request.max_file_size_mb * 1024 * 1024
+        try:
+            st = os.stat(item.path, follow_symlinks=False)
+            size_bytes = st.st_size
+            mtime_ns = st.st_mtime_ns
+        except OSError as exc:
+            return FileScanResult(
+                path=item.path,
+                status=FileOutcome.INACCESSIBLE,
+                verdict=Verdict.UNKNOWN,
+                error_message=str(exc),
+                reason=f"File inaccessible: {exc}",
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        if size_bytes > max_bytes:
+            return FileScanResult(
+                path=item.path,
+                status=FileOutcome.SKIPPED,
+                verdict=Verdict.UNKNOWN,
+                size_bytes=size_bytes,
+                reason=f"Exceeds size limit ({request.max_file_size_mb} MB).",
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        try:
+            header = read_header_bytes(item.path, limit=8192)
+            sha256, actual_size = compute_sha256_streaming(item.path, cancellation_token=token)
+        except OSError as exc:
+            return FileScanResult(
+                path=item.path,
+                status=FileOutcome.INACCESSIBLE,
+                verdict=Verdict.UNKNOWN,
+                size_bytes=size_bytes,
+                error_message=str(exc),
+                reason=f"Read error: {exc}",
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        if token and token.is_cancelled:
+            return FileScanResult(
+                path=item.path,
+                status=FileOutcome.CANCELLED,
+                verdict=Verdict.UNKNOWN,
+                size_bytes=actual_size,
+                sha256=sha256,
+                reason="Scan cancelled.",
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
+        def_version = self.definition_store.version
+        policy_sig = self._policy_signature(request)
+
+        if request.use_cache:
+            cached = self.cache.lookup(
+                path=item.path,
+                size_bytes=actual_size,
+                mtime_ns=mtime_ns,
+                sha256=sha256,
+                engine_version=self.config.engine_version,
+                definition_version=def_version,
+                policy_sig=policy_sig,
+            )
+            if cached is not None:
+                cached.duration_ms = (time.perf_counter() - t0) * 1000.0
+                return cached
+
+        file_type = identify_file_type(header, item.path)
+        context = FileContext(
+            path=item.path,
+            file_type=file_type,
+            size_bytes=actual_size,
+            sha256=sha256,
+            header=header,
+            yara_enabled=request.yara_enabled,
+            behavioral_enabled=request.behavioral_enabled,
+            heuristic_sensitivity=request.heuristic_sensitivity,
+            cancellation_token=token,
+        )
+
+        evidence, detector_errors = self._run_detectors(context)
+        non_clean_archive_outcome: Optional[FileOutcome] = None
+        archive_reason = ""
+
+        if request.scan_archives and file_type == "zip_archive":
+            arc_outcome = self.archive_scanner.scan_zip(
+                item.path,
+                lambda p: self._inspect_archive_member(p, request),
+                max_depth=request.max_archive_depth,
+                max_expanded_bytes=request.max_archive_expanded_bytes,
+                max_entries=request.max_archive_entries,
+                max_compression_ratio=request.max_compression_ratio,
+                timeout_seconds=request.archive_timeout_seconds,
+                cancellation_token=token,
+            )
+            evidence.extend(arc_outcome.evidence)
+            non_clean_archive_outcome = ArchiveScanner.map_non_clean_outcome(arc_outcome)
+            if arc_outcome.corrupt_error:
+                archive_reason = arc_outcome.corrupt_error
+            elif arc_outcome.unsupported_reason:
+                archive_reason = arc_outcome.unsupported_reason
+            elif arc_outcome.limit_exceeded:
+                archive_reason = arc_outcome.limit_exceeded
+
+        decision = VerdictPolicy.evaluate(evidence)
+        final_status = decision.status
+        final_verdict = decision.verdict
+        final_reason = decision.reason
+        error_msg: Optional[str] = "; ".join(detector_errors) if detector_errors else None
+
+        # Unsupported/corrupt archive must NOT silently look clean when no threat was proven
+        if final_status == FileOutcome.CLEAN and non_clean_archive_outcome is not None:
+            final_status = non_clean_archive_outcome
+            final_verdict = Verdict.UNKNOWN
+            final_reason = archive_reason
+            if non_clean_archive_outcome == FileOutcome.ERROR:
+                error_msg = archive_reason
+
+        result = FileScanResult(
+            path=item.path,
+            status=final_status,
+            verdict=final_verdict,
+            file_type=file_type,
+            size_bytes=actual_size,
+            sha256=sha256,
+            evidence=evidence,
+            reason=final_reason,
+            error_message=error_msg,
+            cached=False,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            policy_version=decision.policy_version,
+        )
+
+        if request.use_cache:
+            self.cache.store(
+                result,
+                mtime_ns=mtime_ns,
+                engine_version=self.config.engine_version,
+                definition_version=def_version,
+                policy_sig=policy_sig,
+            )
+
+        return result
+
+    def scan(
+        self,
+        request: ScanRequest,
+        *,
+        progress_callback: Optional[ProgressCallback] = None,
+    ) -> ScanResult:
+        started_at = datetime.now(timezone.utc)
+        t0 = time.perf_counter()
+        token = request.cancellation_token or CancellationToken()
+
+        summary = ScanSummary(
+            engine_version=self.config.engine_version,
+            definition_version=self.definition_store.version,
+            verdict_policy_version=VerdictPolicy.version,
+        )
+        results: list[FileScanResult] = []
+
+        target_iter = iter_scan_targets(
+            request.targets,
+            exclusions=request.exclusions,
+            excluded_extensions=request.excluded_extensions,
+            system_exclusions=self.system_exclusions,
+            cancellation_token=token,
+        )
+
+        processed = 0
+        for file_res in run_bounded_pipeline(
+            target_iter,
+            lambda disc: self.inspect_discovered_item(disc, request),
+            max_workers=request.max_workers,
+            queue_maxsize=request.queue_maxsize,
+            cancellation_token=token,
+        ):
+            results.append(file_res)
+            summary.record_result(file_res)
+            processed += 1
+            if progress_callback is not None:
+                try:
+                    progress_callback(
+                        ScanProgress(
+                            processed=processed,
+                            total_discovered=None,
+                            current_file=str(file_res.path),
+                            percent=min(99, processed % 100),
+                        )
+                    )
+                except Exception as exc:  # pragma: no cover
+                    logger.debug("Progress callback raised: %s", exc)
+
+        finished_at = datetime.now(timezone.utc)
+        summary.duration_seconds = max(0.0, time.perf_counter() - t0)
+        if progress_callback is not None:
+            try:
+                progress_callback(
+                    ScanProgress(
+                        processed=processed,
+                        total_discovered=processed,
+                        current_file="Scan complete" if not token.is_cancelled else "Scan cancelled",
+                        percent=100,
+                    )
+                )
+            except Exception:
+                pass
+
+        return ScanResult(
+            request=request,
+            summary=summary,
+            files=results,
+            cancelled=token.is_cancelled,
+            started_at=started_at,
+            finished_at=finished_at,
+        )

@@ -1,0 +1,448 @@
+"""Versioned SQLite threat definition store with provenance."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from sentinel.engine.errors import DefinitionError, ValidationError
+from sentinel.engine.intelligence.validator import (
+    validate_definition_entry,
+    validate_sha256,
+    validate_yara_rule,
+)
+
+
+@dataclass(frozen=True)
+class HashDefinition:
+    sha256: str
+    category: str
+    family: str
+    source: str
+    identifier: str
+    version: str
+    added_at: str
+    review_status: str = "verified"
+
+
+@dataclass(frozen=True)
+class YaraRuleDefinition:
+    rule_name: str
+    rule_content: str
+    source: str
+    rationale: str
+    version: str
+    review_status: str
+    severity: str
+    enabled: bool = True
+
+
+class DefinitionStore:
+    """Thread-safe, validated definition repository stored in SQLite."""
+
+    def __init__(self, db_path: Path, json_seed_path: Optional[Path] = None) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._init_schema()
+        if json_seed_path is not None and json_seed_path.exists() and self.is_empty():
+            self.import_json_baseline(json_seed_path)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._lock, closing(self._connect()) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS engine_metadata (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    version TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sha256_definitions (
+                    sha256 TEXT PRIMARY KEY,
+                    category TEXT NOT NULL,
+                    family TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    identifier TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    added_at TEXT NOT NULL,
+                    review_status TEXT NOT NULL DEFAULT 'verified',
+                    enabled INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS yara_definitions (
+                    rule_name TEXT PRIMARY KEY,
+                    rule_content TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    rationale TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    review_status TEXT NOT NULL DEFAULT 'verified',
+                    severity TEXT NOT NULL DEFAULT 'suspicious',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    added_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS contextual_indicators (
+                    kind TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    description TEXT,
+                    PRIMARY KEY (kind, value)
+                );
+                CREATE TABLE IF NOT EXISTS update_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    from_version TEXT NOT NULL,
+                    to_version TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    details TEXT,
+                    recorded_at TEXT NOT NULL
+                );
+                """
+            )
+            conn.commit()
+
+    def is_empty(self) -> bool:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute("SELECT COUNT(*) FROM engine_metadata").fetchone()
+            return row[0] == 0
+
+    @property
+    def version(self) -> str:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute("SELECT version FROM engine_metadata WHERE id = 1").fetchone()
+            return str(row["version"]) if row else "1.0.0"
+
+    def set_version(self, version: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                """
+                INSERT INTO engine_metadata (id, version, updated_at)
+                VALUES (1, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at
+                """,
+                (version, now),
+            )
+            conn.commit()
+
+    def add_sha256_definition(self, entry: dict[str, Any]) -> HashDefinition:
+        validated = validate_definition_entry(entry)
+        added_at = validated["added_at"] or datetime.now(timezone.utc).isoformat()
+        enabled = 0 if validated["review_status"] == "disabled" else 1
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                """
+                INSERT INTO sha256_definitions
+                (sha256, category, family, source, identifier, version, added_at, review_status, enabled)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(sha256) DO UPDATE SET
+                    category = excluded.category,
+                    family = excluded.family,
+                    source = excluded.source,
+                    identifier = excluded.identifier,
+                    version = excluded.version,
+                    added_at = excluded.added_at,
+                    review_status = excluded.review_status,
+                    enabled = excluded.enabled
+                """,
+                (
+                    validated["sha256"],
+                    validated["category"],
+                    validated["family"],
+                    validated["source"],
+                    validated["identifier"],
+                    validated["version"],
+                    added_at,
+                    validated["review_status"],
+                    enabled,
+                ),
+            )
+            conn.commit()
+        return HashDefinition(
+            sha256=validated["sha256"],
+            category=validated["category"],
+            family=validated["family"],
+            source=validated["source"],
+            identifier=validated["identifier"],
+            version=validated["version"],
+            added_at=added_at,
+            review_status=validated["review_status"],
+        )
+
+    def lookup_sha256(self, sha256_hex: str) -> Optional[HashDefinition]:
+        normalized = sha256_hex.strip().lower()
+        if len(normalized) != 64:
+            return None
+        from sentinel.engine.intelligence.validator import DISALLOWED_TRIVIAL_SHA256
+        if normalized in DISALLOWED_TRIVIAL_SHA256:
+            return None
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT sha256, category, family, source, identifier, version, added_at, review_status
+                FROM sha256_definitions
+                WHERE sha256 = ? AND enabled = 1 AND review_status != 'disabled'
+                """,
+                (normalized,),
+            ).fetchone()
+        if not row:
+            return None
+        return HashDefinition(
+            sha256=row["sha256"],
+            category=row["category"],
+            family=row["family"],
+            source=row["source"],
+            identifier=row["identifier"],
+            version=row["version"],
+            added_at=row["added_at"],
+            review_status=row["review_status"],
+        )
+
+    def add_yara_rule(
+        self,
+        rule_name: str,
+        rule_content: str,
+        *,
+        source: str = "Sentinel Builtin",
+        rationale: str = "",
+        version: str = "1.0.0",
+        review_status: str = "verified",
+        severity: str = "suspicious",
+        enabled: bool = True,
+    ) -> YaraRuleDefinition:
+        validate_yara_rule(rule_name, rule_content)
+        now = datetime.now(timezone.utc).isoformat()
+        is_enabled = enabled and review_status != "disabled"
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                """
+                INSERT INTO yara_definitions
+                (rule_name, rule_content, source, rationale, version, review_status, severity, enabled, added_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(rule_name) DO UPDATE SET
+                    rule_content = excluded.rule_content,
+                    source = excluded.source,
+                    rationale = excluded.rationale,
+                    version = excluded.version,
+                    review_status = excluded.review_status,
+                    severity = excluded.severity,
+                    enabled = excluded.enabled
+                """,
+                (
+                    rule_name,
+                    rule_content,
+                    source,
+                    rationale,
+                    version,
+                    review_status,
+                    severity,
+                    1 if is_enabled else 0,
+                    now,
+                ),
+            )
+            conn.commit()
+        return YaraRuleDefinition(
+            rule_name=rule_name,
+            rule_content=rule_content,
+            source=source,
+            rationale=rationale,
+            version=version,
+            review_status=review_status,
+            severity=severity,
+            enabled=is_enabled,
+        )
+
+    def get_yara_rules(self, only_enabled: bool = True) -> list[YaraRuleDefinition]:
+        query = (
+            "SELECT rule_name, rule_content, source, rationale, version, review_status, severity, enabled "
+            "FROM yara_definitions"
+        )
+        if only_enabled:
+            query += " WHERE enabled = 1 AND review_status != 'disabled'"
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(query).fetchall()
+        return [
+            YaraRuleDefinition(
+                rule_name=r["rule_name"],
+                rule_content=r["rule_content"],
+                source=r["source"],
+                rationale=r["rationale"],
+                version=r["version"],
+                review_status=r["review_status"],
+                severity=r["severity"],
+                enabled=bool(r["enabled"]),
+            )
+            for r in rows
+        ]
+
+    def get_indicators(self, kind: str) -> list[str]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT value FROM contextual_indicators WHERE kind = ?", (kind,)
+            ).fetchall()
+        return [str(r["value"]) for r in rows]
+
+    def import_json_baseline(self, json_path: Path) -> None:
+        """Atomically import a validated JSON definition set without partial state."""
+        try:
+            data = json.loads(json_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+
+        version = str(data.get("version", "1.0.0"))
+        now = datetime.now(timezone.utc).isoformat()
+
+        validated_hashes = [
+            validate_definition_entry(entry)
+            for entry in data.get("verified_definitions", [])
+        ]
+
+        parsed_yara: list[tuple[str, str, str, str, str, str, str, int]] = []
+        for idx, rule_content in enumerate(data.get("yara_rules", [])):
+            rule_name = f"builtin_rule_{idx}"
+            # Extract actual rule identifier if defined
+            for line in str(rule_content).splitlines():
+                stripped = line.strip()
+                if stripped.startswith("rule "):
+                    rule_name = stripped.split()[1].rstrip("{").strip()
+                    break
+            validate_yara_rule(rule_name, str(rule_content))
+            severity = "test_artifact" if "eicar" in rule_name.lower() else "suspicious"
+            parsed_yara.append(
+                (
+                    rule_name,
+                    str(rule_content),
+                    "Sentinel Builtin",
+                    f"Validated builtin rule {rule_name}",
+                    version,
+                    "verified",
+                    severity,
+                    1,
+                )
+            )
+
+        with self._lock, closing(self._connect()) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    """
+                    INSERT INTO engine_metadata (id, version, updated_at)
+                    VALUES (1, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET version = excluded.version, updated_at = excluded.updated_at
+                    """,
+                    (version, now),
+                )
+                for h in validated_hashes:
+                    conn.execute(
+                        """
+                        INSERT INTO sha256_definitions
+                        (sha256, category, family, source, identifier, version, added_at, review_status, enabled)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(sha256) DO UPDATE SET
+                            category = excluded.category,
+                            family = excluded.family,
+                            source = excluded.source,
+                            identifier = excluded.identifier,
+                            version = excluded.version,
+                            added_at = excluded.added_at,
+                            review_status = excluded.review_status,
+                            enabled = excluded.enabled
+                        """,
+                        (
+                            h["sha256"],
+                            h["category"],
+                            h["family"],
+                            h["source"],
+                            h["identifier"],
+                            h["version"],
+                            h["added_at"] or now,
+                            h["review_status"],
+                            0 if h["review_status"] == "disabled" else 1,
+                        ),
+                    )
+                for y in parsed_yara:
+                    conn.execute(
+                        """
+                        INSERT INTO yara_definitions
+                        (rule_name, rule_content, source, rationale, version, review_status, severity, enabled, added_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(rule_name) DO UPDATE SET
+                            rule_content = excluded.rule_content,
+                            source = excluded.source,
+                            rationale = excluded.rationale,
+                            version = excluded.version,
+                            review_status = excluded.review_status,
+                            severity = excluded.severity,
+                            enabled = excluded.enabled
+                        """,
+                        (*y, now),
+                    )
+
+                for kind_key in (
+                    "suspicious_extensions",
+                    "double_extension_patterns",
+                    "heuristic_folders",
+                    "heuristic_extensions",
+                ):
+                    for val in data.get(kind_key, []):
+                        conn.execute(
+                            "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
+                            (kind_key, str(val), kind_key),
+                        )
+                conn.commit()
+            except Exception as exc:
+                conn.rollback()
+                if isinstance(exc, ValidationError):
+                    raise
+                raise DefinitionError(f"Atomic definition import failed: {exc}") from exc
+
+    def record_update_event(
+        self, from_version: str, to_version: str, status: str, source: str, details: str = ""
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                """
+                INSERT INTO update_history (from_version, to_version, status, source, details, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (from_version, to_version, status, source, details, now),
+            )
+            conn.commit()
+
+    def get_update_history(self, limit: int = 20) -> list[dict[str, str]]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT from_version, to_version, status, source, details, recorded_at
+                FROM update_history ORDER BY id DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock, closing(self._connect()) as conn:
+            sha_count = conn.execute(
+                "SELECT COUNT(*) FROM sha256_definitions WHERE enabled = 1"
+            ).fetchone()[0]
+            yara_count = conn.execute(
+                "SELECT COUNT(*) FROM yara_definitions WHERE enabled = 1"
+            ).fetchone()[0]
+            ind_count = conn.execute(
+                "SELECT COUNT(*) FROM contextual_indicators"
+            ).fetchone()[0]
+        return {
+            "version": self.version,
+            "sha256_count": int(sha_count),
+            "yara_count": int(yara_count),
+            "contextual_count": int(ind_count),
+        }

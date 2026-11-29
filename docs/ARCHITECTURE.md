@@ -1,14 +1,16 @@
 # Architecture Documentation
 
-This document outlines the architecture and design patterns behind Sentinel Security Suite.
+This document outlines the architecture and design patterns behind **Sentinel Security Suite** and **Sentinel Core (`sentinel/engine/`)**.
 
 ## Overview
 
-Sentinel is a modular PyQt6 desktop application organized cleanly across three layers:
+Sentinel separates its **PyQt6-independent scanning engine (`sentinel/engine/`)** cleanly from the **desktop application layer (`sentinel/core/` & `sentinel/ui/`)**:
 
-1. **Presentation Layer (`sentinel/ui/`)** — Framed `MainWindow` with an animated collapsible sidebar, system tray integration, shared custom widgets, and eight functional pages.
-2. **Service Layer (`sentinel/core/`)** — Background threads, watchdog listeners, schedulers, SQLite persistence managers, signature matchers, and host resource/network inspectors.
-3. **Data Layer (`config/`, `data/`, local SQLite + JSON)** — Auto-seeded SQLite databases (`sentinel.db`, `signatures.db`), `config.json`, and UUID-isolated quarantine vault.
+1. **Sentinel Core Engine (`sentinel/engine/`)** — Zero PyQt6 dependencies. Owns scan orchestration, streaming file traversal, bounded worker execution, hardened ZIP inspection, SHA-256 + YARA + PE/script static detectors, explainable `VerdictPolicy`, signed definition updates, persistent content-hash `ScanCache`, and AES-GCM encrypted recoverable quarantine.
+2. **Desktop Service & Adapter Layer (`sentinel/core/`)** — PyQt6 `QThread` / `QObject` adapters (`ScanEngine`, `RealTimeProtection`, `ScanScheduler`, `QuarantineManager`), compatibility facades (`SignatureChecker`, `SignatureDatabase`), host telemetry (`PerformanceMonitor`), and settings (`SettingsStore`).
+3. **Presentation Layer (`sentinel/ui/`)** — Framed `MainWindow` with an animated collapsible sidebar, system tray integration, shared custom widgets, and eight functional pages.
+
+> **Important Scope Boundary**: Sentinel Core is a user-mode Python scanning engine and desktop inspector. It does **not** include kernel-mode filesystem minifilters (`FltMgr`), Windows Filtering Platform (`fwps`) callout drivers, AMSI COM providers, or dynamic detonation sandboxes.
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
@@ -16,76 +18,63 @@ Sentinel is a modular PyQt6 desktop application organized cleanly across three l
 │  MainWindow (Framed Window, Animated Sidebar, System Tray)         │
 │  Pages: Status • Scans • Quarantine • Firewall • Performance •     │
 │         Privacy • Network / VPN • Settings (General & Advanced)    │
-│  Widgets: StatusRing • ToggleSwitch • QuickCard • ModuleCard •     │
-│           ScheduleScanDialog • LogRow                              │
 └────────────────────────────────────────────────────────────────────┘
                                   │
                                   ▼
 ┌────────────────────────────────────────────────────────────────────┐
-│                          Service Layer                             │
-│  ScanEngine (QThread)   RealTimeProtection (watchdog)              │
-│  ScanScheduler (QTimer) SignatureChecker (EICAR/Hash/YARA/Heur)    │
-│  QuarantineManager      ModuleManager       PerformanceMonitor     │
-│  ActivityLogger         SettingsStore                              │
+│                  Desktop Adapters (sentinel/core/)                 │
+│  ScanEngine (QThread)   RealTimeProtection (debounced event queue) │
+│  QuarantineManager      SignatureChecker (compat)   ScanScheduler  │
 └────────────────────────────────────────────────────────────────────┘
                                   │
                                   ▼
 ┌────────────────────────────────────────────────────────────────────┐
-│                            Data Layer                              │
-│  Database (sentinel.db)     SignatureDatabase (signatures.db)      │
-│  Settings JSON (config.json) Quarantine Filesystem (quarantine/)   │
+│               Sentinel Core Engine (sentinel/engine/)              │
+│                        (Zero PyQt6 Imports)                        │
+│  api.py (SentinelEngine) ──► orchestrator.py ──► verdict.py        │
+│  ├── detection/: HashDetector • YaraDetector • PEStaticAnalyzer    │
+│  │               ScriptStaticAnalyzer • Heuristic • Signature      │
+│  ├── scanning/:  streaming os.scandir • workers • ArchiveScanner   │
+│  │               file_identity • ScanCache (SQLite)                │
+│  ├── intelligence/: DefinitionStore • DefinitionManifest • Updater │
+│  └── response/:  RecoverableQuarantineService • Recovery • Audit   │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 1. Presentation Layer (`sentinel/ui/`)
+## 1. Sentinel Core Engine (`sentinel/engine/`)
 
-### `MainWindow` (`sentinel/ui/main_window.py`)
-- Uses `Qt.WindowType.Window | Qt.WindowType.CustomizeWindowHint` (avoiding `Qt.WindowType.FramelessWindowHint` while hiding the OS window titlebar) with a multi-resolution `sentinel_<size>.png` application icon and an integrated draggable window control strip (minimize, maximize/restore, close).
-- **Animated Sidebar**: Uses a `QParallelAnimationGroup` animating `minimumWidth` and `maximumWidth` smoothly (`220ms`, `InOutCubic`) between `248px` (expanded) and `76px` (collapsed), hiding labels during collapse, rotating the chevron indicator, and centering enlarged nav icons cleanly.
-- **System Tray**: `QSystemTrayIcon` supporting Show/Hide, Quick Scan trigger, master Protection ON/OFF toggle synchronized with `ModuleManager` and `RealTimeProtection`, desktop threat notifications, and `minimize_to_tray` close behavior.
+### Strict Dependency Direction
+- **`sentinel/engine/` MUST NOT import `PyQt6` or `sentinel/ui/`**.
+- The engine can run headlessly in CLI scripts, automated tests, or background services and communicates progress via plain Python callbacks (`ProgressCallback` receiving `ScanProgress`).
 
-### Pages (`sentinel/ui/pages/`)
-- **StatusPage**: Protection overview ring, monthly stats, quick-action cards, module toggle grid, live activity log, Alerts dialog, and Help/EICAR dialog.
-- **ScansPage**: Quick/Full/Custom scan triggers, scheduled scan summary, live progress & stop control, threat actions table, and scan history table.
-- **QuarantinePage**: Isolated file counter, restore-to-origin workflow, and permanent deletion.
-- **FirewallPage**: Live host socket table (`psutil.net_connections`), suspicious port matching against `SignatureDatabase`, and custom persistent allow/block rules.
-- **PerformancePage**: Visibility-gated 5-second live CPU/RAM/disk health polling (`interval=None`), background `_JunkScanWorker` (`os.scandir`), OS startup item inspection, SQLite `VACUUM`, and live Process & Memory Inspector dialog.
-- **PrivacyPage**: Dynamic 0–100 security & privacy posture score with actionable recommendations, local privacy toggles, and background `_TraceScanWorker` cleanup.
-- **VPNPage**: Live adapter interface list, active tunnel detection (`tun`/`tap`/`wg`/`utun`/etc.), DNS server lookup, CLI client detection, and `.ovpn` / `.conf` profile inspector.
-- **SettingsPage**:
-  - **General settings**: `auto_quarantine`, `realtime_on_startup`, `start_minimized`, `minimize_to_tray`, `notifications`.
-  - **Advanced settings**: `max_file_size_mb`, `scan_large_files`, `heuristic_sensitivity` (`low`/`medium`/`high`), `yara_enabled`, `behavioral_enabled`, `scan_cache_enabled` + cache clear action, `local_diagnostics`, `excluded_extensions`, and config Export/Import/Reset Defaults.
-  - **Excluded folders**, **Virus definitions** reload/verify, and **About**.
+### Core Data Contracts (`sentinel/engine/models.py`, `config.py`)
+- `ScanRequest`: Encapsulates targets, `ScanProfile`, enforced safety ceilings (`MAX_FILE_SIZE_MB_CEILING = 512`, `MAX_WORKERS_CEILING = 8`, `MAX_ARCHIVE_DEPTH_CEILING = 5`, `MAX_ARCHIVE_EXPANDED_BYTES_CEILING = 256 MB`, `MAX_ARCHIVE_ENTRIES_CEILING = 1000`, `MAX_COMPRESSION_RATIO_CEILING = 100`), exclusions, detector toggles, and `CancellationToken`.
+- `FileOutcome`: `clean`, `suspicious`, `malicious`, `test_artifact`, `skipped`, `unsupported`, `inaccessible`, `error`, `cancelled`. Skipped, inaccessible, unsupported, error, and cancelled files are tracked separately in `ScanSummary` and are **never** counted as `clean`.
+- `DetectionEvidence`: Records `engine`, `engine_version`, `identifier`, `category`, qualitative `EvidenceStrength` (`weak_context`, `moderate`, `strong`, `definitive`), `description`, `file_hash`, `source`, and `definition_version`.
 
----
+### Verdict Policy (`sentinel/engine/verdict.py`)
+- Explicit, versioned (`POLICY_VERSION = "1.0.0"`), and non-double-counting.
+- EICAR test artifacts classify strictly as `TEST_ARTIFACT` (never a real malware family or auto-quarantined).
+- Verified SHA-256 definitions or strong validated malware YARA rules yield `MALICIOUS`.
+- Weak contextual signals (extension, filename, drop-folder heuristics, unsigned PE status) alone never produce `MALICIOUS` or authorize automatic quarantine.
 
-## 2. Service Layer (`sentinel/core/`)
+### Scanning Pipeline (`sentinel/engine/scanning/`)
+- **`traversal.py`**: Streaming iterative `os.scandir(follow_symlinks=False)` generator keeping discovery memory O(depth).
+- **`workers.py`**: Bounded `queue.Queue` + `ThreadPoolExecutor(max_workers=...)` supporting cooperative `CancellationToken`.
+- **`archive_scanner.py`**: Hardened ZIP inspection enforcing depth, expanded byte budget, entry count, compression ratio, timeout, Zip-Slip traversal rejection, symlink rejection, encrypted-entry `unsupported` reporting, and per-entry isolated temporary extraction cleanup.
+- **`cache.py`**: Shared SQLite `ScanCache` keyed by `(path, size_bytes, mtime_ns, sha256, engine_version, definition_version, policy_sig)`. Never caches errors or inaccessible files as clean; wired directly to **Settings → Clear Cache**.
 
-- **`ScanEngine` (`scanner.py`)**: `QThread` worker walking scan roots (`quick_scan_roots()`, `full_scan_roots()`, or custom path), filtering excluded folders/extensions and size caps, sorting files by priority, scanning via `SignatureChecker`, auto-quarantining non-test threats if configured, and emitting `progress`, `threat_found`, and `finished` signals.
-- **`RealTimeProtection` (`realtime.py`)**: `watchdog` `Observer` watching user folders (`Downloads`, `Desktop`, `Documents`, Temp), honoring `excluded_extensions`, `excluded_folders`, `max_file_size_mb`, `yara_enabled`, `behavioral_enabled`, and `heuristic_sensitivity`, with `try/except OSError` protection against transient temp-file races.
-- **`ScanScheduler` (`scheduler.py`)**: `QTimer`-driven schedule manager supporting Once, Hourly, Daily, Weekly, and Monthly scans stored in `scheduled_scans.json`.
-
-> **Roadmap Note**: Sentinel targets **Windows 10/11 first** with Linux/macOS secondary support. Upcoming Windows user-mode enhancements (WFP/Firewall COM enforcement, Authenticode PE verification, Windows Service + Named Pipe IPC) and kernel-level EDR drivers (KMDF Minifilter, AMSI, `ObRegisterCallbacks`) are tracked in [`plan.md`](../plan.md).
-- **`SignatureChecker` (`signatures.py`)**: Evaluates files in order:
-  1. In-memory clean/result cache `(path, size, mtime)` (optional via `scan_cache_enabled`)
-  2. EICAR test string (`ThreatType.TEST`)
-  3. MD5 & SHA-256 hash lookup (`ThreatType.KNOWN`)
-  4. Compiled YARA rule match (`ThreatType.KNOWN`, gated by `yara_enabled`)
-  5. Behavioral filename pattern match (`ThreatType.SUSPICIOUS`, gated by `behavioral_enabled`)
-  6. Suspicious & double extension matching (`ThreatType.SUSPICIOUS`)
-  7. Heuristic folder + small-executable threshold (`ThreatType.HEURISTIC`, scaled by `heuristic_sensitivity`)
-- **`SignatureDatabase` (`signature_db.py`)**: SQLite database auto-seeded from `data/signatures.json` on first run, storing hashes, extensions, heuristic rules, behavioral rules, and compiling YARA rules via `yara.compile(sources=...)`.
-- **`QuarantineManager` (`quarantine.py`)**: Moves files safely into `quarantine/` under UUID filenames with SQLite metadata tracking for restore or permanent removal.
-- **`SettingsStore` (`settings.py`)**: Persists General, Advanced, exclusion, and module settings to `config.json`, merging new defaults from `config/default_config.json` automatically and supporting `reset_defaults()`, `export_to()`, and `import_from()`.
-- **`PerformanceMonitor` (`performance.py`)**: Reads cross-platform telemetry (`psutil`), inspects cleanable user caches/temp folders, and reads startup entries.
+### Intelligence & Recoverable Quarantine
+- **`intelligence/`**: Enforces 64-character lowercase SHA-256 validation (rejecting empty/trivial hashes), isolated YARA rule syntax validation, Ed25519 / HMAC-SHA256 signed manifests (`DefinitionManifest`), HTTPS remote transport validation, anti-rollback version comparison, atomic temp-DB staging, and last-known-good (`definitions_lkg`) rollback recovery.
+- **`response/`**: `RecoverableQuarantineService` implements a journaled state machine (`pending` → `stored` → `verified` → `restore_pending` → `restored` / `deleted` / `failed`), AES-GCM authenticated encryption in opaque `.quar` files (`0o600` POSIX permissions), pre/post SHA-256 checks, collision-safe `restore()`, explicit confirmation for deletion, structured `ResponseAuditLog`, and startup `reconcile_incomplete()`.
 
 ---
 
-## 3. Threading & Concurrency
+## 2. Desktop Application Layer (`sentinel/core/` & `sentinel/ui/`)
 
-- **Main Qt Thread**: All widget creation, layout animations, dialogs, and tray menus.
-- **Scan Thread (`ScanEngine`)**: Opens its own thread-local `Database` and `SignatureDatabase` SQLite connections inside `run()`, communicating back strictly via `Qt.ConnectionType.QueuedConnection` signals.
-- **Watchdog Thread (`RealTimeProtection`)**: Serializes event scans under `threading.Lock` and emits `threat_detected` onto the main thread via `Qt.ConnectionType.QueuedConnection`.
-- **ActivityLogger**: Dispatches new log entries to UI listeners via Qt signals (`log_received`) to remain thread-safe across background threads.
+- **`ScanEngine` (`sentinel/core/scanner.py`)**: `QThread` adapter translating `ScanType` into `ScanRequest` and forwarding `SentinelEngine` results via `Qt.ConnectionType.QueuedConnection` signals.
+- **`RealTimeProtection` (`sentinel/core/realtime.py`)**: `watchdog` event producer with per-path debouncing, write-stability wait, tracked watch handles (`unschedule` on remove), bounded background `queue.Queue`, self-exclusion for `quarantine/` and SQLite files, and monitoring error telemetry.
+- **`QuarantineManager` (`sentinel/core/quarantine.py`)**: Compatibility adapter delegating vault isolation/restore/delete to `RecoverableQuarantineService` while synchronizing `sentinel.db` records and rolling back cleanly on DB failure.
+- **`MainWindow` & Pages (`sentinel/ui/`)**: Framed PyQt6 desktop interface with animated sidebar, `StatusRing`, `ToggleSwitch`, system tray, and Settings wired cleanly to the shared `ScanCache`.

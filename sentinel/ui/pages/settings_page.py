@@ -503,13 +503,21 @@ class SettingsPage(QWidget):
         self.main_window.logger.log("INFO", f"Heuristic sensitivity set to {text.lower()}")
 
     def _clear_scan_cache(self):
+        from sentinel.engine.scanning.cache import get_shared_scan_cache
+
+        cleared_entries = get_shared_scan_cache().clear()
         checker = SignatureChecker(self.sig_db)
         checker.clear_cache()
         if hasattr(self.main_window, "realtime"):
             self.main_window.realtime.signature_checker.clear_cache()
-            self.main_window.realtime._scanned_files.clear()
-        self.main_window.logger.log("INFO", "Cleared local clean-file scan cache")
-        self.adv_status_lbl.setText("In-memory scan and real-time caches cleared.")
+            with self.main_window.realtime._lock:
+                self.main_window.realtime._scanned_files.clear()
+        self.main_window.logger.log(
+            "INFO", f"Cleared shared clean-file scan cache ({cleared_entries} entries)"
+        )
+        self.adv_status_lbl.setText(
+            f"Shared persistent scan cache cleared ({cleared_entries} cached file entries removed)."
+        )
         self.adv_status_lbl.show()
 
     def _save_excluded_extensions(self):

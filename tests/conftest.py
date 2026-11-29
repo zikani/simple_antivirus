@@ -28,6 +28,11 @@ def isolated_sentinel_appdata() -> Generator[Path, None, None]:
     try:
         yield tmp_dir
     finally:
+        try:
+            from sentinel.engine.scanning.cache import reset_shared_scan_cache
+            reset_shared_scan_cache()
+        except Exception:
+            pass
         if prev_appdata is None:
             os.environ.pop("APPDATA", None)
         else:

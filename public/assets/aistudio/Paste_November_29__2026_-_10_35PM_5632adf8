@@ -1,0 +1,748 @@
+Sentinel Core --- Engineering Plan
+Project: Sentinel Security Suite
+Repository: https://github.com/zikani/simple_antivirus\
+Document purpose: A practical, staged plan for evolving Sentinel
+into a reliable, independent Python-based malware-scanning engine while
+preserving the existing PyQt6 desktop application.
+1. Executive summary
+Sentinel already has a useful Windows-first desktop foundation: a PyQt6
+interface, file scanning, hash matching, YARA integration, heuristic
+checks, real-time filesystem monitoring, scan history, scheduling, and
+quarantine.
+
+The recommended path is not to rewrite the application. Instead:
+1. Stabilize and correct the existing detection behavior.
+2. Introduce a dedicated sentinel/engine/ package with a clean Python
+   API.
+3. Move detection responsibilities behind modular engine interfaces.
+4. Improve scanning safety, performance, explainability, and quarantine
+   recovery.
+5. Connect the existing GUI and real-time monitor to the same engine
+   API.
+6. Validate detection quality with controlled test corpora and measured
+   false-positive rates.
+Sentinel Core should own its orchestration, file handling, signature
+management, evidence aggregation, verdicts, and response workflow.
+Optional third-party engines can be integrated later as independent
+adapters, but they should not be required for Sentinel's primary
+scanning path.
+
+Important scope boundary: A user-mode Python scanner can provide
+useful file inspection and monitoring, but it is not equivalent to a
+mature commercial antivirus or kernel-level endpoint protection
+platform. Do not advertise protection capabilities that have not been
+implemented and independently validated.
+2. Goals and non-goals
+2.1 Goals
+- Provide a standalone Python scanning API independent of PyQt6.
+- Support individual-file, directory, and custom scans.
+- Identify files by content and structure rather than trusting
+  filenames or extensions.
+- Use verified SHA-256 threat definitions.
+- Provide explainable detection results with evidence and engine
+  provenance.
+- Support validated YARA rules as one detection module.
+- Add safe static inspection for common executable and script formats.
+- Scan archives with strict resource and recursion limits.
+- Provide bounded concurrency, cancellation, progress, and consistent
+  per-file outcomes.
+- Make quarantine operations recoverable and resistant to accidental
+  execution.
+- Reuse the same engine from the GUI, real-time monitor, CLI, and
+  future service.
+- Establish automated tests and measurable quality gates.
+2.2 Non-goals for the first release
+Do not make these prerequisites for Sentinel Core v1:
+- Kernel-mode filesystem drivers.
+- A custom Windows Filtering Platform callout driver.
+- A custom AMSI provider.
+- A full malware sandbox or dynamic detonation environment.
+- Claims of detecting all malware or matching commercial antivirus
+  coverage.
+- Machine-learning classification without a suitable labelled dataset
+  and evaluation process.
+- Automatic upload of user files to third-party scanning services.
+These may be considered later as separate, carefully scoped projects.
+3. Codebase review: current starting point
+The following observations are based on source inspection of the public
+repository. They are not claims that the code has been executed or that
+all runtime behavior has been reproduced.
+  Existing component                Current role            Recommended direction
+  sentinel/core/scanner.py        Scan orchestration and  Retain temporarily;
+directory scanning      migrate orchestration
+to sentinel/engine/
+
+  sentinel/core/signatures.py     Hash, YARA, filename    Split into focused
+and heuristic checks    detection modules
+
+  sentinel/core/signature_db.py   SQLite definitions and  Harden schema,
+YARA rule storage       validation, lifecycle
+and updates
+
+  sentinel/core/quarantine.py     Move, restore and       Replace with a
+delete quarantined      transactional,
+files                   recoverable quarantine
+service
+
+  sentinel/core/realtime.py       Watchdog filesystem     Convert to a thin event
+event monitoring        producer that submits
+jobs to the engine
+
+  sentinel/core/models.py         Scan and threat data    Introduce stable engine
+models                  result models and
+compatibility adapters
+
+  sentinel/core/database.py       Application persistence Keep application data
+separate from engine
+definitions and scan
+cache
+plan.md                         Existing product        Align it with this
+roadmap                 engine-first roadmap;
+defer kernel/driver
+work
+3.1 High-priority findings to address
+A. Unverified and placeholder hashes
+The checked-in data/signatures.json includes placeholder-looking
+entries and hashes that correspond to ordinary content. For example:
+- d41d8cd98f00b204e9800998ecf8427e is the MD5 of an empty file.
+- 0cc175b9c0f1b6a831c399e269772661 is the MD5 of the single
+  character a.
+These must not be treated as malware indicators. Audit every definition,
+record its source, and remove entries that cannot be verified. Do not
+ship example hashes as production malware definitions.
+B. Filename and extension heuristics
+A suspicious extension or filename is not proof of malware. Common
+executable formats such as .exe, .ps1, .jar, and .msi are used
+by legitimate software. Windows process names such as svchost.exe and
+explorer.exe should not independently cause a file to be classified as
+malicious.
+
+Change these checks to produce low-confidence contextual evidence. Never
+classify a file as confirmed malware based solely on its extension or
+name.
+C. Overly generic YARA rules
+Rules based on common words such as encrypt, decrypt, bitcoin, or
+payment can flag benign documents and applications. Small byte
+patterns can also match unrelated content.
+
+Every rule should have a source, rationale, test fixtures,
+false-positive notes, version, and review status. Remove or disable
+unvalidated rules.
+D. Quarantine consistency
+The current quarantine flow moves a file before writing its database
+record. If persistence fails after the move, the file can become an
+orphan. The current implementation also retains the original extension
+and does not provide an encrypted quarantine envelope.
+
+Design quarantine as a recoverable state machine with integrity checks,
+safe storage, collision handling, and recovery after interruption.
+E. Scan throughput and memory use
+The current scan path should be reviewed so that worker settings
+correspond to actual bounded concurrency. Avoid collecting an entire
+large filesystem into memory before scanning. Stream traversal results
+into a bounded queue and report inaccessible, skipped, unsupported, and
+failed files distinctly.
+F. Real-time event handling
+Filesystem notifications may occur while a file is still being written.
+Add event coalescing, file-stability checks, bounded queues,
+cancellation, and watch-handle lifecycle management. Avoid doing
+expensive scanning while holding a global event lock.
+G. Error visibility
+Avoid silently swallowing unexpected exceptions. Convert expected
+file-access failures into structured scan outcomes; log unexpected
+failures with enough context for diagnosis without exposing sensitive
+file contents.
+4. Target architecture
+The engine should be a Python package with no dependency on PyQt6.
+Qt-specific signals, widgets, and worker objects belong in the
+application layer.
+sentinel/
+├── engine/
+│   ├── __init__.py
+│   ├── api.py
+│   ├── config.py
+│   ├── orchestrator.py
+│   ├── models.py
+│   ├── verdict.py
+│   ├── errors.py
+│   │
+│   ├── detection/
+│   │   ├── base.py
+│   │   ├── hash_engine.py
+│   │   ├── signature_engine.py
+│   │   ├── yara_engine.py
+│   │   ├── heuristic_engine.py
+│   │   ├── static_analyzer.py
+│   │   └── script_analyzer.py
+│   │
+│   ├── scanning/
+│   │   ├── file_reader.py
+│   │   ├── file_identity.py
+│   │   ├── traversal.py
+│   │   ├── archive_scanner.py
+│   │   ├── cache.py
+│   │   └── workers.py
+│   │
+│   ├── intelligence/
+│   │   ├── definitions.py
+│   │   ├── validator.py
+│   │   ├── manifest.py
+│   │   └── updater.py
+│   │
+│   └── response/
+│       ├── quarantine.py
+│       ├── recovery.py
+│       └── audit.py
+│
+├── core/
+│   ├── scanner.py             # temporary compatibility facade
+│   ├── realtime.py            # event adapter
+│   └── ...
+│
+├── ui/
+│   └── ...
+│
+└── tests/
+    ├── engine/
+    ├── detection/
+    ├── scanning/
+    ├── intelligence/
+    ├── response/
+    └── integration/
+This is the target layout, not a requirement to move every module in one
+change. Migrate incrementally and preserve existing public interfaces
+until callers have been updated.
+4.1 Engine responsibilities
+- API: stable entry points for scan requests and cancellation.
+- Orchestrator: coordinates modules, limits, progress, and final
+  verdicts.
+- Detection modules: perform one focused type of analysis and
+  return evidence.
+- Scanning: safely reads files, identifies types, traverses
+  directories, and inspects archives.
+- Intelligence: validates, stores, versions, and updates threat
+  definitions.
+- Response: quarantines, restores, and records actions.
+- Application layer: presents results in PyQt6 and manages
+  desktop-specific lifecycle.
+4.2 Dependency direction
+sentinel/engine/ must not import sentinel/ui/ or PyQt6. The UI can
+import the engine. Real-time monitoring can submit work to the engine.
+The engine should report progress through callbacks, iterators, or a
+small event interface that does not require Qt.
+5. Core data contracts
+Create stable models before implementing many detection modules.
+5.1 Scan request
+A scan request should include:
+- Target file or directory.
+- Scan profile.
+- Maximum file size.
+- Maximum archive depth and expanded size.
+- Exclusions.
+- Whether YARA analysis is enabled.
+- Cancellation token.
+- Concurrency limit.
+- Cache policy.
+All limits must have safe defaults and hard upper bounds. User settings
+must not be able to disable safety limits entirely.
+5.2 Per-file outcome
+Represent each file with a clear state, for example:
+- clean
+- suspicious
+- malicious
+- skipped
+- unsupported
+- inaccessible
+- error
+- cancelled
+A skipped or inaccessible file must never be counted as clean.
+5.3 Detection evidence
+Each detection module should return structured evidence:
+- Engine/module name and version.
+- Detection identifier or rule name.
+- Category.
+- Confidence or evidence strength, clearly distinguished from a
+  calibrated probability.
+- Explanation.
+- Relevant file hash.
+- Definition/rule source and version where applicable.
+5.4 Verdict policy
+The verdict layer should combine evidence without double-counting
+correlated indicators.
+
+Suggested principles:
+1. A verified exact malware hash is strong evidence.
+2. A well-tested, specific malware rule is strong evidence.
+3. Multiple independent static indicators can support a suspicious
+   verdict.
+4. Filename, extension, and location are weak contextual indicators.
+5. A weak heuristic alone must not trigger automatic destructive
+   action.
+6. Unknown or failed analysis is not equivalent to clean.
+Keep verdict policy explicit, versioned, testable, and explainable. Do
+not present an arbitrary numeric score as a probability of infection.
+6. Phased implementation plan
+Durations are estimates for a focused development effort, not
+guarantees. Each phase has an exit gate; do not advance simply because
+the calendar estimate has elapsed.
+Phase 0 --- Baseline and safety cleanup
+Priority: Critical
+Estimated effort: 2--4 days
+
+Tasks:
+- [ ] Create a baseline branch and tag the current working state.
+- [ ] Run the existing test suite and record results.
+- [ ] Record current coverage and known failures.
+- [ ] Audit every hash in data/signatures.json.
+- [ ] Remove placeholder and unverified malware hashes.
+- [ ] Remove the empty-file and trivial-content hashes from malware
+  lists.
+- [ ] Review all built-in YARA rules; disable unvalidated generic
+  rules.
+- [ ] Change filename and extension checks to contextual evidence
+  only.
+- [ ] Ensure suspicious process names are not treated as malware by
+  themselves.
+- [ ] Review configuration defaults and file-size limits.
+- [ ] Add regression tests for each corrected false-positive case.
+Acceptance criteria:
+- No placeholder or unverified hash is shipped as a malware signature.
+- Empty and trivial files are not flagged by those old hashes.
+- Benign files with suspicious-looking names/extensions are not
+  automatically classified as malicious.
+- All changes have regression tests.
+- Baseline test results are documented.
+Phase 1 --- Engine foundation and API
+Priority: Critical
+Estimated effort: 4--7 days
+
+Tasks:
+- [ ] Create sentinel/engine/ package.
+- [ ] Add engine configuration and safe default limits.
+- [ ] Define ScanRequest, ScanResult, FileScanResult,
+  DetectionEvidence, and ScanSummary.
+- [ ] Define a detector protocol/base interface.
+- [ ] Implement an engine orchestrator that accepts detector
+  instances.
+- [ ] Add progress reporting and cancellation.
+- [ ] Add a compatibility facade so existing UI code can continue
+  calling the old scanner during migration.
+- [ ] Ensure the engine has no PyQt6 imports.
+- [ ] Add API contract tests.
+Acceptance criteria:
+- A Python script can scan a file without starting the GUI.
+- Engine imports work in a headless environment.
+- A detector can be added or removed without modifying the
+  orchestrator.
+- Cancellation and progress are covered by tests.
+- Existing GUI scan entry points continue to work through the
+  compatibility facade.
+Phase 2 --- Reliable native detection
+Priority: Critical
+Estimated effort: 1--2 weeks
+
+Tasks:
+- [ ] Implement streaming SHA-256 calculation.
+- [ ] Validate hash format and algorithm before storing definitions.
+- [ ] Add exact-hash matching against verified definitions.
+- [ ] Add definition provenance: source, identifier, date, and
+  version.
+- [ ] Implement correct EICAR test-file detection.
+- [ ] Add file-type identification based on content/magic bytes, not
+  extension alone.
+- [ ] Refactor YARA into its own detector module.
+- [ ] Compile and validate YARA rules before activation.
+- [ ] Return structured evidence from every detector.
+- [ ] Add unit tests for known matches, clean files, malformed
+  definitions, and unreadable files.
+Acceptance criteria:
+- Hash detection is deterministic and tested.
+- Invalid definitions are rejected without corrupting the active
+  database.
+- EICAR is detected as a test artifact, not reported as a real-world
+  malware family.
+- YARA compilation errors are visible and do not crash the entire
+  scan.
+- Every detection identifies the module and evidence that produced it.
+Phase 3 --- Static inspection and archive scanning
+Priority: High
+Estimated effort: 2--3 weeks
+
+Tasks:
+- [ ] Add PE file parsing for Windows executables and DLLs.
+- [ ] Validate PE structure before inspecting optional fields.
+- [ ] Inspect imports, sections, metadata, and digital-signature
+  status as contextual evidence.
+- [ ] Do not classify files as malicious solely because they are
+  unsigned, packed, or use a particular API.
+- [ ] Add safe text/script inspection for supported formats.
+- [ ] Add ZIP scanning first, followed by additional archive formats
+  where reliable libraries are available.
+- [ ] Enforce maximum nesting depth, expanded size, entry count,
+  compression ratio, and processing time.
+- [ ] Protect against archive bombs, path traversal, symlinks, and
+  malformed archives.
+- [ ] Ensure temporary extracted content is isolated and cleaned up.
+- [ ] Add test fixtures for malformed, nested, encrypted, oversized,
+  and benign archives.
+Acceptance criteria:
+- Malformed files fail safely.
+- Resource limits are enforced.
+- Archive scanning cannot write extracted entries outside its
+  designated temporary directory.
+- Unsupported/encrypted entries are reported as such, not as clean.
+- Static indicators contribute evidence but do not independently
+  overstate certainty.
+Phase 4 --- Scan pipeline, cache, and performance
+Priority: High
+Estimated effort: 1--2 weeks
+
+Tasks:
+- [ ] Replace whole-tree path collection with streaming directory
+  traversal.
+- [ ] Use a bounded worker pool and bounded job/result queues.
+- [ ] Implement cancellation and orderly worker shutdown.
+- [ ] Add configurable concurrency with conservative defaults.
+- [ ] Add a persistent scan cache keyed by content identity and
+  relevant engine/definition versions.
+- [ ] Invalidate cached results when the file changes or
+  definitions/rules change.
+- [ ] Avoid caching transient errors as clean results.
+- [ ] Track scanned, skipped, inaccessible, unsupported, failed, and
+  cancelled files separately.
+- [ ] Add scan timing and memory benchmarks.
+- [ ] Connect Settings → Clear Cache to the actual shared cache
+  service.
+Acceptance criteria:
+- Configured worker limits correspond to actual bounded concurrency.
+- Memory use does not grow with the total number of discovered files.
+- Cancellation stops new work and shuts down workers cleanly.
+- Cache results are invalidated when content or relevant definitions
+  change.
+- Scan summaries distinguish clean files from files that were not
+  successfully scanned.
+Phase 5 --- Quarantine and remediation safety
+Priority: Critical before automatic quarantine
+Estimated effort: 1--2 weeks
+
+Tasks:
+- [ ] Define quarantine states such as pending, stored,
+  verified, restore_pending, restored, and deleted.
+- [ ] Hash the source file before quarantine.
+- [ ] Use a generated opaque storage name with no executable
+  extension.
+- [ ] Store a manifest containing original path, content hash, size,
+  timestamps, verdict, evidence, and operation state.
+- [ ] Use restrictive filesystem permissions/ACLs.
+- [ ] Consider authenticated encryption for stored payloads; protect
+  encryption keys using OS-backed key storage where available.
+- [ ] Make file movement and database updates recoverable after
+  interruption.
+- [ ] Verify the stored payload hash after isolation.
+- [ ] Prevent restore from silently overwriting an existing file.
+- [ ] Verify integrity before restore.
+- [ ] Require explicit confirmation for permanent deletion.
+- [ ] Add a startup recovery routine for incomplete operations.
+- [ ] Test permission failures, disk-full errors, process termination,
+  and database failures.
+Acceptance criteria:
+- A failed database write cannot silently orphan a quarantined file.
+- An interrupted operation can be detected and reconciled.
+- Restore checks destination collisions and file integrity.
+- Quarantined files are not directly executable through their storage
+  names.
+- Automatic quarantine is enabled only for sufficiently strong,
+  validated detections.
+Phase 6 --- Real-time protection integration
+Priority: High
+Estimated effort: 1--2 weeks
+
+Tasks:
+- [ ] Refactor RealTimeProtection into a filesystem event adapter.
+- [ ] Debounce repeated create/modify/move events.
+- [ ] Wait for file stability before scanning, with a bounded timeout.
+- [ ] Submit work to a bounded background queue.
+- [ ] Avoid scanning while holding a global event lock.
+- [ ] Track watchdog watch handles and implement real unwatch
+  behavior.
+- [ ] Add exclusions based on normalized paths and safe path
+  comparisons.
+- [ ] Prevent Sentinel's own database, cache, logs, and quarantine
+  from being rescanned.
+- [ ] Add backpressure behavior when the queue is full.
+- [ ] Make status report monitoring failures and dropped events.
+- [ ] Test rapid writes, renames, duplicate events, deleted files, and
+  shutdown.
+- [ ] Keep GUI notification and quarantine decisions outside the
+  low-level event callback.
+Acceptance criteria:
+- Large file writes do not cause repeated premature scans.
+- The event callback remains fast.
+- Queue size is bounded.
+- Shutdown does not leave worker threads or watchdog observers
+  running.
+- Monitoring failures are visible to the user.
+Phase 7 --- Definition management and secure updates
+Priority: High before public distribution
+Estimated effort: 1--2 weeks
+
+Tasks:
+- [ ] Define a versioned threat-definition manifest.
+- [ ] Validate schema, hash format, rule format, source, and
+  timestamps.
+- [ ] Sign update manifests with a maintained signing key.
+- [ ] Verify signatures before applying updates.
+- [ ] Use HTTPS for transport, while treating transport security and
+  signature verification as separate controls.
+- [ ] Reject older versions to prevent rollback.
+- [ ] Stage updates and activate them atomically.
+- [ ] Keep a last-known-good definition set for recovery.
+- [ ] Record update history and failures.
+- [ ] Add tests for tampered, expired, malformed, replayed, and
+  interrupted updates.
+Acceptance criteria:
+- Unsigned or invalid update packages are rejected.
+- Interrupted updates do not leave a partially active definition set.
+- Rollback attempts are rejected unless an explicit recovery procedure
+  authorizes them.
+- Users can inspect the active definition version and last update
+  result.
+Phase 8 --- Validation, release, and documentation
+Priority: Critical release gate
+Estimated effort: Ongoing
+
+Tasks:
+- [ ] Build a safe, version-controlled benign test corpus.
+- [ ] Use EICAR only as an antivirus pipeline test, not as evidence of
+  broad detection quality.
+- [ ] Use controlled, non-executed malware samples only in an
+  appropriately isolated research environment and where legally
+  permitted.
+- [ ] Measure true positives, false positives, false negatives, and
+  unsupported/unscanned rates.
+- [ ] Benchmark scan speed, CPU, memory, and archive limits.
+- [ ] Test on supported Windows versions and Linux environments.
+- [ ] Add fuzz tests for parsers and archive handling where practical.
+- [ ] Run static analysis and dependency vulnerability checks.
+- [ ] Document permissions, limitations, privacy behavior, and data
+  retention.
+- [ ] Publish reproducible test methodology and results.
+- [ ] Avoid claims such as "detects all viruses" or "commercial-grade
+  protection" without independent evidence.
+Acceptance criteria:
+- Core tests pass on supported CI platforms.
+- Security-sensitive operations have failure-path tests.
+- False-positive and performance results are documented.
+- Release notes accurately describe implemented protection.
+- The project clearly identifies what is not protected.
+7. Recommended detector priorities
+Implement in this order:
+  Detector                Priority                Notes
+  SHA-256 exact-hash      P0                      Only use verified,
+matching                                        attributable
+definitions
+
+  EICAR test detection    P0                      Test the pipeline; not
+a malware-family
+detector
+
+  YARA module             P1                      Require validated rules
+and regression fixtures
+
+  File-type               P1                      Identify content
+identification                                  independently of
+extension
+
+  PE static analysis      P1                      Treat characteristics
+as evidence, not
+automatic proof
+
+  Script inspection       P2                      Parse safely; do not
+execute content
+
+  Archive inspection      P2                      Strict limits against
+resource exhaustion
+
+  Reputation lookups      P3                      Hash-only lookup should
+be opt-in and
+privacy-aware
+Behavioral monitoring   P3                      Separate project with
+clear OS-specific
+boundaries
+Third-party tools such as ClamAV or KicomAV may later be integrated
+through adapters. They should remain optional, independently reported
+engines. Avoid treating overlapping detections as independent evidence.
+8. Risk and safety requirements
+8.1 File handling
+- Never execute a file to determine whether it is malicious.
+- Treat file contents, filenames, archive entries, and metadata as
+  untrusted input.
+- Use streaming reads and strict limits.
+- Handle symlinks and path traversal defensively.
+- Avoid following paths outside the selected scan scope unless
+  explicitly configured.
+- Do not delete or quarantine a file solely because of a weak
+  heuristic.
+8.2 Privacy
+- Keep scanning local by default.
+- Do not upload files automatically.
+- If reputation services are added, send hashes only by default and
+  explain what metadata is shared.
+- Provide a clear opt-in before any sample upload.
+- Do not log file contents or sensitive document data.
+8.3 Privileges
+- Run the GUI and scanner with the least privilege practical.
+- Request elevation only for a specific operation that requires it.
+- Keep privileged service IPC authenticated and access-controlled.
+- Do not introduce kernel drivers until user-mode requirements, threat
+  model, and maintenance capacity are established.
+8.4 Verdict and remediation
+- Separate detection from response.
+- Preserve evidence and audit history.
+- Treat uncertain detections as suspicious rather than confirmed
+  malware.
+- Make automatic remediation configurable and conservative.
+- Provide a safe recovery route for false positives.
+9. Test strategy
+Create focused tests under tests/engine/, tests/detection/,
+tests/scanning/, tests/intelligence/, tests/response/, and
+tests/integration/.
+Required test groups
+1. Hash tests: known digest, empty file, large file, changed file,
+   unreadable file, malformed hash definition.
+2. YARA tests: valid rule, invalid rule, benign matching fixture,
+   known test fixture, disabled rules.
+3. Heuristic tests: benign installer, ordinary script, double
+   extension, misleading filename, legitimate signed executable.
+4. Static parser tests: valid PE, malformed PE, truncated headers,
+   unsupported file type.
+5. Archive tests: normal ZIP, nested ZIP, traversal entry,
+   oversized expansion, too many entries, encrypted archive, corrupt
+   archive.
+6. Pipeline tests: cancellation, bounded queue, worker failure,
+   progress reporting, deterministic summary.
+7. Cache tests: content changes, definition-version changes,
+   rule-version changes, error results not cached as clean.
+8. Quarantine tests: successful isolate/restore, destination
+   collision, permission error, disk full, database failure,
+   interrupted operation, integrity mismatch.
+9. Real-time tests: partial write, repeated event, rename, deletion
+   during scan, queue overflow, shutdown.
+10. Update tests: valid signature, tampered manifest, invalid
+    schema, replayed version, interrupted activation.
+Release quality gates
+Initial suggested gates:
+- All security-critical code paths have tests.
+- No known critical or high-severity static-analysis findings remain
+  unresolved.
+- No unverified malware definitions are shipped.
+- No false-positive regression is accepted without review.
+- Scan summaries account for all encountered files by outcome.
+- Quarantine recovery tests pass.
+- Supported CI jobs pass.
+- Benchmarks and limitations are published.
+Coverage percentage is useful, but it is not a substitute for meaningful
+security tests.
+10. Migration strategy for the existing application
+Do not replace all existing modules at once.
+1. Add the new engine package alongside the existing sentinel/core/
+   modules.
+2. Implement the new data models and detector interface.
+3. Wrap the current scanner API around the new orchestrator.
+4. Migrate hash matching and EICAR first.
+5. Migrate YARA and heuristic checks one module at a time.
+6. Update scan UI pages to consume the new result models through an
+   adapter.
+7. Update real-time monitoring to submit jobs to the same engine.
+8. Move quarantine behind the engine response interface after its
+   recovery tests pass.
+9. Remove old duplicate detection code only after all callers and tests
+   have migrated.
+10. Keep compatibility shims for one release cycle where practical.
+This keeps the application usable while the engine evolves.
+11. First implementation sprint
+The first sprint should be small enough to review and merge safely.
+Sprint 1 tasks
+- [ ] Add sentinel/engine/models.py.
+- [ ] Add sentinel/engine/detection/base.py.
+- [ ] Add sentinel/engine/detection/hash_engine.py.
+- [ ] Add sentinel/engine/orchestrator.py.
+- [ ] Add sentinel/engine/api.py.
+- [ ] Remove invalid/placeholder hashes from shipped definitions.
+- [ ] Add tests for empty files, trivial files, known test files, and
+  clean files.
+- [ ] Add a headless API smoke test.
+- [ ] Keep the existing GUI scanner working through a compatibility
+  adapter.
+- [ ] Update architecture documentation.
+Sprint 1 definition of done
+A developer can import Sentinel Core from Python, scan a file without
+launching PyQt6, receive a structured result, see which detector
+produced the evidence, and run the new tests in CI. The old GUI remains
+functional.
+12. Example target API
+The exact API can be refined during implementation, but it should be
+simple and stable:
+from pathlib import Path
+from sentinel.engine.api import SentinelEngine, ScanRequest
+
+engine = SentinelEngine.default()
+
+request = ScanRequest(
+    target=Path("sample.exe"),
+    profile="standard",
+)
+
+result = engine.scan(request)
+
+print(result.summary)
+for item in result.files:
+    print(item.path, item.status, item.verdict)
+    for evidence in item.evidence:
+        print("  ", evidence.engine, evidence.description)
+The engine should not require a QApplication, Qt event loop, or GUI
+worker.
+13. Product milestones
+  Milestone               Deliverable             Release meaning
+  M0                      Clean definitions and   Safer existing scanner
+corrected false
+positives               
+
+  M1                      Standalone engine API   First independent Core
+and native hash         foundation
+detector                
+
+  M2                      YARA and                Expanded file
+static-analysis modules inspection
+
+  M3                      Archive scanning and    Broader, controlled
+bounded pipeline        scanning
+
+  M4                      Recoverable quarantine  Safer remediation
+
+  M5                      Real-time engine        Improved user-mode
+integration             monitoring
+M6                      Signed definition       Candidate for wider
+updates and validation  public testing
+report
+Do not call a milestone a production antivirus release solely because
+its features are implemented. Release readiness depends on test results,
+failure handling, and clearly documented limitations.
+14. Final recommendation
+The strongest path for Sentinel is to become a modular, Python-first
+user-mode antivirus engine with its own scanning orchestration,
+definition management, evidence model, and response workflow.
+
+The immediate priorities are:
+1. Fix unsafe signatures and false-positive-prone rules.
+2. Establish the standalone engine API and structured result models.
+3. Implement reliable native hash detection.
+4. Add safe static analysis and bounded archive scanning.
+5. Harden quarantine and real-time event handling.
+6. Measure detection quality before making stronger protection claims.
+Preserve the existing PyQt6 application. Make it a client of Sentinel
+Core rather than allowing the GUI to define the engine's architecture.
+
+Engineering principle: prioritize correctness, explainability,
+recoverability, and measured detection quality over the number of
+advertised security features.

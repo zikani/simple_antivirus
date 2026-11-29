@@ -1,10 +1,19 @@
 {
   "version": "1.0.0",
-  "hash_blacklist": [
-    "44d88612fea8a8f36de82e1278abb02f",
-    "5c4b92c7a3e8f3d1a2b4c5d6e7f8a9b0",
-    "a1b2c3d4e5f6789012345678901234ab56789012",
-    "eicar_test_string_hash_placeholder"
+  "schema_version": "2.0",
+  "description": "Sentinel verified local definition baseline (no unverified or placeholder malware hashes).",
+  "hash_blacklist": [],
+  "verified_definitions": [
+    {
+      "sha256": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f",
+      "category": "test_artifact",
+      "family": "EICAR-Test-File",
+      "source": "EICAR Standard Anti-Virus Test File Specification",
+      "identifier": "EICAR-STANDARD-TEST",
+      "review_status": "verified",
+      "added_at": "2026-11-29T00:00:00Z",
+      "version": "1.0.0"
+    }
   ],
   "suspicious_extensions": [
     ".exe.js",
@@ -83,11 +92,9 @@
     ".ps1"
   ],
   "yara_rules": [
-    "rule EICAR_Test_File {\n    strings:\n        $a = \"X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\"\n    condition:\n        $a\n}",
-    "rule Suspicious_Double_Extension {\n    strings:\n        $a1 = /.*\\.exe\\.js$/\n        $a2 = /.*\\.pdf\\.exe$/\n        $a3 = /.*\\.doc\\.exe$/\n    condition:\n        any of them\n}",
-    "rule Shellcode_Pattern {\n    strings:\n        $nop_sled = { 90 90 90 90 90 90 }\n        $jmp = { EB 04 C3 }\n    condition:\n        $nop_sled and $jmp\n}",
-    "rule Suspicious_API_Calls {\n    strings:\n        $a1 = \"CreateRemoteThread\" nocase\n        $a2 = \"WriteProcessMemory\" nocase\n        $a3 = \"VirtualAlloc\" nocase\n    condition:\n        2 of them\n}",
-    "rule Ransomware_Pattern {\n    strings:\n        $a1 = \"encrypt\" nocase\n        $a2 = \"decrypt\" nocase\n        $a3 = \"bitcoin\" nocase\n        $a4 = \"payment\" nocase\n    condition:\n        3 of them\n}"
+    "rule EICAR_Test_File {\n    meta:\n        source = \"EICAR Standard\"\n        rationale = \"Detects standard EICAR antivirus verification string\"\n        review_status = \"verified\"\n        severity = \"test_artifact\"\n    strings:\n        $a = \"X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\"\n    condition:\n        $a\n}",
+    "rule Suspicious_Double_Extension {\n    meta:\n        source = \"Sentinel Builtin\"\n        rationale = \"Detects explicit masquerading double-extension marker strings inside artifacts\"\n        review_status = \"verified\"\n        severity = \"suspicious\"\n    strings:\n        $a1 = /.*\\.exe\\.js$/\n        $a2 = /.*\\.pdf\\.exe$/\n        $a3 = /.*\\.doc\\.exe$/\n    condition:\n        any of them\n}",
+    "rule Suspicious_API_Calls {\n    meta:\n        source = \"Sentinel Builtin\"\n        rationale = \"Detects co-occurring classic remote process injection Win32 API symbols\"\n        review_status = \"verified\"\n        severity = \"suspicious\"\n    strings:\n        $a1 = \"CreateRemoteThread\" nocase\n        $a2 = \"WriteProcessMemory\" nocase\n        $a3 = \"VirtualAlloc\" nocase\n    condition:\n        2 of them\n}"
   ],
   "file_type_priorities": {
     "high": [
@@ -150,28 +157,9 @@
       ".conf"
     ]
   },
-  "known_malware_hashes": {
-    "trojan_generic": [
-      "d41d8cd98f00b204e9800998ecf8427e",
-      "0cc175b9c0f1b6a831c399e269772661"
-    ],
-    "ransomware": [
-      "e99a18c428cb38d5f260853678922e03",
-      "a87ff679a2f3e71d9181a67b7542122c"
-    ],
-    "adware": [
-      "4e1243bd22c66e76c2ba9eddc1f91394",
-      "eccbc87e4b5ce2fe28308fd9f2a7baf3"
-    ]
-  },
+  "known_malware_hashes": {},
   "behavioral_signatures": {
-    "suspicious_process_names": [
-      "svchost.exe",
-      "explorer.exe",
-      "lsass.exe",
-      "csrss.exe",
-      "winlogon.exe"
-    ],
+    "suspicious_process_names": [],
     "suspicious_registry_keys": [
       "HKLM\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run",
       "HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run"
