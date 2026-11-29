@@ -99,7 +99,7 @@ jobs:
           Copy-Item dist/Sentinel.exe release-assets/Sentinel-windows-x64.exe
           Compress-Archive -Path dist/Sentinel.exe,README.md,docs -DestinationPath release-assets/Sentinel-windows-x64-portable.zip -Force
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-release-assets
           path: release-assets/
@@ -144,7 +144,7 @@ jobs:
           mkdir -p release-assets
           tar -czf release-assets/Sentinel-linux-x64.tar.gz -C dist sentinel
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-release-assets
           path: release-assets/
