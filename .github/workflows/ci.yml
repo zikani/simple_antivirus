@@ -33,10 +33,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff bandit
 
-      - name: Validate JSON configs, signatures & protocol schemas
+      - name: Validate JSON configs, signatures, protocol schemas & WDK project XML
         run: |
           python - <<'EOF'
           import json
+          import xml.etree.ElementTree as ET
           from pathlib import Path
 
           for path in (
@@ -48,6 +49,11 @@ jobs:
               data = json.loads(Path(path).read_text(encoding="utf-8"))
               assert isinstance(data, dict) and len(data) > 0, f"Invalid JSON object in {path}"
               print(f"Validated {path} ({len(data)} top-level keys)")
+
+          ET.fromstring(
+              Path("native/sentinel_minifilter/sentinel_minifilter.vcxproj").read_text(encoding="utf-8")
+          )
+          print("Validated sentinel_minifilter.vcxproj XML")
           EOF
 
       - name: Python bytecode compilation check

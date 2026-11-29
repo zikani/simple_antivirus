@@ -3,6 +3,68 @@
 #include <stdio.h>
 #include <string.h>
 
+static int encode_utf16le_to_utf8(
+    const uint16_t* src,
+    uint16_t src_chars,
+    char* dst,
+    size_t dst_cap
+) {
+    size_t out = 0u;
+    uint16_t i = 0u;
+
+    if (src == NULL || dst == NULL || dst_cap == 0u) {
+        return 0;
+    }
+
+    while (i < src_chars) {
+        uint32_t cp = src[i++];
+        if (cp >= 0xD800u && cp <= 0xDBFFu) {
+            uint16_t low;
+            if (i >= src_chars) {
+                return 0;
+            }
+            low = src[i++];
+            if (low < 0xDC00u || low > 0xDFFFu) {
+                return 0;
+            }
+            cp = 0x10000u + (((cp - 0xD800u) << 10) | (uint32_t)(low - 0xDC00u));
+        } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+            return 0;
+        }
+
+        if (cp < 0x80u) {
+            if (out + 1u >= dst_cap) {
+                return 0;
+            }
+            dst[out++] = (char)cp;
+        } else if (cp < 0x800u) {
+            if (out + 2u >= dst_cap) {
+                return 0;
+            }
+            dst[out++] = (char)(0xC0u | (cp >> 6));
+            dst[out++] = (char)(0x80u | (cp & 0x3Fu));
+        } else if (cp < 0x10000u) {
+            if (out + 3u >= dst_cap) {
+                return 0;
+            }
+            dst[out++] = (char)(0xE0u | (cp >> 12));
+            dst[out++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            dst[out++] = (char)(0x80u | (cp & 0x3Fu));
+        } else {
+            if (out + 4u >= dst_cap) {
+                return 0;
+            }
+            dst[out++] = (char)(0xF0u | (cp >> 18));
+            dst[out++] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+            dst[out++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            dst[out++] = (char)(0x80u | (cp & 0x3Fu));
+        }
+    }
+
+    dst[out] = '\0';
+    return out > 0u;
+}
+
 void sentinel_svc_init(SentinelServiceContext* ctx) {
     if (ctx == NULL) {
         return;
@@ -106,6 +168,94 @@ SentinelStatusCode sentinel_svc_submit_message(
     return SENTINEL_STATUS_OK;
 }
 
+SentinelStatusCode sentinel_svc_ingest_driver_record(
+    SentinelServiceContext* ctx,
+    const void* raw_record,
+    size_t record_size
+) {
+    const SentinelDriverRecordWire* record = (const SentinelDriverRecordWire*)raw_record;
+    SentinelStatusCode status;
+    SentinelIpcMessage msg;
+    uint32_t flags = 0u;
+
+    if (ctx == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (!ctx->health.service_running) {
+        return SENTINEL_STATUS_DISCONNECTED;
+    }
+
+    status = sentinel_validate_driver_record(record, record_size);
+    if (status != SENTINEL_STATUS_OK) {
+        ctx->health.rejected_messages += 1u;
+        return status;
+    }
+
+    memset(&msg, 0, sizeof(msg));
+    ctx->next_driver_seq += 1u;
+
+    flags = record->flags;
+    if (record->operation == SENTINEL_DRV_OP_CLEANUP_MODIFIED) {
+        flags |= SENTINEL_FLAG_MODIFIED;
+    } else if (record->operation == SENTINEL_DRV_OP_RENAME) {
+        flags |= SENTINEL_FLAG_RENAME;
+    }
+    if (record->is_reparse_point) {
+        flags |= SENTINEL_FLAG_REPARSE_POINT;
+    }
+    if (record->is_ads) {
+        flags |= SENTINEL_FLAG_ADS;
+    }
+
+    msg.header.magic = SENTINEL_PROTO_MAGIC;
+    msg.header.protocol_version = SENTINEL_PROTO_VERSION;
+    msg.header.message_type = SENTINEL_MSG_FILE_EVENT;
+    msg.header.payload_length = 0u;
+    msg.header.flags = flags;
+    msg.header.status_code = SENTINEL_STATUS_OK;
+    msg.header.timestamp_utc_ns = record->timestamp_utc_ns;
+
+    snprintf(
+        msg.header.request_id,
+        sizeof(msg.header.request_id),
+        "drv-req-%llu",
+        (unsigned long long)ctx->next_driver_seq
+    );
+    snprintf(
+        msg.header.correlation_id,
+        sizeof(msg.header.correlation_id),
+        "drv-pid-%u-%llu",
+        (unsigned)record->process_id,
+        (unsigned long long)ctx->next_driver_seq
+    );
+
+    msg.has_file_identity = 1u;
+    msg.file_identity.volume_serial = record->volume_serial;
+    msg.file_identity.size_bytes = record->file_size_bytes;
+    msg.file_identity.mtime_ns = record->mtime_ns;
+    msg.file_identity.is_reparse_point = record->is_reparse_point;
+    msg.file_identity.is_ads = record->is_ads;
+    snprintf(
+        msg.file_identity.file_id,
+        sizeof(msg.file_identity.file_id),
+        "%08llx-%08llx",
+        (unsigned long long)record->volume_serial,
+        (unsigned long long)ctx->next_driver_seq
+    );
+
+    if (!encode_utf16le_to_utf8(
+            record->path_utf16,
+            record->path_chars,
+            msg.file_identity.path,
+            sizeof(msg.file_identity.path)
+        )) {
+        ctx->health.rejected_messages += 1u;
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+
+    return sentinel_svc_submit_message(ctx, &msg, 1u);
+}
+
 SentinelStatusCode sentinel_svc_pop_event(
     SentinelServiceContext* ctx,
     SentinelIpcMessage* out_msg
@@ -205,6 +355,101 @@ SentinelStatusCode sentinel_svc_apply_policy(
     ctx->health.active_policy_version = snapshot->policy_version;
     ctx->health.policy_mode = snapshot->mode;
     return SENTINEL_STATUS_OK;
+}
+
+static void init_reply_envelope(
+    SentinelIpcMessage* reply,
+    const SentinelIpcMessage* req,
+    SentinelMessageType type,
+    SentinelStatusCode status
+) {
+    memset(reply, 0, sizeof(*reply));
+    reply->header.magic = SENTINEL_PROTO_MAGIC;
+    reply->header.protocol_version = SENTINEL_PROTO_VERSION;
+    reply->header.message_type = (uint32_t)type;
+    reply->header.status_code = (uint32_t)status;
+    reply->header.timestamp_utc_ns = (req && req->header.timestamp_utc_ns) ? req->header.timestamp_utc_ns : 1u;
+    if (req && req->header.request_id[0] != '\0') {
+        memcpy(reply->header.request_id, req->header.request_id, SENTINEL_MAX_ID_CHARS);
+        reply->header.request_id[SENTINEL_MAX_ID_CHARS - 1u] = '\0';
+    } else {
+        snprintf(reply->header.request_id, sizeof(reply->header.request_id), "svc-reply");
+    }
+    if (req && req->header.correlation_id[0] != '\0') {
+        memcpy(reply->header.correlation_id, req->header.correlation_id, SENTINEL_MAX_ID_CHARS);
+        reply->header.correlation_id[SENTINEL_MAX_ID_CHARS - 1u] = '\0';
+    } else {
+        snprintf(reply->header.correlation_id, sizeof(reply->header.correlation_id), "svc-corr");
+    }
+}
+
+SentinelStatusCode sentinel_svc_handle_rpc_request(
+    SentinelServiceContext* ctx,
+    const SentinelIpcMessage* req,
+    uint32_t client_authorized,
+    SentinelIpcMessage* out_reply
+) {
+    SentinelStatusCode status;
+
+    if (ctx == NULL || out_reply == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (!ctx->health.service_running) {
+        init_reply_envelope(out_reply, req, SENTINEL_MSG_ERROR, SENTINEL_STATUS_DISCONNECTED);
+        return SENTINEL_STATUS_DISCONNECTED;
+    }
+    if (!client_authorized) {
+        ctx->health.rejected_messages += 1u;
+        init_reply_envelope(out_reply, req, SENTINEL_MSG_ERROR, SENTINEL_STATUS_UNAUTHORIZED_CLIENT);
+        return SENTINEL_STATUS_UNAUTHORIZED_CLIENT;
+    }
+
+    status = sentinel_validate_message(req);
+    if (status != SENTINEL_STATUS_OK) {
+        ctx->health.rejected_messages += 1u;
+        init_reply_envelope(out_reply, req, SENTINEL_MSG_ERROR, status);
+        return status;
+    }
+
+    if (req->header.message_type == SENTINEL_MSG_HEALTH_QUERY) {
+        SentinelServiceHealth h = sentinel_svc_get_health(ctx);
+        init_reply_envelope(out_reply, req, SENTINEL_MSG_HEALTH_REPORT, SENTINEL_STATUS_OK);
+        out_reply->header.payload_length = (uint32_t)sizeof(SentinelServiceHealth);
+        memcpy(out_reply->payload, &h, sizeof(SentinelServiceHealth));
+        return SENTINEL_STATUS_OK;
+    }
+
+    if (req->header.message_type == SENTINEL_MSG_EVENT_POLL) {
+        SentinelIpcMessage popped;
+        if (sentinel_svc_pop_event(ctx, &popped) == SENTINEL_STATUS_OK) {
+            *out_reply = popped;
+            return SENTINEL_STATUS_OK;
+        }
+        init_reply_envelope(out_reply, req, SENTINEL_MSG_EVENT_EMPTY, SENTINEL_STATUS_OK);
+        return SENTINEL_STATUS_OK;
+    }
+
+    if (req->header.message_type == SENTINEL_MSG_POLICY_SNAPSHOT_PUSH) {
+        SentinelPolicySnapshot snap;
+        memcpy(&snap, req->payload, sizeof(SentinelPolicySnapshot));
+        status = sentinel_svc_apply_policy(ctx, &snap);
+        init_reply_envelope(
+            out_reply,
+            req,
+            (status == SENTINEL_STATUS_OK) ? SENTINEL_MSG_ACK : SENTINEL_MSG_ERROR,
+            status
+        );
+        return status;
+    }
+
+    status = sentinel_svc_submit_message(ctx, req, client_authorized);
+    init_reply_envelope(
+        out_reply,
+        req,
+        (status == SENTINEL_STATUS_OK) ? SENTINEL_MSG_ACK : SENTINEL_MSG_ERROR,
+        status
+    );
+    return status;
 }
 
 SentinelServiceHealth sentinel_svc_get_health(const SentinelServiceContext* ctx) {

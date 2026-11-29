@@ -35,6 +35,7 @@ typedef struct SentinelServiceContext {
     uint32_t tail;
     uint32_t count;
     uint64_t next_mock_seq;
+    uint64_t next_driver_seq;
 } SentinelServiceContext;
 
 void sentinel_svc_init(SentinelServiceContext* ctx);
@@ -48,6 +49,12 @@ SentinelStatusCode sentinel_svc_submit_message(
     SentinelServiceContext* ctx,
     const SentinelIpcMessage* msg,
     uint32_t client_authorized
+);
+
+SentinelStatusCode sentinel_svc_ingest_driver_record(
+    SentinelServiceContext* ctx,
+    const void* raw_record,
+    size_t record_size
 );
 
 SentinelStatusCode sentinel_svc_pop_event(
@@ -66,6 +73,13 @@ SentinelStatusCode sentinel_svc_emit_mock_event(
 SentinelStatusCode sentinel_svc_apply_policy(
     SentinelServiceContext* ctx,
     const SentinelPolicySnapshot* snapshot
+);
+
+SentinelStatusCode sentinel_svc_handle_rpc_request(
+    SentinelServiceContext* ctx,
+    const SentinelIpcMessage* req,
+    uint32_t client_authorized,
+    SentinelIpcMessage* out_reply
 );
 
 SentinelServiceHealth sentinel_svc_get_health(const SentinelServiceContext* ctx);

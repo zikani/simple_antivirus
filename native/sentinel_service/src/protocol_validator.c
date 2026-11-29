@@ -45,7 +45,7 @@ static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_emp
 
 static int is_valid_message_type(uint32_t message_type) {
     return message_type >= SENTINEL_MSG_FILE_EVENT &&
-           message_type <= SENTINEL_MSG_ERROR;
+           message_type <= SENTINEL_MSG_EVENT_EMPTY;
 }
 
 static int is_valid_status_code(uint32_t status_code) {
@@ -115,6 +115,11 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
 
+    if (msg->header.message_type == SENTINEL_MSG_POLICY_SNAPSHOT_PUSH &&
+        msg->header.payload_length != (uint32_t)sizeof(SentinelPolicySnapshot)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+
     return SENTINEL_STATUS_OK;
 }
 
@@ -148,6 +153,42 @@ SentinelStatusCode sentinel_validate_policy_snapshot(
     }
     if (snapshot->enforce_known_malicious_only != 1u) {
         return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    return SENTINEL_STATUS_OK;
+}
+
+SentinelStatusCode sentinel_validate_driver_record(
+    const SentinelDriverRecordWire* record,
+    size_t record_size
+) {
+    uint16_t i;
+
+    if (record == NULL || record_size != sizeof(SentinelDriverRecordWire)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    if (record->magic != SENTINEL_PROTO_MAGIC) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (record->protocol_version != SENTINEL_PROTO_VERSION) {
+        return SENTINEL_STATUS_INVALID_VERSION;
+    }
+    if (record->operation < SENTINEL_DRV_OP_CREATE ||
+        record->operation > SENTINEL_DRV_OP_DELETE) {
+        return SENTINEL_STATUS_INVALID_TYPE;
+    }
+    if (record->timestamp_utc_ns == 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (record->is_reparse_point > 1u || record->is_ads > 1u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (record->path_chars == 0u || record->path_chars >= SENTINEL_DRV_MAX_PATH_CHARS) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    for (i = 0u; i < record->path_chars; ++i) {
+        if (record->path_utf16[i] == 0u) {
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
     }
     return SENTINEL_STATUS_OK;
 }

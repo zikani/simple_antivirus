@@ -79,6 +79,45 @@ def test_protocol_schemas_and_kernel_docs_present() -> None:
     )
     assert "TBD_MICROSOFT_ASSIGNED_ALTITUDE" in inf_template
 
+    import xml.etree.ElementTree as ET
+
+    vcxproj_path = ROOT / "native/sentinel_minifilter/sentinel_minifilter.vcxproj"
+    assert vcxproj_path.exists()
+    root = ET.fromstring(vcxproj_path.read_text(encoding="utf-8"))
+    xml_text = vcxproj_path.read_text(encoding="utf-8")
+    assert "WindowsKernelModeDriver10.0" in xml_text
+    assert "fltMgr.lib" in xml_text
+    assert "<TreatWarningAsError>true</TreatWarningAsError>" in xml_text
+    assert "src\\minifilter.c" in xml_text
+    assert root.tag.endswith("Project")
+
+    svc_main_src = (ROOT / "native/sentinel_service/src/win_service_main.c").read_text(
+        encoding="utf-8"
+    )
+    for required_call in (
+        "ConnectNamedPipe",
+        "ImpersonateNamedPipeClient",
+        "CheckTokenMembership",
+        "FilterConnectCommunicationPort",
+        "FilterGetMessage",
+        "sentinel_svc_ingest_driver_record",
+    ):
+        assert required_call in svc_main_src
+
+
+def test_binary_protocol_codec_roundtrip() -> None:
+    from sentinel.engine.integrations.windows_service import BinaryProtocolCodec
+
+    msg = ProtocolValidator.validate_message(_make_sample_message())
+    raw = BinaryProtocolCodec.encode_ipc_message(msg)
+    assert len(raw) == BinaryProtocolCodec.IPC_MESSAGE_SIZE
+    decoded = BinaryProtocolCodec.decode_ipc_message(raw)
+    assert decoded.request_id == msg.request_id
+    assert decoded.file_identity == msg.file_identity
+
+    drv = BinaryProtocolCodec.pack_driver_record(r"C:\Temp\sample.exe", file_size_bytes=512)
+    assert len(drv) == BinaryProtocolCodec.DRIVER_RECORD_SIZE
+
 
 def test_protocol_validator_rejects_malformed_and_oversized_messages() -> None:
     valid = ProtocolValidator.validate_message(_make_sample_message())
@@ -123,23 +162,19 @@ def test_frame_roundtrip_and_truncation_rejection() -> None:
 def test_service_bridge_auth_overflow_disconnect_and_restart() -> None:
     bridge = WindowsServiceBridge(queue_capacity=4)
 
-    # Disconnected while stopped
     assert bridge.submit_message(_make_sample_message()) == StatusCode.DISCONNECTED
 
     bridge.start()
-    # Unauthorized client rejected and counted
     assert (
         bridge.submit_message(_make_sample_message(), client_authorized=False)
         == StatusCode.UNAUTHORIZED_CLIENT
     )
 
-    # Fill queue capacity
     for idx in range(4):
         assert (
             bridge.submit_message(_make_sample_message(request_id=f"req-{idx}")) == StatusCode.OK
         )
 
-    # Overflow drops counted explicitly
     assert (
         bridge.submit_message(_make_sample_message(request_id="req-overflow"))
         == StatusCode.QUEUE_OVERFLOW
@@ -174,11 +209,9 @@ def test_policy_snapshot_anti_rollback_bounds_and_modes() -> None:
     ).signed()
     assert bridge.apply_policy(audit_snap) == StatusCode.OK
 
-    # Anti-rollback rejection
     stale_snap = PolicySnapshot(policy_version=1, mode=PolicyMode.TELEMETRY_ONLY).signed()
     assert bridge.apply_policy(stale_snap) == StatusCode.POLICY_REJECTED
 
-    # Excessive deadline rejection
     bad_deadline = PolicySnapshot(
         policy_version=3,
         mode=PolicyMode.CONTROLLED_ENFORCE,
@@ -186,7 +219,6 @@ def test_policy_snapshot_anti_rollback_bounds_and_modes() -> None:
     ).signed()
     assert bridge.apply_policy(bad_deadline) == StatusCode.POLICY_REJECTED
 
-    # Tampered signature rejection
     tampered = audit_snap.to_dict()
     tampered["policy_version"] = 5
     assert bridge.apply_policy(tampered) == StatusCode.POLICY_REJECTED
@@ -199,13 +231,11 @@ def test_policy_snapshot_anti_rollback_bounds_and_modes() -> None:
         mtime_ns=100,
     )
 
-    # Audit-only mode logs malicious verdict without denying
     audit_engine = WindowsPolicyEngine(audit_snap)
     action, would_block = audit_engine.evaluate_verdict(ident, Verdict.MALICIOUS)
     assert action == EventAction.AUDIT_LOG
     assert would_block is True
 
-    # Controlled enforce mode denies strictly MALICIOUS, never SUSPICIOUS or TEST_ARTIFACT or CLEAN
     enforce_snap = PolicySnapshot(
         policy_version=3,
         mode=PolicyMode.CONTROLLED_ENFORCE,
@@ -232,6 +262,7 @@ def test_native_c_service_and_minifilter_contract_suite_compiles_and_passes() ->
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         svc_bin = tmp_dir / "test_service_protocol"
+        svc_daemon = tmp_dir / "SentinelService"
         mf_bin = tmp_dir / "test_minifilter_contract"
 
         subprocess.run(
@@ -252,6 +283,25 @@ def test_native_c_service_and_minifilter_contract_suite_compiles_and_passes() ->
             check=True,
         )
         subprocess.run([str(svc_bin)], check=True)
+
+        subprocess.run(
+            [
+                gcc,
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic",
+                f"-I{ROOT / 'native/sentinel_service/include'}",
+                str(ROOT / "native/sentinel_service/src/protocol_validator.c"),
+                str(ROOT / "native/sentinel_service/src/service_core.c"),
+                str(ROOT / "native/sentinel_service/src/win_service_main.c"),
+                "-o",
+                str(svc_daemon),
+            ],
+            check=True,
+        )
+        subprocess.run([str(svc_daemon)], check=True)
 
         subprocess.run(
             [

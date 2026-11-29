@@ -1,11 +1,13 @@
-#include "sentinel_service.h"
-
 #ifdef _WIN32
 
 #define WIN32_LEAN_AND_MEAN
+#include "sentinel_service.h"
+
 #include <windows.h>
+#include <fltuser.h>
 #include <sddl.h>
 #include <stdio.h>
+#include <string.h>
 
 /*
  * Restricted SDDL DACL:
@@ -14,9 +16,16 @@
  */
 static const wchar_t* SENTINEL_PIPE_SDDL = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
 
+typedef struct SentinelKernelPortMessage {
+    FILTER_MESSAGE_HEADER hdr;
+    SentinelDriverRecordWire record;
+    OVERLAPPED ov;
+} SentinelKernelPortMessage;
+
 static SERVICE_STATUS_HANDLE g_status_handle = NULL;
 static SERVICE_STATUS g_service_status;
 static HANDLE g_stop_event = NULL;
+static CRITICAL_SECTION g_ctx_lock;
 static SentinelServiceContext g_service_ctx;
 
 static void report_service_status(DWORD state, DWORD exit_code, DWORD wait_hint) {
@@ -74,7 +83,7 @@ static HANDLE create_restricted_named_pipe(void) {
         SENTINEL_IPC_PIPE_NAME,
         PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        4,
+        PIPE_UNLIMITED_INSTANCES,
         (DWORD)sizeof(SentinelIpcMessage),
         (DWORD)sizeof(SentinelIpcMessage),
         1000,
@@ -85,8 +94,270 @@ static HANDLE create_restricted_named_pipe(void) {
     return pipe;
 }
 
+static uint32_t authenticate_named_pipe_client(HANDLE pipe) {
+    HANDLE token = NULL;
+    PSID admin_sid = NULL;
+    PSID system_sid = NULL;
+    SID_IDENTIFIER_AUTHORITY nt_auth = SECURITY_NT_AUTHORITY;
+    BOOL is_admin = FALSE;
+    BOOL is_system = FALSE;
+    ULONG client_pid = 0;
+    uint32_t authorized = 0u;
+
+    if (!GetNamedPipeClientProcessId(pipe, &client_pid) || client_pid == 0) {
+        return 0u;
+    }
+    if (!ImpersonateNamedPipeClient(pipe)) {
+        return 0u;
+    }
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) {
+        RevertToSelf();
+        return 0u;
+    }
+
+    if (AllocateAndInitializeSid(
+            &nt_auth,
+            2,
+            SECURITY_BUILTIN_DOMAIN_RID,
+            DOMAIN_ALIAS_RID_ADMINS,
+            0, 0, 0, 0, 0, 0,
+            &admin_sid
+        )) {
+        (void)CheckTokenMembership(token, admin_sid, &is_admin);
+        FreeSid(admin_sid);
+    }
+
+    if (AllocateAndInitializeSid(
+            &nt_auth,
+            1,
+            SECURITY_LOCAL_SYSTEM_RID,
+            0, 0, 0, 0, 0, 0, 0,
+            &system_sid
+        )) {
+        (void)CheckTokenMembership(token, system_sid, &is_system);
+        FreeSid(system_sid);
+    }
+
+    authorized = (is_admin || is_system) ? 1u : 0u;
+    CloseHandle(token);
+    RevertToSelf();
+    return authorized;
+}
+
+static DWORD WINAPI filter_port_worker(LPVOID unused) {
+    HANDLE port = INVALID_HANDLE_VALUE;
+    HANDLE msg_event = NULL;
+    SentinelKernelPortMessage kmsg;
+    (void)unused;
+
+    msg_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (msg_event == NULL) {
+        return 1;
+    }
+
+    while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
+        HRESULT hr = FilterConnectCommunicationPort(
+            SENTINEL_FILTER_PORT_NAME,
+            0,
+            NULL,
+            0,
+            NULL,
+            &port
+        );
+        if (FAILED(hr) || port == INVALID_HANDLE_VALUE) {
+            EnterCriticalSection(&g_ctx_lock);
+            sentinel_svc_set_driver_connected(&g_service_ctx, 0u);
+            LeaveCriticalSection(&g_ctx_lock);
+            if (WaitForSingleObject(g_stop_event, 500) != WAIT_TIMEOUT) {
+                break;
+            }
+            continue;
+        }
+
+        EnterCriticalSection(&g_ctx_lock);
+        sentinel_svc_set_driver_connected(&g_service_ctx, 1u);
+        LeaveCriticalSection(&g_ctx_lock);
+
+        while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
+            OVERLAPPED ov;
+            DWORD bytes_returned = 0;
+            HANDLE handles[2];
+            DWORD wait_res;
+
+            memset(&kmsg, 0, sizeof(kmsg));
+            memset(&ov, 0, sizeof(ov));
+            ResetEvent(msg_event);
+            ov.hEvent = msg_event;
+
+            hr = FilterGetMessage(
+                port,
+                &kmsg.hdr,
+                (DWORD)(sizeof(FILTER_MESSAGE_HEADER) + sizeof(SentinelDriverRecordWire)),
+                &ov
+            );
+            if (hr == HRESULT_FROM_WIN32(ERROR_IO_PENDING)) {
+                handles[0] = g_stop_event;
+                handles[1] = msg_event;
+                wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                if (wait_res == WAIT_OBJECT_0) {
+                    CancelIoEx(port, &ov);
+                    break;
+                }
+                if (!GetOverlappedResult(port, &ov, &bytes_returned, FALSE)) {
+                    break;
+                }
+            } else if (FAILED(hr)) {
+                break;
+            }
+
+            EnterCriticalSection(&g_ctx_lock);
+            (void)sentinel_svc_ingest_driver_record(
+                &g_service_ctx,
+                &kmsg.record,
+                sizeof(SentinelDriverRecordWire)
+            );
+            LeaveCriticalSection(&g_ctx_lock);
+        }
+
+        CloseHandle(port);
+        port = INVALID_HANDLE_VALUE;
+        EnterCriticalSection(&g_ctx_lock);
+        sentinel_svc_set_driver_connected(&g_service_ctx, 0u);
+        LeaveCriticalSection(&g_ctx_lock);
+    }
+
+    CloseHandle(msg_event);
+    return 0;
+}
+
+static int read_exact_pipe(HANDLE pipe, void* buf, DWORD len) {
+    DWORD total = 0;
+    BYTE* ptr = (BYTE*)buf;
+    while (total < len) {
+        OVERLAPPED ov;
+        DWORD chunk = 0;
+        memset(&ov, 0, sizeof(ov));
+        ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+        if (ov.hEvent == NULL) {
+            return 0;
+        }
+        if (!ReadFile(pipe, ptr + total, len - total, &chunk, &ov)) {
+            if (GetLastError() != ERROR_IO_PENDING) {
+                CloseHandle(ov.hEvent);
+                return 0;
+            }
+            HANDLE handles[2] = { g_stop_event, ov.hEvent };
+            DWORD wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+            if (wait_res == WAIT_OBJECT_0 || !GetOverlappedResult(pipe, &ov, &chunk, FALSE)) {
+                CancelIoEx(pipe, &ov);
+                CloseHandle(ov.hEvent);
+                return 0;
+            }
+        }
+        CloseHandle(ov.hEvent);
+        if (chunk == 0) {
+            return 0;
+        }
+        total += chunk;
+    }
+    return 1;
+}
+
+static int write_exact_pipe(HANDLE pipe, const void* buf, DWORD len) {
+    OVERLAPPED ov;
+    DWORD written = 0;
+    memset(&ov, 0, sizeof(ov));
+    ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (ov.hEvent == NULL) {
+        return 0;
+    }
+    if (!WriteFile(pipe, buf, len, &written, &ov)) {
+        if (GetLastError() != ERROR_IO_PENDING ||
+            !GetOverlappedResult(pipe, &ov, &written, TRUE)) {
+            CloseHandle(ov.hEvent);
+            return 0;
+        }
+    }
+    CloseHandle(ov.hEvent);
+    return written == len;
+}
+
+static void run_named_pipe_server_loop(void) {
+    HANDLE connect_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (connect_event == NULL) {
+        return;
+    }
+
+    while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
+        HANDLE pipe = create_restricted_named_pipe();
+        OVERLAPPED ov;
+        BOOL connected = FALSE;
+
+        if (pipe == INVALID_HANDLE_VALUE) {
+            WaitForSingleObject(g_stop_event, 250);
+            continue;
+        }
+
+        memset(&ov, 0, sizeof(ov));
+        ResetEvent(connect_event);
+        ov.hEvent = connect_event;
+
+        if (ConnectNamedPipe(pipe, &ov)) {
+            connected = TRUE;
+        } else {
+            DWORD err = GetLastError();
+            if (err == ERROR_PIPE_CONNECTED) {
+                connected = TRUE;
+            } else if (err == ERROR_IO_PENDING) {
+                HANDLE handles[2] = { g_stop_event, connect_event };
+                DWORD wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                if (wait_res == WAIT_OBJECT_0 + 1) {
+                    DWORD dummy = 0;
+                    connected = GetOverlappedResult(pipe, &ov, &dummy, FALSE);
+                } else {
+                    CancelIoEx(pipe, &ov);
+                }
+            }
+        }
+
+        if (connected) {
+            uint32_t authorized = authenticate_named_pipe_client(pipe);
+            EnterCriticalSection(&g_ctx_lock);
+            sentinel_svc_set_engine_connected(&g_service_ctx, authorized);
+            LeaveCriticalSection(&g_ctx_lock);
+
+            while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
+                SentinelIpcMessage req;
+                SentinelIpcMessage reply;
+                if (!read_exact_pipe(pipe, &req, (DWORD)sizeof(req))) {
+                    EnterCriticalSection(&g_ctx_lock);
+                    sentinel_svc_record_disconnect(&g_service_ctx);
+                    LeaveCriticalSection(&g_ctx_lock);
+                    break;
+                }
+                EnterCriticalSection(&g_ctx_lock);
+                (void)sentinel_svc_handle_rpc_request(&g_service_ctx, &req, authorized, &reply);
+                LeaveCriticalSection(&g_ctx_lock);
+                if (!write_exact_pipe(pipe, &reply, (DWORD)sizeof(reply)) || !authorized) {
+                    break;
+                }
+            }
+
+            EnterCriticalSection(&g_ctx_lock);
+            sentinel_svc_set_engine_connected(&g_service_ctx, 0u);
+            LeaveCriticalSection(&g_ctx_lock);
+            FlushFileBuffers(pipe);
+            DisconnectNamedPipe(pipe);
+        }
+
+        CloseHandle(pipe);
+    }
+
+    CloseHandle(connect_event);
+}
+
 static void WINAPI service_main(DWORD argc, LPTSTR* argv) {
-    HANDLE pipe = INVALID_HANDLE_VALUE;
+    HANDLE port_thread = NULL;
     (void)argc;
     (void)argv;
 
@@ -98,50 +369,60 @@ static void WINAPI service_main(DWORD argc, LPTSTR* argv) {
     }
 
     report_service_status(SERVICE_START_PENDING, NO_ERROR, 3000);
+    InitializeCriticalSection(&g_ctx_lock);
     sentinel_svc_init(&g_service_ctx);
     sentinel_svc_start(&g_service_ctx);
 
     g_stop_event = CreateEventA(NULL, TRUE, FALSE, NULL);
     if (g_stop_event == NULL) {
         sentinel_svc_stop(&g_service_ctx);
+        DeleteCriticalSection(&g_ctx_lock);
         report_service_status(SERVICE_STOPPED, GetLastError(), 0);
         return;
     }
 
-    pipe = create_restricted_named_pipe();
+    port_thread = CreateThread(NULL, 0, filter_port_worker, NULL, 0, NULL);
     report_service_status(SERVICE_RUNNING, NO_ERROR, 0);
 
-    while (WaitForSingleObject(g_stop_event, 250) == WAIT_TIMEOUT) {
-        /* Poll/accept bounded IPC frames and FltMgr port events when driver is attached. */
-        if (pipe != INVALID_HANDLE_VALUE) {
-            SentinelIpcMessage incoming;
-            DWORD bytes_read = 0;
-            if (PeekNamedPipe(pipe, NULL, 0, NULL, &bytes_read, NULL) && bytes_read > 0) {
-                if (ReadFile(pipe, &incoming, sizeof(incoming), &bytes_read, NULL)) {
-                    sentinel_svc_submit_message(&g_service_ctx, &incoming, 1u);
-                } else {
-                    sentinel_svc_record_disconnect(&g_service_ctx);
-                    DisconnectNamedPipe(pipe);
-                }
-            }
-        }
-    }
+    run_named_pipe_server_loop();
 
-    if (pipe != INVALID_HANDLE_VALUE) {
-        CloseHandle(pipe);
+    if (port_thread != NULL) {
+        WaitForSingleObject(port_thread, 3000);
+        CloseHandle(port_thread);
     }
     CloseHandle(g_stop_event);
     sentinel_svc_stop(&g_service_ctx);
+    DeleteCriticalSection(&g_ctx_lock);
     report_service_status(SERVICE_STOPPED, NO_ERROR, 0);
 }
 
-int main(void) {
+int main(int argc, char** argv) {
     SERVICE_TABLE_ENTRYA table[] = {
         {"SentinelService", (LPSERVICE_MAIN_FUNCTIONA)service_main},
         {NULL, NULL}
     };
+    if (argc > 1 && strcmp(argv[1], "--console-ipc") == 0) {
+        HANDLE port_thread = NULL;
+        InitializeCriticalSection(&g_ctx_lock);
+        sentinel_svc_init(&g_service_ctx);
+        sentinel_svc_start(&g_service_ctx);
+        g_stop_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+        port_thread = CreateThread(NULL, 0, filter_port_worker, NULL, 0, NULL);
+        printf("SentinelService console IPC listening on %s\n", SENTINEL_IPC_PIPE_NAME);
+        fflush(stdout);
+        run_named_pipe_server_loop();
+        if (port_thread != NULL) {
+            WaitForSingleObject(port_thread, 3000);
+            CloseHandle(port_thread);
+        }
+        if (g_stop_event != NULL) {
+            CloseHandle(g_stop_event);
+        }
+        sentinel_svc_stop(&g_service_ctx);
+        DeleteCriticalSection(&g_ctx_lock);
+        return 0;
+    }
     if (!StartServiceCtrlDispatcherA(table)) {
-        /* Allow non-SCM console smoke check in developer environments. */
         SentinelServiceContext local_ctx;
         SentinelServiceHealth health;
         sentinel_svc_init(&local_ctx);
@@ -157,13 +438,189 @@ int main(void) {
 
 #else
 
-#include <stdio.h>
+#define _POSIX_C_SOURCE 200809L
+#include "sentinel_service.h"
 
-int main(void) {
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t g_posix_stop = 0;
+
+static void handle_posix_signal(int sig) {
+    (void)sig;
+    g_posix_stop = 1;
+}
+
+static int read_exact_fd(int fd, void* buf, size_t len) {
+    size_t total = 0u;
+    uint8_t* ptr = (uint8_t*)buf;
+    while (total < len) {
+        ssize_t n = read(fd, ptr + total, len - total);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            return 0;
+        }
+        total += (size_t)n;
+    }
+    return 1;
+}
+
+static int write_exact_fd(int fd, const void* buf, size_t len) {
+    size_t total = 0u;
+    const uint8_t* ptr = (const uint8_t*)buf;
+    while (total < len) {
+        ssize_t n = write(fd, ptr + total, len - total);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            return 0;
+        }
+        total += (size_t)n;
+    }
+    return 1;
+}
+
+static int bind_unix_socket(const char* path) {
+    int fd;
+    struct sockaddr_un addr;
+
+    if (path == NULL || strlen(path) >= sizeof(addr.sun_path)) {
+        return -1;
+    }
+    unlink(path);
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, path, strlen(path) + 1u);
+    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
+    }
+    chmod(path, 0600);
+    if (listen(fd, 8) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+int main(int argc, char** argv) {
+    const char* ipc_sock_path = NULL;
+    const char* drv_sock_path = NULL;
+    const char* mock_path = NULL;
+    int i;
     SentinelServiceContext ctx;
     SentinelServiceHealth health;
+
+    for (i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--ipc-socket") == 0 && i + 1 < argc) {
+            ipc_sock_path = argv[++i];
+        } else if (strcmp(argv[i], "--driver-socket") == 0 && i + 1 < argc) {
+            drv_sock_path = argv[++i];
+        } else if (strcmp(argv[i], "--emit-mock") == 0 && i + 1 < argc) {
+            mock_path = argv[++i];
+        }
+    }
+
     sentinel_svc_init(&ctx);
     sentinel_svc_start(&ctx);
+
+    if (mock_path != NULL) {
+        sentinel_svc_emit_mock_event(&ctx, mock_path, SENTINEL_FLAG_MODIFIED, 68u, 1000000u);
+    }
+
+    if (ipc_sock_path != NULL) {
+        int ipc_srv = bind_unix_socket(ipc_sock_path);
+        int drv_srv = (drv_sock_path != NULL) ? bind_unix_socket(drv_sock_path) : -1;
+
+        if (ipc_srv < 0) {
+            fprintf(stderr, "Failed to bind IPC socket %s\n", ipc_sock_path);
+            return 1;
+        }
+
+        signal(SIGINT, handle_posix_signal);
+        signal(SIGTERM, handle_posix_signal);
+        printf("READY %s\n", ipc_sock_path);
+        fflush(stdout);
+
+        while (!g_posix_stop) {
+            fd_set rfds;
+            struct timeval tv;
+            int maxfd = ipc_srv;
+            int sel;
+
+            FD_ZERO(&rfds);
+            FD_SET(ipc_srv, &rfds);
+            if (drv_srv >= 0) {
+                FD_SET(drv_srv, &rfds);
+                if (drv_srv > maxfd) {
+                    maxfd = drv_srv;
+                }
+            }
+            tv.tv_sec = 0;
+            tv.tv_usec = 100000;
+            sel = select(maxfd + 1, &rfds, NULL, NULL, &tv);
+            if (sel <= 0) {
+                continue;
+            }
+
+            if (drv_srv >= 0 && FD_ISSET(drv_srv, &rfds)) {
+                int dfd = accept(drv_srv, NULL, NULL);
+                if (dfd >= 0) {
+                    SentinelDriverRecordWire rec;
+                    sentinel_svc_set_driver_connected(&ctx, 1u);
+                    while (read_exact_fd(dfd, &rec, sizeof(rec))) {
+                        SentinelStatusCode st = sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec));
+                        uint32_t st_wire = (uint32_t)st;
+                        (void)write_exact_fd(dfd, &st_wire, sizeof(st_wire));
+                    }
+                    sentinel_svc_set_driver_connected(&ctx, 0u);
+                    close(dfd);
+                }
+            }
+
+            if (FD_ISSET(ipc_srv, &rfds)) {
+                int cfd = accept(ipc_srv, NULL, NULL);
+                if (cfd >= 0) {
+                    SentinelIpcMessage req;
+                    SentinelIpcMessage reply;
+                    sentinel_svc_set_engine_connected(&ctx, 1u);
+                    while (read_exact_fd(cfd, &req, sizeof(req))) {
+                        sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply);
+                        if (!write_exact_fd(cfd, &reply, sizeof(reply))) {
+                            break;
+                        }
+                    }
+                    sentinel_svc_set_engine_connected(&ctx, 0u);
+                    close(cfd);
+                }
+            }
+        }
+
+        close(ipc_srv);
+        unlink(ipc_sock_path);
+        if (drv_srv >= 0) {
+            close(drv_srv);
+            unlink(drv_sock_path);
+        }
+        sentinel_svc_stop(&ctx);
+        return 0;
+    }
+
     sentinel_svc_emit_mock_event(&ctx, "/tmp/sentinel_smoke.txt", SENTINEL_FLAG_MODIFIED, 68u, 1000000u);
     health = sentinel_svc_get_health(&ctx);
     printf("SentinelService portable core check: queue=%u events=%llu\n",

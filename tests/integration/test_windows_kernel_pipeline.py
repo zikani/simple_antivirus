@@ -228,3 +228,113 @@ def test_deadline_timeout_fallback_and_queue_overload_visibility(tmp_path: Path)
         assert bridge.get_health().timeout_fallbacks == 2
     finally:
         correlator.close()
+
+
+def test_live_native_c_service_to_python_engine_ipc_transport(tmp_path: Path) -> None:
+    import shutil
+    import socket
+    import struct
+    import pytest
+
+    gcc = shutil.which("gcc")
+    if gcc is None or not hasattr(socket, "AF_UNIX"):
+        pytest.skip("Requires gcc and AF_UNIX support")
+
+    from sentinel.engine.integrations.windows_service import (
+        BinaryProtocolCodec,
+        UnixDomainServiceTransport,
+    )
+
+    root = Path(__file__).resolve().parents[2]
+    svc_exe = tmp_path / "SentinelService"
+    subprocess.run(
+        [
+            gcc,
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pedantic",
+            f"-I{root / 'native/sentinel_service/include'}",
+            str(root / "native/sentinel_service/src/protocol_validator.c"),
+            str(root / "native/sentinel_service/src/service_core.c"),
+            str(root / "native/sentinel_service/src/win_service_main.c"),
+            "-o",
+            str(svc_exe),
+        ],
+        check=True,
+    )
+
+    clean_file = tmp_path / "clean.txt"
+    clean_file.write_text("benign file\n", encoding="utf-8")
+    eicar_file = tmp_path / "eicar.com"
+    eicar_file.write_bytes(EICAR_BYTES)
+
+    ipc_sock = tmp_path / "ipc.sock"
+    drv_sock = tmp_path / "drv.sock"
+
+    proc = subprocess.Popen(
+        [str(svc_exe), "--ipc-socket", str(ipc_sock), "--driver-socket", str(drv_sock)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None
+        ready_line = proc.stdout.readline().strip()
+        assert ready_line.startswith("READY "), f"Unexpected service output: {ready_line}"
+
+        # 1. Simulate kernel driver writing raw binary SentinelDriverRecordWire packets (valid + malformed)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as dsock:
+            dsock.connect(str(drv_sock))
+            for path_obj in (clean_file, eicar_file):
+                st = os.lstat(path_obj)
+                rec = BinaryProtocolCodec.pack_driver_record(
+                    str(path_obj),
+                    file_size_bytes=st.st_size,
+                    mtime_ns=st.st_mtime_ns,
+                )
+                dsock.sendall(rec)
+                status_wire = struct.unpack("<I", dsock.recv(4))[0]
+                assert status_wire == 0  # SENTINEL_STATUS_OK
+
+            # Corrupt driver version byte and verify C service rejects before queuing
+            bad_rec = bytearray(
+                BinaryProtocolCodec.pack_driver_record(str(clean_file), file_size_bytes=12)
+            )
+            bad_rec[4] = 99  # protocol_version = 99
+            dsock.sendall(bytes(bad_rec))
+            bad_status_wire = struct.unpack("<I", dsock.recv(4))[0]
+            assert bad_status_wire == 3  # SENTINEL_STATUS_INVALID_VERSION
+
+        # 2. Connect Python SentinelEngine bridge to the live C service over OS IPC
+        transport = UnixDomainServiceTransport(ipc_sock)
+        bridge = WindowsServiceBridge(transport=transport)
+        bridge.start()
+
+        audit_policy = PolicySnapshot(
+            policy_version=2,
+            mode=PolicyMode.AUDIT_ONLY,
+            decision_deadline_ms=100,
+        ).signed()
+        assert bridge.apply_policy(audit_policy) == StatusCode.OK
+
+        health = bridge.get_health()
+        assert health.service_running is True
+        assert health.queue_depth == 2
+        assert health.rejected_messages == 1
+        assert health.policy_mode == PolicyMode.AUDIT_ONLY
+
+        engine = _build_isolated_engine(tmp_path)
+        correlator = WindowsEventCorrelator(bridge, engine, coalesce_window_seconds=0.0)
+        try:
+            records = correlator.drain_all()
+            assert len(records) == 2
+            assert records[0].outcome == FileOutcome.CLEAN
+            assert records[1].outcome == FileOutcome.TEST_ARTIFACT
+        finally:
+            correlator.close()
+            bridge.stop()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)

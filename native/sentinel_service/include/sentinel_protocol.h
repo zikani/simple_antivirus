@@ -14,6 +14,7 @@ extern "C" {
 #define SENTINEL_MAX_ID_CHARS        64u
 #define SENTINEL_MAX_PATH_CHARS      1024u
 #define SENTINEL_MAX_FILE_ID_CHARS   64u
+#define SENTINEL_DRV_MAX_PATH_CHARS  512u
 #define SENTINEL_MIN_DEADLINE_MS     10u
 #define SENTINEL_MAX_DEADLINE_MS     250u
 #define SENTINEL_DEFAULT_DEADLINE_MS 75u
@@ -27,7 +28,9 @@ typedef enum SentinelMessageType {
     SENTINEL_MSG_HEALTH_QUERY = 6,
     SENTINEL_MSG_HEALTH_REPORT = 7,
     SENTINEL_MSG_ACK = 8,
-    SENTINEL_MSG_ERROR = 9
+    SENTINEL_MSG_ERROR = 9,
+    SENTINEL_MSG_EVENT_POLL = 10,
+    SENTINEL_MSG_EVENT_EMPTY = 11
 } SentinelMessageType;
 
 typedef enum SentinelStatusCode {
@@ -54,6 +57,13 @@ typedef enum SentinelTimeoutFallback {
     SENTINEL_FALLBACK_ALLOW_AND_LOG = 1,
     SENTINEL_FALLBACK_AUDIT_AND_QUEUE = 2
 } SentinelTimeoutFallback;
+
+typedef enum SentinelDriverOp {
+    SENTINEL_DRV_OP_CREATE = 1,
+    SENTINEL_DRV_OP_CLEANUP_MODIFIED = 2,
+    SENTINEL_DRV_OP_RENAME = 3,
+    SENTINEL_DRV_OP_DELETE = 4
+} SentinelDriverOp;
 
 enum SentinelEventFlags {
     SENTINEL_FLAG_EXECUTE_INTENT = 0x01u,
@@ -103,11 +113,33 @@ typedef struct SentinelPolicySnapshot {
     uint32_t enforce_known_malicious_only;
 } SentinelPolicySnapshot;
 
+/* Exact wire layout matching SentinelMfEventRecord in minifilter_protocol.h */
+typedef struct SentinelDriverRecordWire {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t operation;
+    uint32_t flags;
+    uint64_t timestamp_utc_ns;
+    uint64_t volume_serial;
+    uint64_t file_size_bytes;
+    uint64_t mtime_ns;
+    uint32_t process_id;
+    uint32_t is_reparse_point;
+    uint32_t is_ads;
+    uint16_t path_chars;
+    uint16_t reserved;
+    uint16_t path_utf16[SENTINEL_DRV_MAX_PATH_CHARS];
+} SentinelDriverRecordWire;
+
 SentinelStatusCode sentinel_validate_header(const SentinelMessageHeader* header);
 SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg);
 SentinelStatusCode sentinel_validate_policy_snapshot(
     const SentinelPolicySnapshot* snapshot,
     uint32_t current_policy_version
+);
+SentinelStatusCode sentinel_validate_driver_record(
+    const SentinelDriverRecordWire* record,
+    size_t record_size
 );
 const char* sentinel_status_name(SentinelStatusCode code);
 

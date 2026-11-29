@@ -5,10 +5,12 @@ Strictly independent of PyQt6 and sentinel.ui.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
 import re
+import socket
 import struct
 import sys
 import threading
@@ -21,6 +23,7 @@ from typing import Any, Optional
 
 from sentinel.engine.errors import SentinelEngineError
 
+PROTOCOL_MAGIC = 0x4C544E53
 PROTOCOL_VERSION = 1
 MAX_PAYLOAD_BYTES = 4096
 MAX_FRAME_BYTES = 8192
@@ -87,6 +90,8 @@ class MessageType(str, Enum):
     HEALTH_REPORT = "health_report"
     ACK = "ack"
     ERROR = "error"
+    EVENT_POLL = "event_poll"
+    EVENT_EMPTY = "event_empty"
 
 
 class StatusCode(str, Enum):
@@ -686,46 +691,620 @@ class MockDriverEventSource:
         )
 
 
-class WindowsNamedPipeClient:
-    """Best-effort Win32 Named Pipe client connecting to \\\\.\\pipe\\SentinelCoreIPC."""
+_MESSAGE_TYPE_TO_INT = {
+    MessageType.FILE_EVENT: 1,
+    MessageType.MOCK_EVENT: 2,
+    MessageType.POLICY_QUERY: 3,
+    MessageType.POLICY_DECISION: 4,
+    MessageType.POLICY_SNAPSHOT_PUSH: 5,
+    MessageType.HEALTH_QUERY: 6,
+    MessageType.HEALTH_REPORT: 7,
+    MessageType.ACK: 8,
+    MessageType.ERROR: 9,
+    MessageType.EVENT_POLL: 10,
+    MessageType.EVENT_EMPTY: 11,
+}
+_INT_TO_MESSAGE_TYPE = {v: k for k, v in _MESSAGE_TYPE_TO_INT.items()}
+
+_STATUS_CODE_TO_INT = {
+    StatusCode.OK: 0,
+    StatusCode.TIMEOUT_FALLBACK: 1,
+    StatusCode.QUEUE_OVERFLOW: 2,
+    StatusCode.INVALID_VERSION: 3,
+    StatusCode.INVALID_LENGTH: 4,
+    StatusCode.INVALID_TYPE: 5,
+    StatusCode.MALFORMED_PAYLOAD: 6,
+    StatusCode.UNAUTHORIZED_CLIENT: 7,
+    StatusCode.POLICY_REJECTED: 8,
+    StatusCode.ENGINE_UNAVAILABLE: 9,
+    StatusCode.DISCONNECTED: 10,
+}
+_INT_TO_STATUS_CODE = {v: k for k, v in _STATUS_CODE_TO_INT.items()}
+
+_POLICY_MODE_TO_INT = {
+    PolicyMode.TELEMETRY_ONLY: 1,
+    PolicyMode.AUDIT_ONLY: 2,
+    PolicyMode.CONTROLLED_ENFORCE: 3,
+}
+_INT_TO_POLICY_MODE = {v: k for k, v in _POLICY_MODE_TO_INT.items()}
+
+_FALLBACK_TO_INT = {
+    TimeoutFallback.ALLOW_AND_LOG: 1,
+    TimeoutFallback.AUDIT_AND_QUEUE: 2,
+}
+
+
+class CBinaryFileIdentity(ctypes.LittleEndianStructure):
+    _fields_ = [
+        ("volume_serial", ctypes.c_uint64),
+        ("size_bytes", ctypes.c_uint64),
+        ("mtime_ns", ctypes.c_uint64),
+        ("is_reparse_point", ctypes.c_uint32),
+        ("is_ads", ctypes.c_uint32),
+        ("file_id", ctypes.c_char * MAX_ID_CHARS),
+        ("path", ctypes.c_char * MAX_PATH_CHARS),
+    ]
+
+
+class CBinaryMessageHeader(ctypes.LittleEndianStructure):
+    _fields_ = [
+        ("magic", ctypes.c_uint32),
+        ("protocol_version", ctypes.c_uint32),
+        ("message_type", ctypes.c_uint32),
+        ("payload_length", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("status_code", ctypes.c_uint32),
+        ("timestamp_utc_ns", ctypes.c_uint64),
+        ("request_id", ctypes.c_char * MAX_ID_CHARS),
+        ("correlation_id", ctypes.c_char * MAX_ID_CHARS),
+    ]
+
+
+class CBinaryIpcMessage(ctypes.LittleEndianStructure):
+    _fields_ = [
+        ("header", CBinaryMessageHeader),
+        ("has_file_identity", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("file_identity", CBinaryFileIdentity),
+        ("payload", ctypes.c_uint8 * MAX_PAYLOAD_BYTES),
+    ]
+
+
+class CBinaryPolicySnapshot(ctypes.LittleEndianStructure):
+    _fields_ = [
+        ("protocol_version", ctypes.c_uint32),
+        ("policy_version", ctypes.c_uint32),
+        ("mode", ctypes.c_uint32),
+        ("decision_deadline_ms", ctypes.c_uint32),
+        ("timeout_fallback", ctypes.c_uint32),
+        ("cache_ttl_seconds", ctypes.c_uint32),
+        ("enforce_known_malicious_only", ctypes.c_uint32),
+    ]
+
+
+class CBinaryServiceHealth(ctypes.LittleEndianStructure):
+    _fields_ = [
+        ("service_running", ctypes.c_uint32),
+        ("driver_connected", ctypes.c_uint32),
+        ("engine_connected", ctypes.c_uint32),
+        ("queue_depth", ctypes.c_uint32),
+        ("queue_capacity", ctypes.c_uint32),
+        ("active_policy_version", ctypes.c_uint32),
+        ("policy_mode", ctypes.c_uint32),
+        ("events_received", ctypes.c_uint64),
+        ("events_dispatched", ctypes.c_uint64),
+        ("overflow_drops", ctypes.c_uint64),
+        ("rejected_messages", ctypes.c_uint64),
+        ("disconnect_count", ctypes.c_uint64),
+        ("timeout_fallbacks", ctypes.c_uint64),
+    ]
+
+
+class CBinaryDriverRecordWire(ctypes.LittleEndianStructure):
+    _fields_ = [
+        ("magic", ctypes.c_uint32),
+        ("protocol_version", ctypes.c_uint32),
+        ("operation", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("timestamp_utc_ns", ctypes.c_uint64),
+        ("volume_serial", ctypes.c_uint64),
+        ("file_size_bytes", ctypes.c_uint64),
+        ("mtime_ns", ctypes.c_uint64),
+        ("process_id", ctypes.c_uint32),
+        ("is_reparse_point", ctypes.c_uint32),
+        ("is_ads", ctypes.c_uint32),
+        ("path_chars", ctypes.c_uint16),
+        ("reserved", ctypes.c_uint16),
+        ("path_utf16", ctypes.c_uint16 * 512),
+    ]
+
+
+class BinaryProtocolCodec:
+    """Packs/unpacks exact C ABI SentinelIpcMessage, SentinelPolicySnapshot, and Health structs."""
+
+    IPC_MESSAGE_SIZE = ctypes.sizeof(CBinaryIpcMessage)
+    DRIVER_RECORD_SIZE = ctypes.sizeof(CBinaryDriverRecordWire)
+    HEALTH_SIZE = ctypes.sizeof(CBinaryServiceHealth)
+    POLICY_SIZE = ctypes.sizeof(CBinaryPolicySnapshot)
+
+    @classmethod
+    def _decode_cstr(cls, raw: bytes) -> str:
+        nul = raw.find(b"\x00")
+        sliced = raw if nul == -1 else raw[:nul]
+        return sliced.decode("utf-8", errors="strict")
+
+    @classmethod
+    def pack_driver_record(
+        cls,
+        path: str,
+        *,
+        operation: int = 2,
+        flags: int = int(EventFlag.MODIFIED),
+        volume_serial: int = 0x534E544C,
+        file_size_bytes: int = 0,
+        mtime_ns: int = 1,
+        process_id: int = 1000,
+        is_reparse_point: bool = False,
+        is_ads: bool = False,
+        timestamp_utc_ns: Optional[int] = None,
+    ) -> bytes:
+        encoded = path.encode("utf-16-le")
+        chars = len(encoded) // 2
+        if chars == 0 or chars >= 512:
+            raise ProtocolValidationError(
+                StatusCode.INVALID_LENGTH, f"Driver path length out of bounds: {chars}"
+            )
+        rec = CBinaryDriverRecordWire()
+        rec.magic = PROTOCOL_MAGIC
+        rec.protocol_version = PROTOCOL_VERSION
+        rec.operation = operation
+        rec.flags = flags
+        rec.timestamp_utc_ns = timestamp_utc_ns or time.time_ns()
+        rec.volume_serial = volume_serial
+        rec.file_size_bytes = file_size_bytes
+        rec.mtime_ns = mtime_ns
+        rec.process_id = process_id
+        rec.is_reparse_point = 1 if is_reparse_point else 0
+        rec.is_ads = 1 if is_ads else 0
+        rec.path_chars = chars
+        for i in range(chars):
+            rec.path_utf16[i] = struct.unpack_from("<H", encoded, i * 2)[0]
+        return bytes(rec)
+
+    @classmethod
+    def encode_ipc_message(
+        cls,
+        msg: DriverMessage,
+        *,
+        raw_payload: Optional[bytes] = None,
+    ) -> bytes:
+        validated = ProtocolValidator.validate_message(msg)
+        cmsg = CBinaryIpcMessage()
+        cmsg.header.magic = PROTOCOL_MAGIC
+        cmsg.header.protocol_version = validated.protocol_version
+        cmsg.header.message_type = _MESSAGE_TYPE_TO_INT[validated.message_type]
+        cmsg.header.flags = validated.flags
+        cmsg.header.status_code = _STATUS_CODE_TO_INT[validated.status_code]
+        cmsg.header.timestamp_utc_ns = validated.timestamp_utc_ns
+        cmsg.header.request_id = validated.request_id.encode("ascii")[: MAX_ID_CHARS - 1]
+        cmsg.header.correlation_id = validated.correlation_id.encode("ascii")[: MAX_ID_CHARS - 1]
+
+        if validated.file_identity is not None:
+            cmsg.has_file_identity = 1
+            cmsg.file_identity.volume_serial = validated.file_identity.volume_serial
+            cmsg.file_identity.size_bytes = validated.file_identity.size_bytes
+            cmsg.file_identity.mtime_ns = validated.file_identity.mtime_ns
+            cmsg.file_identity.is_reparse_point = 1 if validated.file_identity.is_reparse_point else 0
+            cmsg.file_identity.is_ads = 1 if validated.file_identity.is_ads else 0
+            cmsg.file_identity.file_id = validated.file_identity.file_id.encode("ascii")[
+                : MAX_ID_CHARS - 1
+            ]
+            path_bytes = validated.file_identity.path.encode("utf-8")
+            if len(path_bytes) >= MAX_PATH_CHARS:
+                raise ProtocolValidationError(
+                    StatusCode.INVALID_LENGTH, "UTF-8 path exceeds MAX_PATH_CHARS"
+                )
+            cmsg.file_identity.path = path_bytes
+
+        payload_bytes = (
+            raw_payload
+            if raw_payload is not None
+            else (
+                json.dumps(validated.payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+                if validated.payload
+                else b""
+            )
+        )
+        if len(payload_bytes) > MAX_PAYLOAD_BYTES:
+            raise ProtocolValidationError(
+                StatusCode.INVALID_LENGTH, "Binary IPC payload exceeds MAX_PAYLOAD_BYTES"
+            )
+        cmsg.header.payload_length = len(payload_bytes)
+        if payload_bytes:
+            ctypes.memmove(cmsg.payload, payload_bytes, len(payload_bytes))
+        return bytes(cmsg)
+
+    @classmethod
+    def encode_policy_push(
+        cls,
+        snapshot: PolicySnapshot,
+        *,
+        request_id: str = "pol-push-1",
+    ) -> bytes:
+        validated = ProtocolValidator.validate_policy_snapshot(snapshot, current_policy_version=1)
+        csnap = CBinaryPolicySnapshot()
+        csnap.protocol_version = validated.protocol_version
+        csnap.policy_version = validated.policy_version
+        csnap.mode = _POLICY_MODE_TO_INT[validated.mode]
+        csnap.decision_deadline_ms = validated.decision_deadline_ms
+        csnap.timeout_fallback = _FALLBACK_TO_INT[validated.timeout_fallback]
+        csnap.cache_ttl_seconds = validated.cache_ttl_seconds
+        csnap.enforce_known_malicious_only = 1
+        msg = DriverMessage(
+            protocol_version=PROTOCOL_VERSION,
+            message_type=MessageType.POLICY_SNAPSHOT_PUSH,
+            payload_length=cls.POLICY_SIZE,
+            request_id=request_id,
+            correlation_id="policy-sync",
+            timestamp_utc_ns=time.time_ns(),
+            payload={},
+        )
+        return cls.encode_ipc_message(msg, raw_payload=bytes(csnap))
+
+    @classmethod
+    def decode_ipc_message(cls, raw: bytes) -> DriverMessage:
+        if len(raw) != cls.IPC_MESSAGE_SIZE:
+            raise ProtocolValidationError(
+                StatusCode.INVALID_LENGTH,
+                f"Expected {cls.IPC_MESSAGE_SIZE}-byte SentinelIpcMessage, got {len(raw)}",
+            )
+        cmsg = CBinaryIpcMessage.from_buffer_copy(raw)
+        if cmsg.header.magic != PROTOCOL_MAGIC:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD, "Invalid SentinelIpcMessage magic"
+            )
+        if cmsg.header.protocol_version != PROTOCOL_VERSION:
+            raise ProtocolValidationError(
+                StatusCode.INVALID_VERSION,
+                f"Invalid binary protocol version: {cmsg.header.protocol_version}",
+            )
+        msg_type = _INT_TO_MESSAGE_TYPE.get(cmsg.header.message_type)
+        if msg_type is None:
+            raise ProtocolValidationError(
+                StatusCode.INVALID_TYPE,
+                f"Unknown binary message_type: {cmsg.header.message_type}",
+            )
+        status_code = _INT_TO_STATUS_CODE.get(cmsg.header.status_code)
+        if status_code is None:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD,
+                f"Unknown binary status_code: {cmsg.header.status_code}",
+            )
+        plen = int(cmsg.header.payload_length)
+        if plen > MAX_PAYLOAD_BYTES:
+            raise ProtocolValidationError(
+                StatusCode.INVALID_LENGTH, f"Binary payload_length too large: {plen}"
+            )
+
+        try:
+            req_id = cls._decode_cstr(bytes(cmsg.header.request_id))
+            corr_id = cls._decode_cstr(bytes(cmsg.header.correlation_id))
+        except UnicodeDecodeError as exc:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD, "Non-UTF-8 identifier in binary header"
+            ) from exc
+
+        file_identity: Optional[FileIdentity] = None
+        if cmsg.has_file_identity == 1:
+            try:
+                file_id_str = cls._decode_cstr(bytes(cmsg.file_identity.file_id))
+                path_str = cls._decode_cstr(bytes(cmsg.file_identity.path))
+            except UnicodeDecodeError as exc:
+                raise ProtocolValidationError(
+                    StatusCode.MALFORMED_PAYLOAD, "Non-UTF-8 path or file_id"
+                ) from exc
+            file_identity = FileIdentity(
+                path=path_str,
+                volume_serial=int(cmsg.file_identity.volume_serial),
+                file_id=file_id_str,
+                size_bytes=int(cmsg.file_identity.size_bytes),
+                mtime_ns=int(cmsg.file_identity.mtime_ns),
+                is_reparse_point=bool(cmsg.file_identity.is_reparse_point),
+                is_ads=bool(cmsg.file_identity.is_ads),
+            )
+        elif cmsg.has_file_identity != 0:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD, "Invalid has_file_identity flag"
+            )
+
+        payload_dict: dict[str, Any] = {}
+        if msg_type == MessageType.HEALTH_REPORT and plen == cls.HEALTH_SIZE:
+            raw_h = bytes(cmsg.payload[: cls.HEALTH_SIZE])
+            ch = CBinaryServiceHealth.from_buffer_copy(raw_h)
+            pol_mode = _INT_TO_POLICY_MODE.get(ch.policy_mode, PolicyMode.TELEMETRY_ONLY)
+            payload_dict = ServiceHealth(
+                service_running=bool(ch.service_running),
+                driver_connected=bool(ch.driver_connected),
+                engine_connected=bool(ch.engine_connected),
+                queue_depth=int(ch.queue_depth),
+                queue_capacity=int(ch.queue_capacity),
+                active_policy_version=int(ch.active_policy_version),
+                policy_mode=pol_mode,
+                events_received=int(ch.events_received),
+                events_dispatched=int(ch.events_dispatched),
+                overflow_drops=int(ch.overflow_drops),
+                rejected_messages=int(ch.rejected_messages),
+                disconnect_count=int(ch.disconnect_count),
+                timeout_fallbacks=int(ch.timeout_fallbacks),
+            ).to_dict()
+        elif plen > 0 and msg_type != MessageType.POLICY_SNAPSHOT_PUSH:
+            raw_p = bytes(cmsg.payload[:plen])
+            if raw_p[:1] == b"{":
+                try:
+                    parsed = json.loads(raw_p.decode("utf-8"))
+                    if isinstance(parsed, dict):
+                        payload_dict = parsed
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise ProtocolValidationError(
+                        StatusCode.MALFORMED_PAYLOAD, f"Invalid JSON payload bytes: {exc}"
+                    ) from exc
+
+        msg = DriverMessage(
+            protocol_version=int(cmsg.header.protocol_version),
+            message_type=msg_type,
+            payload_length=0 if not payload_dict else len(
+                json.dumps(payload_dict, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            ),
+            request_id=req_id,
+            correlation_id=corr_id,
+            timestamp_utc_ns=int(cmsg.header.timestamp_utc_ns),
+            flags=int(cmsg.header.flags),
+            status_code=status_code,
+            file_identity=file_identity,
+            payload=payload_dict,
+        )
+        return ProtocolValidator.validate_message(msg)
+
+
+class NativeServiceTransport:
+    """Abstract bidirectional binary transport to the native SentinelService host."""
+
+    def connect(self) -> bool:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        raise NotImplementedError
+
+    def exchange(self, raw_request: bytes) -> bytes:
+        raise NotImplementedError
+
+    def submit_message(self, msg: DriverMessage) -> StatusCode:
+        raw_req = BinaryProtocolCodec.encode_ipc_message(msg)
+        raw_reply = self.exchange(raw_req)
+        reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        return reply.status_code
+
+    def poll_event(self) -> Optional[DriverMessage]:
+        req = DriverMessage(
+            protocol_version=PROTOCOL_VERSION,
+            message_type=MessageType.EVENT_POLL,
+            payload_length=0,
+            request_id=f"poll-{time.time_ns()}",
+            correlation_id="engine-poll",
+            timestamp_utc_ns=time.time_ns(),
+        )
+        raw_reply = self.exchange(BinaryProtocolCodec.encode_ipc_message(req))
+        reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.message_type == MessageType.EVENT_EMPTY:
+            return None
+        return reply
+
+    def push_policy(self, snapshot: PolicySnapshot) -> StatusCode:
+        raw_req = BinaryProtocolCodec.encode_policy_push(
+            snapshot, request_id=f"pol-{time.time_ns()}"
+        )
+        raw_reply = self.exchange(raw_req)
+        reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        return reply.status_code
+
+    def query_health(self) -> tuple[StatusCode, Optional[ServiceHealth]]:
+        req = DriverMessage(
+            protocol_version=PROTOCOL_VERSION,
+            message_type=MessageType.HEALTH_QUERY,
+            payload_length=0,
+            request_id=f"health-{time.time_ns()}",
+            correlation_id="health-check",
+            timestamp_utc_ns=time.time_ns(),
+        )
+        raw_reply = self.exchange(BinaryProtocolCodec.encode_ipc_message(req))
+        reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.message_type != MessageType.HEALTH_REPORT or not reply.payload:
+            return reply.status_code, None
+        p = reply.payload
+        health = ServiceHealth(
+            service_running=bool(p["service_running"]),
+            driver_connected=bool(p["driver_connected"]),
+            engine_connected=bool(p["engine_connected"]),
+            queue_depth=int(p["queue_depth"]),
+            queue_capacity=int(p["queue_capacity"]),
+            active_policy_version=int(p["active_policy_version"]),
+            policy_mode=PolicyMode(p["policy_mode"]),
+            events_received=int(p["events_received"]),
+            events_dispatched=int(p["events_dispatched"]),
+            overflow_drops=int(p["overflow_drops"]),
+            rejected_messages=int(p["rejected_messages"]),
+            disconnect_count=int(p["disconnect_count"]),
+            timeout_fallbacks=int(p["timeout_fallbacks"]),
+        )
+        return reply.status_code, health
+
+
+class Win32NamedPipeTransport(NativeServiceTransport):
+    """Real Win32 Named Pipe client speaking SentinelIpcMessage binary structs to \\\\.\\pipe\\SentinelCoreIPC."""
+
+    _GENERIC_READ = 0x80000000
+    _GENERIC_WRITE = 0x40000000
+    _OPEN_EXISTING = 3
+    _PIPE_READMODE_MESSAGE = 0x00000002
+    _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
     def __init__(self, pipe_name: str = r"\\.\pipe\SentinelCoreIPC") -> None:
         self.pipe_name = pipe_name
+        self._lock = threading.Lock()
+        self._handle: Any = None
 
-    def query_health(self) -> tuple[StatusCode, Optional[dict[str, Any]]]:
+    def connect(self) -> bool:
         if sys.platform != "win32":
-            return StatusCode.DISCONNECTED, None
-        try:
-            with open(self.pipe_name, "r+b", buffering=0) as pipe:
-                req = DriverMessage(
-                    protocol_version=PROTOCOL_VERSION,
-                    message_type=MessageType.HEALTH_QUERY,
-                    payload_length=0,
-                    request_id=f"health-{time.time_ns()}",
-                    correlation_id="health-check",
-                    timestamp_utc_ns=time.time_ns(),
+            return False
+        with self._lock:
+            if self._handle is not None:
+                return True
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.CreateFileW(
+                self.pipe_name,
+                self._GENERIC_READ | self._GENERIC_WRITE,
+                0,
+                None,
+                self._OPEN_EXISTING,
+                0,
+                None,
+            )
+            if handle == self._INVALID_HANDLE_VALUE or handle == 0:
+                return False
+            mode = ctypes.c_uint32(self._PIPE_READMODE_MESSAGE)
+            kernel32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None)
+            self._handle = handle
+            return True
+
+    def close(self) -> None:
+        with self._lock:
+            if self._handle is not None and sys.platform == "win32":
+                ctypes.windll.kernel32.CloseHandle(self._handle)
+            self._handle = None
+
+    def exchange(self, raw_request: bytes) -> bytes:
+        if sys.platform != "win32":
+            raise ProtocolValidationError(
+                StatusCode.DISCONNECTED, "Win32 Named Pipe requires Windows"
+            )
+        if self._handle is None and not self.connect():
+            raise ProtocolValidationError(
+                StatusCode.DISCONNECTED, f"Cannot connect to pipe {self.pipe_name}"
+            )
+        with self._lock:
+            kernel32 = ctypes.windll.kernel32
+            written = ctypes.c_uint32(0)
+            req_buf = (ctypes.c_uint8 * len(raw_request)).from_buffer_copy(raw_request)
+            if not kernel32.WriteFile(
+                self._handle, req_buf, len(raw_request), ctypes.byref(written), None
+            ) or written.value != len(raw_request):
+                self._handle = None
+                raise ProtocolValidationError(StatusCode.DISCONNECTED, "Pipe write failed")
+
+            resp_size = BinaryProtocolCodec.IPC_MESSAGE_SIZE
+            resp_buf = (ctypes.c_uint8 * resp_size)()
+            read_total = 0
+            while read_total < resp_size:
+                chunk_read = ctypes.c_uint32(0)
+                ok = kernel32.ReadFile(
+                    self._handle,
+                    ctypes.byref(resp_buf, read_total),
+                    resp_size - read_total,
+                    ctypes.byref(chunk_read),
+                    None,
                 )
-                pipe.write(ProtocolValidator.encode_frame(req))
-                raw_len = pipe.read(4)
-                if len(raw_len) < 4:
-                    return StatusCode.DISCONNECTED, None
-                frame_len = struct.unpack("<I", raw_len)[0]
-                if frame_len == 0 or frame_len > MAX_FRAME_BYTES:
-                    return StatusCode.INVALID_LENGTH, None
-                body = pipe.read(frame_len)
-                msg = ProtocolValidator.decode_frame(raw_len + body)
-                return msg.status_code, msg.payload
-        except OSError:
-            return StatusCode.DISCONNECTED, None
+                if not ok or chunk_read.value == 0:
+                    self._handle = None
+                    raise ProtocolValidationError(StatusCode.DISCONNECTED, "Pipe read failed")
+                read_total += chunk_read.value
+            return bytes(resp_buf)
+
+
+class UnixDomainServiceTransport(NativeServiceTransport):
+    """POSIX AF_UNIX stream transport speaking identical SentinelIpcMessage binary structs."""
+
+    def __init__(self, socket_path: str | Path, *, timeout_seconds: float = 5.0) -> None:
+        self.socket_path = str(socket_path)
+        self.timeout_seconds = timeout_seconds
+        self._lock = threading.Lock()
+        self._sock: Optional[socket.socket] = None
+
+    def connect(self) -> bool:
+        if not hasattr(socket, "AF_UNIX"):
+            return False
+        with self._lock:
+            if self._sock is not None:
+                return True
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(self.timeout_seconds)
+            try:
+                sock.connect(self.socket_path)
+            except OSError:
+                sock.close()
+                return False
+            self._sock = sock
+            return True
+
+    def close(self) -> None:
+        with self._lock:
+            if self._sock is not None:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+                self._sock = None
+
+    def exchange(self, raw_request: bytes) -> bytes:
+        if self._sock is None and not self.connect():
+            raise ProtocolValidationError(
+                StatusCode.DISCONNECTED, f"Cannot connect to Unix socket {self.socket_path}"
+            )
+        with self._lock:
+            assert self._sock is not None
+            try:
+                self._sock.sendall(raw_request)
+                expected = BinaryProtocolCodec.IPC_MESSAGE_SIZE
+                chunks: list[bytes] = []
+                received = 0
+                while received < expected:
+                    part = self._sock.recv(expected - received)
+                    if not part:
+                        raise OSError("EOF from native service socket")
+                    chunks.append(part)
+                    received += len(part)
+                return b"".join(chunks)
+            except OSError as exc:
+                self._sock.close()
+                self._sock = None
+                raise ProtocolValidationError(
+                    StatusCode.DISCONNECTED, f"IPC socket disconnect: {exc}"
+                ) from exc
+
+
+class WindowsNamedPipeClient(Win32NamedPipeTransport):
+    """Backward-compatible alias exposing Win32 Named Pipe RPC methods."""
+
+    def query_health_dict(self) -> tuple[StatusCode, Optional[dict[str, Any]]]:
+        try:
+            status, health = self.query_health()
+            return status, (health.to_dict() if health is not None else None)
+        except ProtocolValidationError as exc:
+            return exc.status_code, None
 
 
 class WindowsServiceBridge:
-    """Thread-safe bounded IPC bridge with auth gating, disconnect recovery, and health state."""
+    """Thread-safe bounded IPC bridge supporting in-process queues or live NativeServiceTransport."""
 
-    def __init__(self, *, queue_capacity: int = DEFAULT_QUEUE_CAPACITY) -> None:
+    def __init__(
+        self,
+        *,
+        queue_capacity: int = DEFAULT_QUEUE_CAPACITY,
+        transport: Optional[NativeServiceTransport] = None,
+    ) -> None:
         if queue_capacity < 1 or queue_capacity > 4096:
             raise ValueError("queue_capacity must be between 1 and 4096")
         self._lock = threading.Lock()
+        self._transport = transport
         self._queue: deque[DriverMessage] = deque()
         self._queue_capacity = queue_capacity
         self._service_running = False
@@ -740,10 +1319,18 @@ class WindowsServiceBridge:
         self._active_policy = PolicySnapshot(policy_version=1).signed()
 
     def start(self) -> None:
+        if self._transport is not None:
+            connected = self._transport.connect()
+            with self._lock:
+                self._service_running = connected
+                self._engine_connected = connected
+            return
         with self._lock:
             self._service_running = True
 
     def stop(self) -> None:
+        if self._transport is not None:
+            self._transport.close()
         with self._lock:
             self._service_running = False
             self._driver_connected = False
@@ -796,6 +1383,23 @@ class WindowsServiceBridge:
             except ProtocolValidationError as exc:
                 self._rejected_messages += 1
                 return exc.status_code
+
+        if self._transport is not None:
+            try:
+                status = self._transport.push_policy(validated)
+            except ProtocolValidationError as exc:
+                with self._lock:
+                    if exc.status_code == StatusCode.DISCONNECTED:
+                        self._disconnect_count += 1
+                    else:
+                        self._rejected_messages += 1
+                return exc.status_code
+            if status != StatusCode.OK:
+                with self._lock:
+                    self._rejected_messages += 1
+                return status
+
+        with self._lock:
             self._active_policy = validated
             return StatusCode.OK
 
@@ -817,6 +1421,26 @@ class WindowsServiceBridge:
                 self._rejected_messages += 1
                 return exc.status_code
 
+        if self._transport is not None:
+            try:
+                status = self._transport.submit_message(validated)
+            except ProtocolValidationError as exc:
+                with self._lock:
+                    if exc.status_code == StatusCode.DISCONNECTED:
+                        self._disconnect_count += 1
+                    else:
+                        self._rejected_messages += 1
+                return exc.status_code
+            with self._lock:
+                if status == StatusCode.OK:
+                    self._events_received += 1
+                elif status == StatusCode.QUEUE_OVERFLOW:
+                    self._overflow_drops += 1
+                else:
+                    self._rejected_messages += 1
+            return status
+
+        with self._lock:
             self._events_received += 1
             if validated.status_code == StatusCode.TIMEOUT_FALLBACK:
                 self._timeout_fallbacks += 1
@@ -842,6 +1466,23 @@ class WindowsServiceBridge:
         return self.submit_message(msg, client_authorized=client_authorized)
 
     def pop_event(self) -> Optional[DriverMessage]:
+        if self._transport is not None:
+            if not self._service_running:
+                return None
+            try:
+                msg = self._transport.poll_event()
+            except ProtocolValidationError as exc:
+                with self._lock:
+                    if exc.status_code == StatusCode.DISCONNECTED:
+                        self._disconnect_count += 1
+                    else:
+                        self._rejected_messages += 1
+                return None
+            if msg is not None:
+                with self._lock:
+                    self._events_dispatched += 1
+            return msg
+
         with self._lock:
             if not self._queue:
                 return None
@@ -850,6 +1491,14 @@ class WindowsServiceBridge:
             return msg
 
     def get_health(self) -> ServiceHealth:
+        if self._transport is not None and self._service_running:
+            try:
+                status, remote = self._transport.query_health()
+                if status == StatusCode.OK and remote is not None:
+                    return remote
+            except ProtocolValidationError:
+                with self._lock:
+                    self._disconnect_count += 1
         with self._lock:
             return ServiceHealth(
                 service_running=self._service_running,

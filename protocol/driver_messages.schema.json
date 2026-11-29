@@ -32,7 +32,9 @@
         "health_query",
         "health_report",
         "ack",
-        "error"
+        "error",
+        "event_poll",
+        "event_empty"
       ]
     },
     "payload_length": {
