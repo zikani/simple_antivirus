@@ -34,17 +34,24 @@ Sentinel Security Suite is an open-source (GPL-3.0) desktop security suite featu
 
 ---
 
-## 2. Known Limitations & Deferred Future Tracks
+## 2. Kernel & Native Service Integration Track (K0–K5)
 
-### Current User-Mode Boundaries
-- User-mode Python scanner (`SentinelEngine`) inspects files on demand and via debounced filesystem notifications; it does not perform synchronous pre-execution kernel blocking.
-- UI module toggles for `web_shield`, `email_guard`, `ransomware_shield`, and `behavior_shield` control configuration state and socket monitoring views rather than kernel/network interception drivers.
-- Windows-specific native desktop polish (`WM_NCCALCSIZE`/`WM_NCHITTEST` Aero Snap, WinRT toast notifications, COM Windows Firewall rule enforcement, Windows Registry startup backup, `Get-DnsClientServerAddress`, Windows Service + Named Pipe IPC) remain tracked for dedicated platform hardening iterations.
-- Future kernel-mode components (KMDF `FltMgr` minifilter, AMSI COM provider, WFP `fwps` callout driver, EV code signing / WHQL attestation) remain out of scope for Sentinel Core v1 and are deferred until user-mode requirements and signing/maintenance capacity are established.
+### Implemented Software, Protocol & Source Foundations (K0–K4)
+- ✅ **Phase 0 & Kernel Architecture Docs (`docs/kernel/`)**: Threat model, driver requirements, isolated VM dev guide, IPC protocol spec, testing matrix, installation, and Safe Mode recovery runbooks.
+- ✅ **Versioned Protocol Schemas (`protocol/`)**: `driver_messages.schema.json` and `policy.schema.json` enforcing `protocol_version == 1`, bounded payloads (`<= 4096`), strict IDs/paths, monotonic policy versions, `enforce_known_malicious_only == true`, and deadline bounds (`<= 250 ms`).
+- ✅ **Native C Service Foundation (`native/sentinel_service/`)**: Windows SCM service host with restricted SDDL Named Pipe ACLs (`LocalSystem` + `Administrators`), fail-closed C protocol validator, bounded ring queue (`overflow_drops`), mock event emitter, and C unit test suite.
+- ✅ **Telemetry-First Minifilter Source (`native/sentinel_minifilter/`)**: WDK Filter Manager C driver source (`IRP_MJ_CREATE`, `IRP_MJ_SET_INFORMATION`, `IRP_MJ_CLEANUP`) with bounded non-paged ring buffer, finite `FltSendMessage` deadline fallback, portable C contract tests, and INF template (`TBD_MICROSOFT_ASSIGNED_ALTITUDE`).
+- ✅ **PyQt6-Free Python Integration Layer (`sentinel/engine/integrations/`)**: `WindowsServiceBridge`, `MockDriverEventSource`, `ProtocolValidator`, `WindowsEventCorrelator` (event coalescing, rename correlation, live disk TOCTOU identity revalidation before/after `SentinelEngine`), and `WindowsPolicyEngine` (`telemetry_only`, `audit_only`, `controlled_enforce` with finite deadline fallback).
+- ✅ **Headless Kernel Pipeline & Security Tests (`tests/windows/`, `tests/integration/`)**: Verifies protocol framing/bounds rejection, unauthorized client & anti-rollback rejection, TOCTOU file replacement re-scan, deadline timeout fallback, and C contract compilation.
+
+### Hardware / Signing Gates Requiring Isolated Windows WDK & VM Runner (Before K1–K5 Distribution)
+- ⏳ **WDK Driver Compilation & Static Driver Verifier (SDV)**: Build signed test `.sys` in Visual Studio + WDK (`x64`) under `/W4 /WX`.
+- ⏳ **Isolated Windows VM Lifecycle & Driver Verifier**: `fltmc load`/`unload`, service crash/disconnect recovery, sleep/resume, volume dismount, and clean baseline vs attached I/O overhead benchmarks.
+- ⏳ **Microsoft Allocation & Production Attestation (K5)**: Official Microsoft Filter Manager altitude allocation (`320000–329999`), EV code signing, and WHQL attestation.
 
 ---
 
-**Document Version**: 3.0
+**Document Version**: 4.0
 **Last Updated**: 2026-11-29
 **Owner**: Sentinel Open-Source Contributors
-**Status**: Active Development — Sentinel Core v1 Integrated
+**Status**: Active Development — Sentinel Core v1 + K0–K4 Software/Protocol Foundations Implemented (WDK/VM Gates Pending)

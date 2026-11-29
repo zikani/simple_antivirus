@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinel.local/protocol/driver_messages.schema.json",
+  "title": "Sentinel Driver-to-Service IPC Message Envelope",
+  "description": "Strict versioned message envelope shared between the Windows Filter Manager minifilter, native Sentinel Service, and Python Sentinel Engine integration layer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "message_type",
+    "payload_length",
+    "request_id",
+    "correlation_id",
+    "timestamp_utc_ns",
+    "flags",
+    "status_code",
+    "payload"
+  ],
+  "properties": {
+    "protocol_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "message_type": {
+      "type": "string",
+      "enum": [
+        "file_event",
+        "mock_event",
+        "policy_query",
+        "policy_decision",
+        "policy_snapshot_push",
+        "health_query",
+        "health_report",
+        "ack",
+        "error"
+      ]
+    },
+    "payload_length": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4096
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_.:-]+$"
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_.:-]+$"
+    },
+    "timestamp_utc_ns": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "flags": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "status_code": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "timeout_fallback",
+        "queue_overflow",
+        "invalid_version",
+        "invalid_length",
+        "invalid_type",
+        "malformed_payload",
+        "unauthorized_client",
+        "policy_rejected",
+        "engine_unavailable",
+        "disconnected"
+      ]
+    },
+    "file_identity": {
+      "$ref": "#/$defs/file_identity"
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "file_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "volume_serial",
+        "file_id",
+        "size_bytes",
+        "mtime_ns",
+        "is_reparse_point",
+        "is_ads"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "volume_serial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "file_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Fa-f0-9:-]+$"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mtime_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_reparse_point": {
+          "type": "boolean"
+        },
+        "is_ads": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

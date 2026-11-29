@@ -1,0 +1,68 @@
+; Sentinel Security Suite — Filter Manager Minifilter Package Template (.inf.in)
+; NOTE: Replace TBD_MICROSOFT_ASSIGNED_ALTITUDE ONLY with an official Microsoft
+; FSFilter Anti-Virus altitude (320000-329999) before production signing, or an
+; approved temporary test value inside an isolated test VM.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = "AntiVirus"
+ClassGuid   = {b1d1a169-c54f-4379-83db-bee7d08d6800}
+Provider    = %ProviderString%
+DriverVer   = 11/29/2026,1.0.0.0
+CatalogFile = sentinel_minifilter.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir          = 12
+MiniFilter.DriverFiles  = 12
+
+[DefaultInstall.NTamd64]
+OptionDesc = %ServiceDescription%
+CopyFiles  = MiniFilter.DriverFiles
+
+[DefaultInstall.NTamd64.Services]
+AddService = %ServiceName%,,MiniFilter.Service
+
+[DefaultUninstall.NTamd64]
+LegacyUninstall = 1
+DelFiles        = MiniFilter.DriverFiles
+
+[DefaultUninstall.NTamd64.Services]
+DelService = %ServiceName%,0x200
+
+[MiniFilter.Service]
+DisplayName      = %ServiceName%
+Description      = %ServiceDescription%
+ServiceBinary    = %12%\%DriverName%.sys
+Dependencies     = "FltMgr"
+ServiceType      = 2    ; SERVICE_FILE_SYSTEM_DRIVER
+StartType        = 3    ; SERVICE_DEMAND_START (safe default during staged K1-K3 testing)
+ErrorControl     = 1    ; SERVICE_ERROR_NORMAL
+LoadOrderGroup   = "FSFilter Anti-Virus"
+AddReg           = MiniFilter.AddRegistry
+
+[MiniFilter.AddRegistry]
+HKR,,"SupportedFeatures",0x00010001,0x3
+HKR,"Instances","DefaultInstance",0x00000000,%DefaultInstance%
+HKR,"Instances\"%Instance1.Name%,"Altitude",0x00000000,%Instance1.Altitude%
+HKR,"Instances\"%Instance1.Name%,"Flags",0x00010001,%Instance1.Flags%
+
+[MiniFilter.DriverFiles]
+%DriverName%.sys
+
+[SourceDisksFiles]
+sentinel_minifilter.sys = 1,,
+
+[SourceDisksNames]
+1 = %DiskId1%,,,
+
+[Strings]
+ProviderString     = "Sentinel Open-Source Contributors"
+ServiceDescription = "Sentinel Telemetry-First Filesystem Minifilter"
+ServiceName        = "sentinel_minifilter"
+DriverName         = "sentinel_minifilter"
+DiskId1            = "Sentinel Minifilter Installation Media"
+DefaultInstance    = "Sentinel Instance"
+Instance1.Name     = "Sentinel Instance"
+Instance1.Altitude = "TBD_MICROSOFT_ASSIGNED_ALTITUDE"
+Instance1.Flags    = 0x0

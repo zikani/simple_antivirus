@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinel.local/protocol/policy.schema.json",
+  "title": "Sentinel Kernel-to-Service Policy Snapshot Schema",
+  "description": "Versioned policy snapshot evaluated by user-mode PolicyEngine and short-lived kernel policy cache.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "policy_version",
+    "mode",
+    "decision_deadline_ms",
+    "timeout_fallback",
+    "cache_ttl_seconds",
+    "enforce_known_malicious_only",
+    "excluded_prefixes",
+    "blocked_sha256",
+    "allowed_sha256",
+    "signature_sha256"
+  ],
+  "properties": {
+    "protocol_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "policy_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "telemetry_only",
+        "audit_only",
+        "controlled_enforce"
+      ]
+    },
+    "decision_deadline_ms": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 250
+    },
+    "timeout_fallback": {
+      "type": "string",
+      "enum": [
+        "allow_and_log",
+        "audit_and_queue"
+      ]
+    },
+    "cache_ttl_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 3600
+    },
+    "enforce_known_malicious_only": {
+      "type": "boolean",
+      "const": true
+    },
+    "excluded_prefixes": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 260
+      }
+    },
+    "blocked_sha256": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    },
+    "allowed_sha256": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    },
+    "signature_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

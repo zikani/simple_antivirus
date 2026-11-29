@@ -201,4 +201,25 @@ assets/svg/
 assets/icons/
 assets/preview/
 
+# Native Windows Service & Kernel Minifilter build artifacts and secrets
+native/**/build/
+native/**/out/
+native/**/x64/
+native/**/ARM64/
+*.sys
+*.cat
+*.inf
+*.exe
+*.dll
+*.obj
+*.pdb
+*.lib
+*.exp
+*.ilk
+*.pfx
+*.cer
+*.p12
+*.key
+!native/sentinel_minifilter/package/sentinel_minifilter.inf.in
+
 

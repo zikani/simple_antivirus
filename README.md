@@ -71,9 +71,10 @@ For platform specifics and headless container display setup (`Xvfb` + `noVNC`), 
 
 ## Documentation
 
-- **[Engineering & Product Roadmap](plan.md)** — Completed Sentinel Core milestones and deferred platform tracks
-- **[Architecture Documentation](docs/ARCHITECTURE.md)** — `sentinel/engine/` architecture, verdict policy, concurrency, and quarantine safety
-- **[API Documentation](docs/API.md)** — `SentinelEngine`, core data contracts, detectors, intelligence updater, and quarantine service
+- **[Engineering & Product Roadmap](plan.md)** — Completed Sentinel Core milestones and K0–K4 kernel integration status
+- **[Architecture Documentation](docs/ARCHITECTURE.md)** — `sentinel/engine/` architecture, native service bridge, verdict policy, concurrency, and quarantine safety
+- **[API Documentation](docs/API.md)** — `SentinelEngine`, `sentinel.engine.integrations`, detectors, intelligence updater, and quarantine service
+- **[Kernel Integration Docs](docs/kernel/THREAT_MODEL.md)** — Threat model, WDK driver requirements, IPC protocol, VM testing, and Safe Mode recovery
 - **[Installation Guide](docs/INSTALLATION.md)** — Setup for Windows, Linux, macOS, and headless Xvfb
 - **[Contributing Guide](docs/CONTRIBUTING.md)** — CI/CD workflows, security checks, and testing
 
@@ -85,10 +86,10 @@ For platform specifics and headless container display setup (`Xvfb` + `noVNC`), 
 QT_QPA_PLATFORM=offscreen pytest -v
 ```
 
-Tests are organized across `tests/engine/`, `tests/detection/`, `tests/scanning/`, `tests/intelligence/`, `tests/response/`, `tests/integration/`, and desktop service/UI test modules.
+Tests are organized across `tests/engine/`, `tests/detection/`, `tests/scanning/`, `tests/intelligence/`, `tests/response/`, `tests/windows/`, `tests/integration/`, and desktop service/UI test modules, alongside native C contract tests in `native/sentinel_service/` and `native/sentinel_minifilter/`.
 
 ---
 
 ## Scope & Limitations Disclaimer
 
-> **User-Mode Security Tooling**: Sentinel Core provides local user-mode file inspection, static analysis, archive checks, and debounced filesystem monitoring. It does **not** install kernel-mode filesystem drivers (`FltMgr`), Windows Filtering Platform callout drivers, custom AMSI providers, or dynamic malware sandboxes, and should not be relied upon as a standalone replacement for kernel-level commercial endpoint protection.
+> **Security Scope & Kernel Status**: Sentinel Core provides production user-mode file inspection, static analysis, archive checks, encrypted quarantine, plus the K0–K4 native service C host, telemetry-first minifilter C source, protocol schemas, and PyQt6-free event correlator/policy adapters. Live Windows `.sys` WDK compilation, Driver Verifier VM lifecycle testing, and Microsoft WHQL signing attestation are not yet completed; Sentinel must not be relied upon as a standalone replacement for signed commercial kernel endpoint protection until those release gates pass.

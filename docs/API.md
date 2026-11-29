@@ -96,3 +96,16 @@ Preserved compatibility layer for the PyQt6 UI:
 - `QuarantineManager` (`sentinel/core/quarantine.py` — `RecoverableQuarantineService` facade synchronized with `sentinel.db`)
 - `SignatureDatabase` & `SignatureChecker` (`sentinel/core/signature_db.py`, `signatures.py`)
 - `ScanScheduler`, `Database`, `ModuleManager`, `ActivityLogger`
+
+---
+
+## Windows Service & Event Integrations (`sentinel.engine.integrations`)
+
+PyQt6-independent adapters connecting the native service / mock driver event stream into `SentinelEngine`:
+
+- `ProtocolValidator`: `validate_message()`, `validate_policy_snapshot()`, `encode_frame()`, `decode_frame()` (strict `protocol_version == 1`, `<= 4096`-byte payload ceiling, anti-rollback policy enforcement).
+- `WindowsServiceBridge`: Bounded queue, client authorization checks, disconnect & overflow counters, policy snapshot updates (`apply_policy()`), and `get_health() -> ServiceHealth`.
+- `MockDriverEventSource`: Emits valid bounded `DriverMessage` events for headless testing.
+- `WindowsEventCorrelator`: Coalesces identical rapid events, correlates `correlation_id` sequences, revalidates live disk `(size_bytes, mtime_ns, inode)` before and after scanning to defeat TOCTOU file replacement, and enforces finite scan deadlines.
+- `WindowsPolicyEngine`: Evaluates `PolicyMode` (`telemetry_only`, `audit_only`, `controlled_enforce`) with a short-lived identity-keyed decision cache and fail-safe timeout fallbacks (`allow_and_log`, `audit_and_queue`).
+

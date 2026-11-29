@@ -33,13 +33,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff bandit
 
-      - name: Validate JSON configs & signatures
+      - name: Validate JSON configs, signatures & protocol schemas
         run: |
           python - <<'EOF'
           import json
           from pathlib import Path
 
-          for path in ("config/default_config.json", "data/signatures.json"):
+          for path in (
+              "config/default_config.json",
+              "data/signatures.json",
+              "protocol/driver_messages.schema.json",
+              "protocol/policy.schema.json",
+          ):
               data = json.loads(Path(path).read_text(encoding="utf-8"))
               assert isinstance(data, dict) and len(data) > 0, f"Invalid JSON object in {path}"
               print(f"Validated {path} ({len(data)} top-level keys)")
@@ -53,6 +58,27 @@ jobs:
 
       - name: Bandit static security scan
         run: bandit -r sentinel/ -ll -q
+
+  native-service-and-protocol:
+    name: Native Service & Minifilter Contracts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build & test native service and minifilter contracts (CMake)
+        run: |
+          cmake -S native/sentinel_service -B build_svc
+          cmake --build build_svc --config Release
+          ctest --test-dir build_svc --output-on-failure -C Release
+          cmake -S native/sentinel_minifilter -B build_mf
+          cmake --build build_mf --config Release
+          ctest --test-dir build_mf --output-on-failure -C Release
 
   test:
     name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
@@ -116,7 +142,7 @@ jobs:
 
   package-smoke:
     name: Package Verification (${{ matrix.os }})
-    needs: [lint-and-security, test]
+    needs: [lint-and-security, native-service-and-protocol, test]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

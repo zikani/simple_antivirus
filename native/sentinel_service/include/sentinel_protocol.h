@@ -1,0 +1,118 @@
+#ifndef SENTINEL_PROTOCOL_H
+#define SENTINEL_PROTOCOL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SENTINEL_PROTO_MAGIC         0x4C544E53u /* 'SNTL' */
+#define SENTINEL_PROTO_VERSION       1u
+#define SENTINEL_MAX_PAYLOAD_BYTES   4096u
+#define SENTINEL_MAX_ID_CHARS        64u
+#define SENTINEL_MAX_PATH_CHARS      1024u
+#define SENTINEL_MAX_FILE_ID_CHARS   64u
+#define SENTINEL_MIN_DEADLINE_MS     10u
+#define SENTINEL_MAX_DEADLINE_MS     250u
+#define SENTINEL_DEFAULT_DEADLINE_MS 75u
+
+typedef enum SentinelMessageType {
+    SENTINEL_MSG_FILE_EVENT = 1,
+    SENTINEL_MSG_MOCK_EVENT = 2,
+    SENTINEL_MSG_POLICY_QUERY = 3,
+    SENTINEL_MSG_POLICY_DECISION = 4,
+    SENTINEL_MSG_POLICY_SNAPSHOT_PUSH = 5,
+    SENTINEL_MSG_HEALTH_QUERY = 6,
+    SENTINEL_MSG_HEALTH_REPORT = 7,
+    SENTINEL_MSG_ACK = 8,
+    SENTINEL_MSG_ERROR = 9
+} SentinelMessageType;
+
+typedef enum SentinelStatusCode {
+    SENTINEL_STATUS_OK = 0,
+    SENTINEL_STATUS_TIMEOUT_FALLBACK = 1,
+    SENTINEL_STATUS_QUEUE_OVERFLOW = 2,
+    SENTINEL_STATUS_INVALID_VERSION = 3,
+    SENTINEL_STATUS_INVALID_LENGTH = 4,
+    SENTINEL_STATUS_INVALID_TYPE = 5,
+    SENTINEL_STATUS_MALFORMED_PAYLOAD = 6,
+    SENTINEL_STATUS_UNAUTHORIZED_CLIENT = 7,
+    SENTINEL_STATUS_POLICY_REJECTED = 8,
+    SENTINEL_STATUS_ENGINE_UNAVAILABLE = 9,
+    SENTINEL_STATUS_DISCONNECTED = 10
+} SentinelStatusCode;
+
+typedef enum SentinelPolicyMode {
+    SENTINEL_POLICY_TELEMETRY_ONLY = 1,
+    SENTINEL_POLICY_AUDIT_ONLY = 2,
+    SENTINEL_POLICY_CONTROLLED_ENFORCE = 3
+} SentinelPolicyMode;
+
+typedef enum SentinelTimeoutFallback {
+    SENTINEL_FALLBACK_ALLOW_AND_LOG = 1,
+    SENTINEL_FALLBACK_AUDIT_AND_QUEUE = 2
+} SentinelTimeoutFallback;
+
+enum SentinelEventFlags {
+    SENTINEL_FLAG_EXECUTE_INTENT = 0x01u,
+    SENTINEL_FLAG_MODIFIED = 0x02u,
+    SENTINEL_FLAG_RENAME = 0x04u,
+    SENTINEL_FLAG_REPARSE_POINT = 0x08u,
+    SENTINEL_FLAG_ADS = 0x10u
+};
+
+typedef struct SentinelFileIdentity {
+    uint64_t volume_serial;
+    uint64_t size_bytes;
+    uint64_t mtime_ns;
+    uint32_t is_reparse_point;
+    uint32_t is_ads;
+    char file_id[SENTINEL_MAX_FILE_ID_CHARS];
+    char path[SENTINEL_MAX_PATH_CHARS];
+} SentinelFileIdentity;
+
+typedef struct SentinelMessageHeader {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t message_type;
+    uint32_t payload_length;
+    uint32_t flags;
+    uint32_t status_code;
+    uint64_t timestamp_utc_ns;
+    char request_id[SENTINEL_MAX_ID_CHARS];
+    char correlation_id[SENTINEL_MAX_ID_CHARS];
+} SentinelMessageHeader;
+
+typedef struct SentinelIpcMessage {
+    SentinelMessageHeader header;
+    uint32_t has_file_identity;
+    uint32_t reserved;
+    SentinelFileIdentity file_identity;
+    uint8_t payload[SENTINEL_MAX_PAYLOAD_BYTES];
+} SentinelIpcMessage;
+
+typedef struct SentinelPolicySnapshot {
+    uint32_t protocol_version;
+    uint32_t policy_version;
+    uint32_t mode;
+    uint32_t decision_deadline_ms;
+    uint32_t timeout_fallback;
+    uint32_t cache_ttl_seconds;
+    uint32_t enforce_known_malicious_only;
+} SentinelPolicySnapshot;
+
+SentinelStatusCode sentinel_validate_header(const SentinelMessageHeader* header);
+SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg);
+SentinelStatusCode sentinel_validate_policy_snapshot(
+    const SentinelPolicySnapshot* snapshot,
+    uint32_t current_policy_version
+);
+const char* sentinel_status_name(SentinelStatusCode code);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SENTINEL_PROTOCOL_H */

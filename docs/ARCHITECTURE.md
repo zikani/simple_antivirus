@@ -78,3 +78,14 @@ Sentinel separates its **PyQt6-independent scanning engine (`sentinel/engine/`)*
 - **`RealTimeProtection` (`sentinel/core/realtime.py`)**: `watchdog` event producer with per-path debouncing, write-stability wait, tracked watch handles (`unschedule` on remove), bounded background `queue.Queue`, self-exclusion for `quarantine/` and SQLite files, and monitoring error telemetry.
 - **`QuarantineManager` (`sentinel/core/quarantine.py`)**: Compatibility adapter delegating vault isolation/restore/delete to `RecoverableQuarantineService` while synchronizing `sentinel.db` records and rolling back cleanly on DB failure.
 - **`MainWindow` & Pages (`sentinel/ui/`)**: Framed PyQt6 desktop interface with animated sidebar, `StatusRing`, `ToggleSwitch`, system tray, and Settings wired cleanly to the shared `ScanCache`.
+
+---
+
+## 3. Windows Service & Kernel Integration Architecture (`native/`, `protocol/`, `sentinel/engine/integrations/`)
+
+Sentinel implements the staged K0–K4 software, protocol, and driver-source foundations without moving Python, YARA, or complex parsing into Ring 0:
+
+1. **Telemetry-First Minifilter (`native/sentinel_minifilter/`)**: WDK C driver source (`IRP_MJ_CREATE`, `IRP_MJ_SET_INFORMATION`, `IRP_MJ_CLEANUP`) collecting bounded metadata into a fixed non-paged ring buffer (`512` entries) with finite `FltSendMessage` deadline fallback (`<= 250 ms`). Production `.sys` compilation and WHQL signing require a dedicated Windows WDK/VM runner (`docs/kernel/DEVELOPMENT_ENVIRONMENT.md`).
+2. **Privileged Native Service (`native/sentinel_service/`)**: Windows SCM host with restricted SDDL Named Pipe DACLs (`LocalSystem` + `Administrators`), fail-closed binary/JSON protocol validation (`SENTINEL_PROTO_VERSION = 1`), bounded queue (`256` entries, explicit `overflow_drops`), health snapshot reporting, and deterministic mock event generation.
+3. **Engine Integration Adapters (`sentinel/engine/integrations/`)**: PyQt6-free `WindowsServiceBridge`, `MockDriverEventSource`, `WindowsEventCorrelator`, and `WindowsPolicyEngine`. Enforces event coalescing, live disk TOCTOU identity revalidation before/after `SentinelEngine.scan_file()`, and staged policy enforcement (`telemetry_only`, `audit_only`, `controlled_enforce` limited strictly to verified `MALICIOUS` verdicts).
+

@@ -1,0 +1,170 @@
+#include "sentinel_protocol.h"
+
+#include <ctype.h>
+#include <string.h>
+
+static int has_valid_bounded_id(const char* buf, size_t max_len) {
+    size_t i = 0u;
+    size_t len = 0u;
+
+    if (buf == NULL || max_len == 0u) {
+        return 0;
+    }
+
+    for (i = 0u; i < max_len; ++i) {
+        unsigned char ch = (unsigned char)buf[i];
+        if (ch == '\0') {
+            len = i;
+            break;
+        }
+        if (!(isalnum(ch) || ch == '_' || ch == '.' || ch == ':' || ch == '-')) {
+            return 0;
+        }
+    }
+
+    if (i == max_len || len == 0u) {
+        return 0;
+    }
+    return 1;
+}
+
+static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_empty) {
+    size_t i = 0u;
+
+    if (buf == NULL || max_len == 0u) {
+        return 0;
+    }
+
+    for (i = 0u; i < max_len; ++i) {
+        if (buf[i] == '\0') {
+            return allow_empty ? 1 : (i > 0u);
+        }
+    }
+    return 0;
+}
+
+static int is_valid_message_type(uint32_t message_type) {
+    return message_type >= SENTINEL_MSG_FILE_EVENT &&
+           message_type <= SENTINEL_MSG_ERROR;
+}
+
+static int is_valid_status_code(uint32_t status_code) {
+    return status_code <= SENTINEL_STATUS_DISCONNECTED;
+}
+
+SentinelStatusCode sentinel_validate_header(const SentinelMessageHeader* header) {
+    if (header == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (header->magic != SENTINEL_PROTO_MAGIC) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (header->protocol_version != SENTINEL_PROTO_VERSION) {
+        return SENTINEL_STATUS_INVALID_VERSION;
+    }
+    if (!is_valid_message_type(header->message_type)) {
+        return SENTINEL_STATUS_INVALID_TYPE;
+    }
+    if (header->payload_length > SENTINEL_MAX_PAYLOAD_BYTES) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    if (!is_valid_status_code(header->status_code)) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (header->timestamp_utc_ns == 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (!has_valid_bounded_id(header->request_id, SENTINEL_MAX_ID_CHARS)) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (!has_valid_bounded_id(header->correlation_id, SENTINEL_MAX_ID_CHARS)) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    return SENTINEL_STATUS_OK;
+}
+
+SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
+    SentinelStatusCode status;
+
+    if (msg == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+
+    status = sentinel_validate_header(&msg->header);
+    if (status != SENTINEL_STATUS_OK) {
+        return status;
+    }
+
+    if (msg->has_file_identity > 1u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+
+    if (msg->has_file_identity == 1u) {
+        if (!has_valid_bounded_cstr(msg->file_identity.path, SENTINEL_MAX_PATH_CHARS, 0)) {
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
+        if (!has_valid_bounded_id(msg->file_identity.file_id, SENTINEL_MAX_FILE_ID_CHARS)) {
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
+        if (msg->file_identity.is_reparse_point > 1u || msg->file_identity.is_ads > 1u) {
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
+    } else if (msg->header.message_type == SENTINEL_MSG_FILE_EVENT ||
+               msg->header.message_type == SENTINEL_MSG_MOCK_EVENT ||
+               msg->header.message_type == SENTINEL_MSG_POLICY_QUERY) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+
+    return SENTINEL_STATUS_OK;
+}
+
+SentinelStatusCode sentinel_validate_policy_snapshot(
+    const SentinelPolicySnapshot* snapshot,
+    uint32_t current_policy_version
+) {
+    if (snapshot == NULL) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (snapshot->protocol_version != SENTINEL_PROTO_VERSION) {
+        return SENTINEL_STATUS_INVALID_VERSION;
+    }
+    if (snapshot->policy_version == 0u || snapshot->policy_version < current_policy_version) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (snapshot->mode < SENTINEL_POLICY_TELEMETRY_ONLY ||
+        snapshot->mode > SENTINEL_POLICY_CONTROLLED_ENFORCE) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (snapshot->decision_deadline_ms < SENTINEL_MIN_DEADLINE_MS ||
+        snapshot->decision_deadline_ms > SENTINEL_MAX_DEADLINE_MS) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (snapshot->timeout_fallback != SENTINEL_FALLBACK_ALLOW_AND_LOG &&
+        snapshot->timeout_fallback != SENTINEL_FALLBACK_AUDIT_AND_QUEUE) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (snapshot->cache_ttl_seconds < 5u || snapshot->cache_ttl_seconds > 3600u) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (snapshot->enforce_known_malicious_only != 1u) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    return SENTINEL_STATUS_OK;
+}
+
+const char* sentinel_status_name(SentinelStatusCode code) {
+    switch (code) {
+        case SENTINEL_STATUS_OK: return "ok";
+        case SENTINEL_STATUS_TIMEOUT_FALLBACK: return "timeout_fallback";
+        case SENTINEL_STATUS_QUEUE_OVERFLOW: return "queue_overflow";
+        case SENTINEL_STATUS_INVALID_VERSION: return "invalid_version";
+        case SENTINEL_STATUS_INVALID_LENGTH: return "invalid_length";
+        case SENTINEL_STATUS_INVALID_TYPE: return "invalid_type";
+        case SENTINEL_STATUS_MALFORMED_PAYLOAD: return "malformed_payload";
+        case SENTINEL_STATUS_UNAUTHORIZED_CLIENT: return "unauthorized_client";
+        case SENTINEL_STATUS_POLICY_REJECTED: return "policy_rejected";
+        case SENTINEL_STATUS_ENGINE_UNAVAILABLE: return "engine_unavailable";
+        case SENTINEL_STATUS_DISCONNECTED: return "disconnected";
+        default: return "unknown";
+    }
+}
