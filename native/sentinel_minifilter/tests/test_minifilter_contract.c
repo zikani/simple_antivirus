@@ -1,8 +1,17 @@
 #include "minifilter_protocol.h"
 
-#include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#define TEST_CHECK(cond)                                                     \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            fprintf(stderr, "Assertion failed at %s:%d: %s\n",               \
+                    __FILE__, __LINE__, #cond);                              \
+            exit(1);                                                         \
+        }                                                                    \
+    } while (0)
 
 static void test_ring_buffer_bounds_and_overflow_accounting(void) {
     SentinelMfRingBuffer ring;
@@ -18,20 +27,20 @@ static void test_ring_buffer_bounds_and_overflow_accounting(void) {
     rec.path_chars = 10u;
 
     for (i = 0u; i < SENTINEL_MF_RING_CAPACITY; ++i) {
-        assert(sentinel_mf_ring_push(&ring, &rec) == 1);
+        TEST_CHECK(sentinel_mf_ring_push(&ring, &rec) == 1);
     }
-    assert(ring.metrics.enqueued == SENTINEL_MF_RING_CAPACITY);
+    TEST_CHECK(ring.metrics.enqueued == SENTINEL_MF_RING_CAPACITY);
 
     /* Overflow does not corrupt memory and increments explicit counter */
-    assert(sentinel_mf_ring_push(&ring, &rec) == 0);
-    assert(ring.metrics.overflow_drops == 1u);
+    TEST_CHECK(sentinel_mf_ring_push(&ring, &rec) == 0);
+    TEST_CHECK(ring.metrics.overflow_drops == 1u);
 
     /* Reject malformed magic or version */
     rec.protocol_version = 99u;
-    assert(sentinel_mf_ring_push(&ring, &rec) == 0);
+    TEST_CHECK(sentinel_mf_ring_push(&ring, &rec) == 0);
 
-    assert(sentinel_mf_ring_pop(&ring, &out) == 1);
-    assert(out.magic == SENTINEL_MF_PROTO_MAGIC);
+    TEST_CHECK(sentinel_mf_ring_pop(&ring, &out) == 1);
+    TEST_CHECK(out.magic == SENTINEL_MF_PROTO_MAGIC);
 }
 
 static void test_deadline_timeout_and_audit_mode_fallback(void) {
@@ -46,18 +55,18 @@ static void test_deadline_timeout_and_audit_mode_fallback(void) {
 
     /* Telemetry-only always allows */
     ring.metrics.active_mode = SENTINEL_MF_MODE_TELEMETRY_ONLY;
-    assert(sentinel_mf_evaluate_fallback(&ring, 1u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_ALLOW);
+    TEST_CHECK(sentinel_mf_evaluate_fallback(&ring, 1u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_ALLOW);
 
     /* Audit-only downgrades DENY -> AUDIT_LOG */
     ring.metrics.active_mode = SENTINEL_MF_MODE_AUDIT_ONLY;
-    assert(sentinel_mf_evaluate_fallback(&ring, 1u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_AUDIT_LOG);
+    TEST_CHECK(sentinel_mf_evaluate_fallback(&ring, 1u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_AUDIT_LOG);
 
     /* Controlled-enforce honors cached deny within TTL, falls back on timeout/disconnect */
     ring.metrics.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
-    assert(sentinel_mf_evaluate_fallback(&ring, 1u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS);
-    assert(sentinel_mf_evaluate_fallback(&ring, 1u, 1u, &deny_decision, 100u) == SENTINEL_MF_ACTION_AUDIT_LOG);
-    assert(sentinel_mf_evaluate_fallback(&ring, 0u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_AUDIT_LOG);
-    assert(ring.metrics.timeout_fallbacks == 2u);
+    TEST_CHECK(sentinel_mf_evaluate_fallback(&ring, 1u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS);
+    TEST_CHECK(sentinel_mf_evaluate_fallback(&ring, 1u, 1u, &deny_decision, 100u) == SENTINEL_MF_ACTION_AUDIT_LOG);
+    TEST_CHECK(sentinel_mf_evaluate_fallback(&ring, 0u, 0u, &deny_decision, 100u) == SENTINEL_MF_ACTION_AUDIT_LOG);
+    TEST_CHECK(ring.metrics.timeout_fallbacks == 2u);
 }
 
 int main(void) {

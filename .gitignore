@@ -204,6 +204,8 @@ assets/preview/
 # Native Windows Service & Kernel Minifilter build artifacts and secrets
 native/**/build/
 native/**/out/
+native/**/packages/
+packages/
 native/**/x64/
 native/**/ARM64/
 *.sys

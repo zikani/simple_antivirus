@@ -1,8 +1,17 @@
 #include "sentinel_service.h"
 
-#include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#define TEST_CHECK(cond)                                                     \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            fprintf(stderr, "Assertion failed at %s:%d: %s\n",               \
+                    __FILE__, __LINE__, #cond);                              \
+            exit(1);                                                         \
+        }                                                                    \
+    } while (0)
 
 static SentinelIpcMessage make_valid_file_event(const char* req_id, const char* path) {
     SentinelIpcMessage msg;
@@ -29,7 +38,7 @@ static SentinelIpcMessage make_valid_file_event(const char* req_id, const char* 
 static void fill_utf16_ascii(SentinelDriverRecordWire* rec, const char* ascii_path) {
     size_t i;
     size_t len = strlen(ascii_path);
-    assert(len < SENTINEL_DRV_MAX_PATH_CHARS);
+    TEST_CHECK(len < SENTINEL_DRV_MAX_PATH_CHARS);
     for (i = 0u; i < len; ++i) {
         rec->path_utf16[i] = (uint16_t)(unsigned char)ascii_path[i];
     }
@@ -41,29 +50,29 @@ static void test_protocol_validation_rejects_bad_messages(void) {
     SentinelIpcMessage bad;
 
     bad = make_valid_file_event("req-1", "C:\\temp\\test.txt");
-    assert(sentinel_validate_message(&bad) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_OK);
 
     bad.header.protocol_version = 99u;
-    assert(sentinel_validate_message(&bad) == SENTINEL_STATUS_INVALID_VERSION);
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_INVALID_VERSION);
 
     bad = make_valid_file_event("req-2", "C:\\temp\\test.txt");
     bad.header.payload_length = SENTINEL_MAX_PAYLOAD_BYTES + 1u;
-    assert(sentinel_validate_message(&bad) == SENTINEL_STATUS_INVALID_LENGTH);
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_INVALID_LENGTH);
 
     bad = make_valid_file_event("req-3", "C:\\temp\\test.txt");
     bad.header.message_type = 999u;
-    assert(sentinel_validate_message(&bad) == SENTINEL_STATUS_INVALID_TYPE);
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_INVALID_TYPE);
 
     bad = make_valid_file_event("req-4", "C:\\temp\\test.txt");
     bad.header.magic = 0xDEADBEEFu;
-    assert(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
 
     bad = make_valid_file_event("req-5", "C:\\temp\\test.txt");
     memset(bad.file_identity.path, 'A', sizeof(bad.file_identity.path));
-    assert(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
 
     bad = make_valid_file_event("req$bad", "C:\\temp\\test.txt");
-    assert(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
 }
 
 static void test_driver_record_protocol_validation_and_ingestion(void) {
@@ -73,7 +82,7 @@ static void test_driver_record_protocol_validation_and_ingestion(void) {
     SentinelServiceHealth health;
 
     sentinel_svc_init(&ctx);
-    assert(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
 
     memset(&rec, 0, sizeof(rec));
     rec.magic = SENTINEL_PROTO_MAGIC;
@@ -86,31 +95,31 @@ static void test_driver_record_protocol_validation_and_ingestion(void) {
     rec.process_id = 4242u;
     fill_utf16_ascii(&rec, "C:\\Users\\Public\\sample.bin");
 
-    assert(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_OK);
-    assert(sentinel_svc_pop_event(&ctx, &out_msg) == SENTINEL_STATUS_OK);
-    assert(out_msg.header.message_type == SENTINEL_MSG_FILE_EVENT);
-    assert((out_msg.header.flags & SENTINEL_FLAG_MODIFIED) != 0u);
-    assert(strcmp(out_msg.file_identity.path, "C:\\Users\\Public\\sample.bin") == 0);
+    TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_svc_pop_event(&ctx, &out_msg) == SENTINEL_STATUS_OK);
+    TEST_CHECK(out_msg.header.message_type == SENTINEL_MSG_FILE_EVENT);
+    TEST_CHECK((out_msg.header.flags & SENTINEL_FLAG_MODIFIED) != 0u);
+    TEST_CHECK(strcmp(out_msg.file_identity.path, "C:\\Users\\Public\\sample.bin") == 0);
 
     /* Reject wrong size */
-    assert(sentinel_svc_ingest_driver_record(&ctx, &rec, 16u) == SENTINEL_STATUS_INVALID_LENGTH);
+    TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, 16u) == SENTINEL_STATUS_INVALID_LENGTH);
 
     /* Reject bad version */
     rec.protocol_version = 7u;
-    assert(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_VERSION);
+    TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_VERSION);
 
     /* Reject invalid operation */
     rec.protocol_version = SENTINEL_PROTO_VERSION;
     rec.operation = 99u;
-    assert(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_TYPE);
+    TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_TYPE);
 
     /* Reject zero-length / overflowing path_chars */
     rec.operation = SENTINEL_DRV_OP_CREATE;
     rec.path_chars = 0u;
-    assert(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_LENGTH);
+    TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_LENGTH);
 
     health = sentinel_svc_get_health(&ctx);
-    assert(health.rejected_messages == 4u);
+    TEST_CHECK(health.rejected_messages == 4u);
 }
 
 static void test_rpc_request_dispatch_and_auth(void) {
@@ -132,15 +141,15 @@ static void test_rpc_request_dispatch_and_auth(void) {
     req.header.timestamp_utc_ns = 100u;
     snprintf(req.header.request_id, sizeof(req.header.request_id), "rpc-1");
     snprintf(req.header.correlation_id, sizeof(req.header.correlation_id), "rpc-1");
-    assert(sentinel_svc_handle_rpc_request(&ctx, &req, 0u, &reply) == SENTINEL_STATUS_UNAUTHORIZED_CLIENT);
-    assert(reply.header.message_type == SENTINEL_MSG_ERROR);
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 0u, &reply) == SENTINEL_STATUS_UNAUTHORIZED_CLIENT);
+    TEST_CHECK(reply.header.message_type == SENTINEL_MSG_ERROR);
 
     /* Authorized HEALTH_QUERY */
-    assert(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
-    assert(reply.header.message_type == SENTINEL_MSG_HEALTH_REPORT);
-    assert(reply.header.payload_length == sizeof(SentinelServiceHealth));
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    TEST_CHECK(reply.header.message_type == SENTINEL_MSG_HEALTH_REPORT);
+    TEST_CHECK(reply.header.payload_length == sizeof(SentinelServiceHealth));
     memcpy(&polled_health, reply.payload, sizeof(polled_health));
-    assert(polled_health.queue_depth == 1u);
+    TEST_CHECK(polled_health.queue_depth == 1u);
 
     /* Authorized POLICY_SNAPSHOT_PUSH */
     snap.protocol_version = SENTINEL_PROTO_VERSION;
@@ -160,8 +169,8 @@ static void test_rpc_request_dispatch_and_auth(void) {
     snprintf(req.header.request_id, sizeof(req.header.request_id), "rpc-2");
     snprintf(req.header.correlation_id, sizeof(req.header.correlation_id), "rpc-2");
     memcpy(req.payload, &snap, sizeof(snap));
-    assert(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
-    assert(reply.header.message_type == SENTINEL_MSG_ACK);
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    TEST_CHECK(reply.header.message_type == SENTINEL_MSG_ACK);
 
     /* Authorized EVENT_POLL */
     memset(&req, 0, sizeof(req));
@@ -171,13 +180,13 @@ static void test_rpc_request_dispatch_and_auth(void) {
     req.header.timestamp_utc_ns = 102u;
     snprintf(req.header.request_id, sizeof(req.header.request_id), "rpc-3");
     snprintf(req.header.correlation_id, sizeof(req.header.correlation_id), "rpc-3");
-    assert(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
-    assert(reply.header.message_type == SENTINEL_MSG_MOCK_EVENT);
-    assert(strcmp(reply.file_identity.path, "/tmp/eicar.com") == 0);
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    TEST_CHECK(reply.header.message_type == SENTINEL_MSG_MOCK_EVENT);
+    TEST_CHECK(strcmp(reply.file_identity.path, "/tmp/eicar.com") == 0);
 
     /* Second poll returns EVENT_EMPTY */
-    assert(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
-    assert(reply.header.message_type == SENTINEL_MSG_EVENT_EMPTY);
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    TEST_CHECK(reply.header.message_type == SENTINEL_MSG_EVENT_EMPTY);
 }
 
 static void test_service_queue_overflow_auth_and_disconnects(void) {
@@ -188,39 +197,40 @@ static void test_service_queue_overflow_auth_and_disconnects(void) {
     uint32_t i;
 
     sentinel_svc_init(&ctx);
-    assert(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
 
     msg = make_valid_file_event("unauth-1", "C:\\temp\\a.txt");
-    assert(sentinel_svc_submit_message(&ctx, &msg, 0u) == SENTINEL_STATUS_UNAUTHORIZED_CLIENT);
+    TEST_CHECK(sentinel_svc_submit_message(&ctx, &msg, 0u) == SENTINEL_STATUS_UNAUTHORIZED_CLIENT);
 
     for (i = 0u; i < SENTINEL_SVC_MAX_QUEUE; ++i) {
         char req_buf[32];
         snprintf(req_buf, sizeof(req_buf), "req-%u", i);
         msg = make_valid_file_event(req_buf, "C:\\temp\\batch.bin");
-        assert(sentinel_svc_submit_message(&ctx, &msg, 1u) == SENTINEL_STATUS_OK);
+        TEST_CHECK(sentinel_svc_submit_message(&ctx, &msg, 1u) == SENTINEL_STATUS_OK);
     }
 
     msg = make_valid_file_event("overflow-1", "C:\\temp\\batch.bin");
-    assert(sentinel_svc_submit_message(&ctx, &msg, 1u) == SENTINEL_STATUS_QUEUE_OVERFLOW);
+    TEST_CHECK(sentinel_svc_submit_message(&ctx, &msg, 1u) == SENTINEL_STATUS_QUEUE_OVERFLOW);
 
     health = sentinel_svc_get_health(&ctx);
-    assert(health.queue_depth == SENTINEL_SVC_MAX_QUEUE);
-    assert(health.overflow_drops == 1u);
-    assert(health.rejected_messages == 1u);
+    TEST_CHECK(health.queue_depth == SENTINEL_SVC_MAX_QUEUE);
+    TEST_CHECK(health.overflow_drops == 1u);
+    TEST_CHECK(health.rejected_messages == 1u);
 
-    assert(sentinel_svc_pop_event(&ctx, &popped) == SENTINEL_STATUS_OK);
-    assert(sentinel_svc_emit_mock_event(&ctx, "C:\\temp\\eicar.txt", SENTINEL_FLAG_MODIFIED, 68u, 42u) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_svc_pop_event(&ctx, &popped) == SENTINEL_STATUS_OK);
+    TEST_CHECK(popped.header.message_type == SENTINEL_MSG_FILE_EVENT);
+    TEST_CHECK(sentinel_svc_emit_mock_event(&ctx, "C:\\temp\\eicar.txt", SENTINEL_FLAG_MODIFIED, 68u, 42u) == SENTINEL_STATUS_OK);
 
     sentinel_svc_set_driver_connected(&ctx, 1u);
     sentinel_svc_set_driver_connected(&ctx, 0u);
     sentinel_svc_set_engine_connected(&ctx, 1u);
     sentinel_svc_set_engine_connected(&ctx, 0u);
     health = sentinel_svc_get_health(&ctx);
-    assert(health.disconnect_count == 2u);
+    TEST_CHECK(health.disconnect_count == 2u);
 
     sentinel_svc_stop(&ctx);
     health = sentinel_svc_get_health(&ctx);
-    assert(health.service_running == 0u);
+    TEST_CHECK(health.service_running == 0u);
 }
 
 static void test_policy_snapshot_monotonic_and_deadline_bounds(void) {
@@ -237,18 +247,18 @@ static void test_policy_snapshot_monotonic_and_deadline_bounds(void) {
     snap.timeout_fallback = SENTINEL_FALLBACK_ALLOW_AND_LOG;
     snap.cache_ttl_seconds = 120u;
     snap.enforce_known_malicious_only = 1u;
-    assert(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_OK);
 
     snap.policy_version = 1u;
-    assert(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_POLICY_REJECTED);
+    TEST_CHECK(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_POLICY_REJECTED);
 
     snap.policy_version = 3u;
     snap.decision_deadline_ms = 5000u;
-    assert(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_POLICY_REJECTED);
+    TEST_CHECK(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_POLICY_REJECTED);
 
     snap.decision_deadline_ms = 100u;
     snap.enforce_known_malicious_only = 0u;
-    assert(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_POLICY_REJECTED);
+    TEST_CHECK(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_POLICY_REJECTED);
 }
 
 int main(void) {

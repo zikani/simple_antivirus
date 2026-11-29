@@ -1139,6 +1139,65 @@ class NativeServiceTransport:
         return reply.status_code, health
 
 
+def _configure_kernel32(kernel32: Any) -> Any:
+    """Attach explicit 64-bit-safe Win32 API ctypes signatures to kernel32 functions."""
+    if getattr(kernel32, "_sentinel_configured", False):
+        return kernel32
+
+    lpdword = ctypes.POINTER(ctypes.c_uint32)
+
+    if hasattr(kernel32, "CreateFileW"):
+        kernel32.CreateFileW.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+        ]
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+
+    if hasattr(kernel32, "SetNamedPipeHandleState"):
+        kernel32.SetNamedPipeHandleState.argtypes = [
+            ctypes.c_void_p,
+            lpdword,
+            lpdword,
+            lpdword,
+        ]
+        kernel32.SetNamedPipeHandleState.restype = ctypes.c_int32
+
+    if hasattr(kernel32, "WriteFile"):
+        kernel32.WriteFile.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            lpdword,
+            ctypes.c_void_p,
+        ]
+        kernel32.WriteFile.restype = ctypes.c_int32
+
+    if hasattr(kernel32, "ReadFile"):
+        kernel32.ReadFile.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            lpdword,
+            ctypes.c_void_p,
+        ]
+        kernel32.ReadFile.restype = ctypes.c_int32
+
+    if hasattr(kernel32, "CloseHandle"):
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int32
+
+    try:
+        setattr(kernel32, "_sentinel_configured", True)
+    except AttributeError:
+        pass
+    return kernel32
+
+
 class Win32NamedPipeTransport(NativeServiceTransport):
     """Real Win32 Named Pipe client speaking SentinelIpcMessage binary structs to \\\\.\\pipe\\SentinelCoreIPC."""
 
@@ -1148,18 +1207,33 @@ class Win32NamedPipeTransport(NativeServiceTransport):
     _PIPE_READMODE_MESSAGE = 0x00000002
     _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
-    def __init__(self, pipe_name: str = r"\\.\pipe\SentinelCoreIPC") -> None:
+    def __init__(
+        self,
+        pipe_name: str = r"\\.\pipe\SentinelCoreIPC",
+        *,
+        kernel32: Any = None,
+    ) -> None:
         self.pipe_name = pipe_name
         self._lock = threading.Lock()
         self._handle: Any = None
+        self._custom_kernel32 = kernel32
+        if kernel32 is not None:
+            _configure_kernel32(kernel32)
+
+    def _get_kernel32(self) -> Any:
+        if self._custom_kernel32 is not None:
+            return _configure_kernel32(self._custom_kernel32)
+        if sys.platform != "win32":
+            return None
+        return _configure_kernel32(ctypes.windll.kernel32)
 
     def connect(self) -> bool:
-        if sys.platform != "win32":
+        kernel32 = self._get_kernel32()
+        if kernel32 is None:
             return False
         with self._lock:
             if self._handle is not None:
                 return True
-            kernel32 = ctypes.windll.kernel32
             handle = kernel32.CreateFileW(
                 self.pipe_name,
                 self._GENERIC_READ | self._GENERIC_WRITE,
@@ -1169,7 +1243,7 @@ class Win32NamedPipeTransport(NativeServiceTransport):
                 0,
                 None,
             )
-            if handle == self._INVALID_HANDLE_VALUE or handle == 0:
+            if handle is None or handle == 0 or handle == self._INVALID_HANDLE_VALUE:
                 return False
             mode = ctypes.c_uint32(self._PIPE_READMODE_MESSAGE)
             kernel32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None)
@@ -1177,13 +1251,15 @@ class Win32NamedPipeTransport(NativeServiceTransport):
             return True
 
     def close(self) -> None:
+        kernel32 = self._get_kernel32()
         with self._lock:
-            if self._handle is not None and sys.platform == "win32":
-                ctypes.windll.kernel32.CloseHandle(self._handle)
+            if self._handle is not None and kernel32 is not None:
+                kernel32.CloseHandle(self._handle)
             self._handle = None
 
     def exchange(self, raw_request: bytes) -> bytes:
-        if sys.platform != "win32":
+        kernel32 = self._get_kernel32()
+        if kernel32 is None:
             raise ProtocolValidationError(
                 StatusCode.DISCONNECTED, "Win32 Named Pipe requires Windows"
             )
@@ -1192,12 +1268,16 @@ class Win32NamedPipeTransport(NativeServiceTransport):
                 StatusCode.DISCONNECTED, f"Cannot connect to pipe {self.pipe_name}"
             )
         with self._lock:
-            kernel32 = ctypes.windll.kernel32
             written = ctypes.c_uint32(0)
             req_buf = (ctypes.c_uint8 * len(raw_request)).from_buffer_copy(raw_request)
             if not kernel32.WriteFile(
-                self._handle, req_buf, len(raw_request), ctypes.byref(written), None
+                self._handle,
+                req_buf,
+                len(raw_request),
+                ctypes.byref(written),
+                None,
             ) or written.value != len(raw_request):
+                kernel32.CloseHandle(self._handle)
                 self._handle = None
                 raise ProtocolValidationError(StatusCode.DISCONNECTED, "Pipe write failed")
 
@@ -1214,6 +1294,7 @@ class Win32NamedPipeTransport(NativeServiceTransport):
                     None,
                 )
                 if not ok or chunk_read.value == 0:
+                    kernel32.CloseHandle(self._handle)
                     self._handle = None
                     raise ProtocolValidationError(StatusCode.DISCONNECTED, "Pipe read failed")
                 read_total += chunk_read.value

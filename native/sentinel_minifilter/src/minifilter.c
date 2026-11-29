@@ -23,12 +23,16 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
     PFLT_PORT ServerPort;
     PFLT_PORT ClientPort;
     FAST_MUTEX RingLock;
+    KEVENT WakeEvent;
+    KEVENT StopEvent;
+    PVOID WorkerThread;
     SentinelMfRingBuffer Ring;
 } SENTINEL_FILTER_GLOBALS;
 
 static SENTINEL_FILTER_GLOBALS g_SentinelGlobals;
 
 DRIVER_INITIALIZE DriverEntry;
+KSTART_ROUTINE SentinelTelemetryWorkerThread;
 NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags);
 NTSTATUS SentinelInstanceSetup(
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
@@ -78,6 +82,7 @@ static VOID SentinelRecordMetadataEvent(
     NTSTATUS status;
     LARGE_INTEGER now;
     ULONG copyChars = 0;
+    int pushed = 0;
 
     if (KeGetCurrentIrql() > APC_LEVEL) {
         return;
@@ -128,33 +133,98 @@ static VOID SentinelRecordMetadataEvent(
     }
     record->path_chars = (uint16_t)copyChars;
 
+    /* IRP callback only enqueues into bounded non-paged ring buffer; never blocks on IPC. */
     ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
-    (void)sentinel_mf_ring_push(&g_SentinelGlobals.Ring, record);
+    pushed = sentinel_mf_ring_push(&g_SentinelGlobals.Ring, record);
     ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
 
-    /* Non-blocking / bounded deadline telemetry push when service port is connected. */
-    if (g_SentinelGlobals.ClientPort != NULL) {
-        LARGE_INTEGER timeout;
-        ULONG replyLen = 0;
-        timeout.QuadPart = -10000LL * (LONGLONG)g_SentinelGlobals.Ring.metrics.decision_deadline_ms;
-        status = FltSendMessage(
-            g_SentinelGlobals.Filter,
-            &g_SentinelGlobals.ClientPort,
-            record,
-            sizeof(*record),
+    ExFreePoolWithTag(record, SENTINEL_MF_POOL_TAG);
+    FltReleaseFileNameInformation(nameInfo);
+
+    if (pushed != 0) {
+        KeSetEvent(&g_SentinelGlobals.WakeEvent, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+VOID SentinelTelemetryWorkerThread(_In_ PVOID StartContext) {
+    PVOID waitObjects[2];
+    SentinelMfEventRecord* record = NULL;
+    UNREFERENCED_PARAMETER(StartContext);
+
+    waitObjects[0] = &g_SentinelGlobals.StopEvent;
+    waitObjects[1] = &g_SentinelGlobals.WakeEvent;
+
+    record = (SentinelMfEventRecord*)ExAllocatePool2(
+        POOL_FLAG_NON_PAGED,
+        sizeof(SentinelMfEventRecord),
+        SENTINEL_MF_POOL_TAG
+    );
+    if (record == NULL) {
+        PsTerminateSystemThread(STATUS_INSUFFICIENT_RESOURCES);
+        return;
+    }
+
+    for (;;) {
+        NTSTATUS waitStatus = KeWaitForMultipleObjects(
+            2,
+            waitObjects,
+            WaitAny,
+            Executive,
+            KernelMode,
+            FALSE,
             NULL,
-            &replyLen,
-            &timeout
+            NULL
         );
-        if (!NT_SUCCESS(status)) {
+        if (waitStatus == STATUS_WAIT_0) {
+            break;
+        }
+
+        for (;;) {
+            int hasRecord = 0;
+            uint32_t deadlineMs = 75u;
+            LARGE_INTEGER timeout;
+            ULONG replyLen = 0;
+            NTSTATUS sendStatus;
+
+            if (KeReadStateEvent(&g_SentinelGlobals.StopEvent) != 0) {
+                break;
+            }
+
+            if (g_SentinelGlobals.ClientPort == NULL || g_SentinelGlobals.Filter == NULL) {
+                break;
+            }
+
             ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
-            g_SentinelGlobals.Ring.metrics.port_send_failures += 1u;
+            hasRecord = sentinel_mf_ring_pop(&g_SentinelGlobals.Ring, record);
+            if (g_SentinelGlobals.Ring.metrics.decision_deadline_ms > 0u) {
+                deadlineMs = g_SentinelGlobals.Ring.metrics.decision_deadline_ms;
+            }
             ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+
+            if (hasRecord == 0) {
+                break;
+            }
+
+            timeout.QuadPart = -10000LL * (LONGLONG)deadlineMs;
+            sendStatus = FltSendMessage(
+                g_SentinelGlobals.Filter,
+                &g_SentinelGlobals.ClientPort,
+                record,
+                sizeof(*record),
+                NULL,
+                &replyLen,
+                &timeout
+            );
+            if (!NT_SUCCESS(sendStatus)) {
+                ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+                g_SentinelGlobals.Ring.metrics.port_send_failures += 1u;
+                ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+            }
         }
     }
 
     ExFreePoolWithTag(record, SENTINEL_MF_POOL_TAG);
-    FltReleaseFileNameInformation(nameInfo);
+    PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
 FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
@@ -253,6 +323,7 @@ NTSTATUS SentinelPortConnect(
     UNREFERENCED_PARAMETER(SizeOfContext);
     *ConnectionPortCookie = NULL;
     g_SentinelGlobals.ClientPort = ClientPort;
+    KeSetEvent(&g_SentinelGlobals.WakeEvent, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;
 }
 
@@ -269,6 +340,18 @@ NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
     if (g_SentinelGlobals.ServerPort != NULL) {
         FltCloseCommunicationPort(g_SentinelGlobals.ServerPort);
         g_SentinelGlobals.ServerPort = NULL;
+    }
+    KeSetEvent(&g_SentinelGlobals.StopEvent, IO_NO_INCREMENT, FALSE);
+    if (g_SentinelGlobals.WorkerThread != NULL) {
+        KeWaitForSingleObject(
+            g_SentinelGlobals.WorkerThread,
+            Executive,
+            KernelMode,
+            FALSE,
+            NULL
+        );
+        ObDereferenceObject(g_SentinelGlobals.WorkerThread);
+        g_SentinelGlobals.WorkerThread = NULL;
     }
     if (g_SentinelGlobals.Filter != NULL) {
         FltUnregisterFilter(g_SentinelGlobals.Filter);
@@ -307,12 +390,16 @@ NTSTATUS DriverEntry(
     NTSTATUS status;
     PSECURITY_DESCRIPTOR sd = NULL;
     OBJECT_ATTRIBUTES oa;
+    OBJECT_ATTRIBUTES threadOa;
     UNICODE_STRING portName;
+    HANDLE threadHandle = NULL;
 
     UNREFERENCED_PARAMETER(RegistryPath);
 
     RtlZeroMemory(&g_SentinelGlobals, sizeof(g_SentinelGlobals));
     ExInitializeFastMutex(&g_SentinelGlobals.RingLock);
+    KeInitializeEvent(&g_SentinelGlobals.WakeEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&g_SentinelGlobals.StopEvent, NotificationEvent, FALSE);
     sentinel_mf_ring_init(&g_SentinelGlobals.Ring);
 
     status = FltRegisterFilter(DriverObject, &g_FilterRegistration, &g_SentinelGlobals.Filter);
@@ -343,6 +430,35 @@ NTSTATUS DriverEntry(
         FltFreeSecurityDescriptor(sd);
     }
 
+    if (!NT_SUCCESS(status)) {
+        SentinelUnload(0);
+        return status;
+    }
+
+    InitializeObjectAttributes(&threadOa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    status = PsCreateSystemThread(
+        &threadHandle,
+        THREAD_ALL_ACCESS,
+        &threadOa,
+        NULL,
+        NULL,
+        SentinelTelemetryWorkerThread,
+        NULL
+    );
+    if (!NT_SUCCESS(status)) {
+        SentinelUnload(0);
+        return status;
+    }
+
+    status = ObReferenceObjectByHandle(
+        threadHandle,
+        THREAD_ALL_ACCESS,
+        *PsThreadType,
+        KernelMode,
+        &g_SentinelGlobals.WorkerThread,
+        NULL
+    );
+    ZwClose(threadHandle);
     if (!NT_SUCCESS(status)) {
         SentinelUnload(0);
         return status;

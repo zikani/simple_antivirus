@@ -91,6 +91,22 @@ def test_protocol_schemas_and_kernel_docs_present() -> None:
     assert "src\\minifilter.c" in xml_text
     assert root.tag.endswith("Project")
 
+    packages_cfg = ROOT / "native/sentinel_minifilter/packages.config"
+    assert packages_cfg.exists()
+    pkg_xml = ET.fromstring(packages_cfg.read_text(encoding="utf-8"))
+    pkg_ids = {el.attrib.get("id") for el in pkg_xml.findall("package")}
+    assert "Microsoft.Windows.WDK.x64" in pkg_ids
+    assert "Microsoft.Windows.SDK.CPP.x64" in pkg_ids
+
+    mf_src = (ROOT / "native/sentinel_minifilter/src/minifilter.c").read_text(encoding="utf-8")
+    assert "PsCreateSystemThread" in mf_src
+    assert "SentinelTelemetryWorkerThread" in mf_src
+    # FltSendMessage must run on the dedicated kernel worker thread, never inside IRP metadata capture
+    record_fn_section = mf_src.split("SentinelRecordMetadataEvent", 1)[1].split(
+        "SentinelTelemetryWorkerThread", 1
+    )[0]
+    assert "FltSendMessage" not in record_fn_section
+
     svc_main_src = (ROOT / "native/sentinel_service/src/win_service_main.c").read_text(
         encoding="utf-8"
     )
@@ -117,6 +133,119 @@ def test_binary_protocol_codec_roundtrip() -> None:
 
     drv = BinaryProtocolCodec.pack_driver_record(r"C:\Temp\sample.exe", file_size_bytes=512)
     assert len(drv) == BinaryProtocolCodec.DRIVER_RECORD_SIZE
+
+
+def test_win32_named_pipe_transport_64bit_signatures_and_recovery() -> None:
+    import ctypes
+    from sentinel.engine.integrations.windows_service import (
+        BinaryProtocolCodec,
+        Win32NamedPipeTransport,
+    )
+
+    class _FakeFunc:
+        def __init__(self, impl):
+            self.argtypes = None
+            self.restype = None
+            self._impl = impl
+
+        def __call__(self, *args):
+            return self._impl(*args)
+
+    high_64bit_handle = 0x1_0000_0008
+    reply_msg = ProtocolValidator.validate_message(
+        _make_sample_message(message_type=MessageType.ACK.value, payload={})
+    )
+    reply_bytes = BinaryProtocolCodec.encode_ipc_message(reply_msg)
+
+    class _FakeKernel32:
+        def __init__(self) -> None:
+            self.closed_handles: list[int] = []
+            self.connect_calls = 0
+            self.fail_next_write = False
+            self.fail_next_read = False
+            self.written_frames: list[bytes] = []
+
+            self.CreateFileW = _FakeFunc(self._create_file_w)
+            self.SetNamedPipeHandleState = _FakeFunc(self._set_pipe_state)
+            self.WriteFile = _FakeFunc(self._write_file)
+            self.ReadFile = _FakeFunc(self._read_file)
+            self.CloseHandle = _FakeFunc(self._close_handle)
+
+        def _create_file_w(self, name, access, share, sec, disp, flags, tmpl):
+            self.connect_calls += 1
+            assert name == r"\\.\pipe\SentinelCoreIPC"
+            return high_64bit_handle
+
+        def _set_pipe_state(self, handle, mode_ptr, max_coll, collect_timeout):
+            assert handle == high_64bit_handle
+            return 1
+
+        def _write_file(self, handle, buf, size, written_ptr, overlapped):
+            assert handle == high_64bit_handle
+            if self.fail_next_write:
+                return 0
+            self.written_frames.append(bytes((ctypes.c_uint8 * size).from_address(ctypes.addressof(buf))))
+            ctypes.cast(written_ptr, ctypes.POINTER(ctypes.c_uint32))[0] = size
+            return 1
+
+        def _read_file(self, handle, buf_ref, size, read_ptr, overlapped):
+            assert handle == high_64bit_handle
+            if self.fail_next_read:
+                return 0
+            dst_addr = ctypes.addressof(buf_ref._obj) if hasattr(buf_ref, "_obj") else ctypes.cast(buf_ref, ctypes.c_void_p).value
+            chunk = reply_bytes[:size]
+            ctypes.memmove(dst_addr, chunk, len(chunk))
+            ctypes.cast(read_ptr, ctypes.POINTER(ctypes.c_uint32))[0] = len(chunk)
+            return 1
+
+        def _close_handle(self, handle):
+            self.closed_handles.append(handle)
+            return 1
+
+    fake = _FakeKernel32()
+    transport = Win32NamedPipeTransport(kernel32=fake)
+
+    assert fake.CreateFileW.restype is ctypes.c_void_p
+    assert fake.CreateFileW.argtypes == [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    assert fake.WriteFile.restype is ctypes.c_int32
+    assert fake.ReadFile.restype is ctypes.c_int32
+    assert fake.CloseHandle.restype is ctypes.c_int32
+    assert fake.SetNamedPipeHandleState.restype is ctypes.c_int32
+
+    assert transport.connect() is True
+    assert transport._handle == high_64bit_handle
+
+    req = ProtocolValidator.validate_message(_make_sample_message())
+    assert transport.submit_message(req) == StatusCode.OK
+    assert len(fake.written_frames) == 1
+
+    # Write failure closes handle and forces clean reconnect on next call
+    fake.fail_next_write = True
+    with pytest.raises(ProtocolValidationError) as exc_write:
+        transport.submit_message(req)
+    assert exc_write.value.status_code == StatusCode.DISCONNECTED
+    assert fake.closed_handles == [high_64bit_handle]
+
+    fake.fail_next_write = False
+    assert transport.submit_message(req) == StatusCode.OK
+    assert fake.connect_calls == 2
+
+    # Read failure closes handle cleanly as well
+    fake.fail_next_read = True
+    with pytest.raises(ProtocolValidationError) as exc_read:
+        transport.submit_message(req)
+    assert exc_read.value.status_code == StatusCode.DISCONNECTED
+    assert fake.closed_handles == [high_64bit_handle, high_64bit_handle]
+
+    transport.close()
 
 
 def test_protocol_validator_rejects_malformed_and_oversized_messages() -> None:
@@ -255,6 +384,31 @@ def test_policy_snapshot_anti_rollback_bounds_and_modes() -> None:
 
 
 def test_native_c_service_and_minifilter_contract_suite_compiles_and_passes() -> None:
+    import sys
+
+    if sys.platform == "win32":
+        cmake = shutil.which("cmake")
+        ctest = shutil.which("ctest")
+        if cmake is None or ctest is None:
+            pytest.skip("cmake/ctest not installed in Windows test environment")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            for name, src_dir in (
+                ("svc", ROOT / "native/sentinel_service"),
+                ("mf", ROOT / "native/sentinel_minifilter"),
+            ):
+                build_dir = tmp_dir / f"build_{name}"
+                subprocess.run([cmake, "-S", str(src_dir), "-B", str(build_dir)], check=True)
+                subprocess.run(
+                    [cmake, "--build", str(build_dir), "--config", "Release"], check=True
+                )
+                subprocess.run(
+                    [ctest, "--test-dir", str(build_dir), "--output-on-failure", "-C", "Release"],
+                    check=True,
+                )
+        return
+
     gcc = shutil.which("gcc")
     if gcc is None:
         pytest.skip("gcc not installed in test environment")

@@ -86,6 +86,99 @@ jobs:
           cmake --build build_mf --config Release
           ctest --test-dir build_mf --output-on-failure -C Release
 
+  wdk-driver-build:
+    name: Windows Kernel Minifilter WDK Build (.sys)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup NuGet CLI
+        uses: NuGet/setup-nuget@v2
+
+      - name: Setup MSBuild (x64)
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: x64
+
+      - name: Restore WDK & Windows SDK NuGet packages
+        run: nuget restore native/sentinel_minifilter/packages.config -PackagesDirectory native/sentinel_minifilter/packages
+
+      - name: Ensure WindowsKernelModeDriver10.0 toolset integration is available
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -property installationPath
+          $toolset = Join-Path $vsPath "MSBuild\Microsoft\VC\v170\Platforms\x64\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props"
+          if (-not (Test-Path $toolset)) {
+            Write-Host "Installing WDK Visual Studio integration..."
+            winget install --id Microsoft.WDK.10 --silent --accept-package-agreements --accept-source-agreements
+            $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix" -Recurse -Filter "WDK.vsix" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($vsix) {
+              $vsixInstaller = Join-Path $vsPath "Common7\IDE\VSIXInstaller.exe"
+              if (Test-Path $vsixInstaller) {
+                & $vsixInstaller /quiet /admin $vsix.FullName | Out-Null
+              }
+            }
+          }
+
+      - name: Build sentinel_minifilter.sys (Release x64)
+        run: |
+          msbuild native/sentinel_minifilter/sentinel_minifilter.vcxproj `
+            /m `
+            /p:Configuration=Release `
+            /p:Platform=x64 `
+            /p:SpectreMitigation=false
+
+      - name: Validate sentinel_minifilter.sys PE image & INF package template
+        shell: pwsh
+        run: |
+          $sysPath = "native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.sys"
+          if (-not (Test-Path $sysPath)) {
+            throw "Expected driver binary not produced: $sysPath"
+          }
+          python - <<'EOF'
+          import struct
+          from pathlib import Path
+
+          sys_path = Path("native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.sys")
+          data = sys_path.read_bytes()
+          assert len(data) > 4096, f"Driver binary unexpectedly small: {len(data)} bytes"
+          assert data[:2] == b"MZ", "Invalid DOS MZ header"
+          pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+          assert data[pe_off:pe_off + 4] == b"PE\x00\x00", "Invalid PE signature"
+          machine = struct.unpack_from("<H", data, pe_off + 4)[0]
+          assert machine == 0x8664, f"Expected AMD64 machine 0x8664, got {machine:#x}"
+          opt_magic = struct.unpack_from("<H", data, pe_off + 24)[0]
+          assert opt_magic == 0x20B, f"Expected PE32+ optional header, got {opt_magic:#x}"
+          subsystem = struct.unpack_from("<H", data, pe_off + 24 + 68)[0]
+          assert subsystem == 1, f"Expected IMAGE_SUBSYSTEM_NATIVE (1), got {subsystem}"
+          print(f"Validated {sys_path} ({len(data)} bytes, AMD64 PE32+, Subsystem=NATIVE)")
+
+          inf_text = Path("native/sentinel_minifilter/package/sentinel_minifilter.inf.in").read_text(encoding="utf-8")
+          for marker in (
+              "[Version]",
+              "[DefaultInstall.NTamd64]",
+              "[MiniFilter.Service]",
+              "ServiceType      = 2",
+              "StartType        = 3",
+              "ErrorControl     = 1",
+              "FSFilter Anti-Virus",
+          ):
+              assert marker in inf_text, f"Missing INF marker: {marker}"
+          print("Validated sentinel_minifilter.inf.in package structure")
+          EOF
+
+      - name: Upload WDK driver artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-minifilter-wdk-x64
+          path: |
+            native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.sys
+            native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.pdb
+            native/sentinel_minifilter/package/sentinel_minifilter.inf.in
+          retention-days: 14
+
   test:
     name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
@@ -148,7 +241,7 @@ jobs:
 
   package-smoke:
     name: Package Verification (${{ matrix.os }})
-    needs: [lint-and-security, native-service-and-protocol, test]
+    needs: [lint-and-security, native-service-and-protocol, wdk-driver-build, test]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
