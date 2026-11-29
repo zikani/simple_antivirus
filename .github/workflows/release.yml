@@ -1,0 +1,181 @@
+name: Sentinel Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag / version label (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  verify-release:
+    name: Pre-Release Verification (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Linux runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libmagic1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-xinerama0
+
+      - name: Install dependencies & test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+          python asset_generator.py
+          python -m compileall -q main.py sentinel/
+          python -m pytest -v
+
+  build-windows:
+    name: Build Windows x64 Release
+    needs: verify-release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Generate assets
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python asset_generator.py
+
+      - name: Package Sentinel Windows x64
+        run: |
+          pyinstaller --noconfirm --clean --windowed --onefile `
+            --name Sentinel `
+            --icon assets/icons/sentinel.ico `
+            --add-data "config;config" `
+            --add-data "data;data" `
+            --add-data "assets;assets" `
+            --hidden-import yara `
+            main.py
+
+      - name: Optional Authenticode Sign (when certificate secrets configured)
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CERT_B64) -or [string]::IsNullOrWhiteSpace($env:CERT_PASS)) {
+            Write-Host "Skipping Authenticode signing: WINDOWS_CERT_PFX_B64 / WINDOWS_CERT_PASSWORD not set."
+            exit 0
+          }
+          [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:CERT_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /f cert.pfx /p $env:CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist/Sentinel.exe
+          Remove-Item cert.pfx -Force
+
+      - name: Create Windows Portable Archive
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item dist/Sentinel.exe release-assets/Sentinel-windows-x64.exe
+          Compress-Archive -Path dist/Sentinel.exe,README.md,docs -DestinationPath release-assets/Sentinel-windows-x64-portable.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-assets
+          path: release-assets/
+
+  build-linux:
+    name: Build Linux x64 Release
+    needs: verify-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Linux runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libmagic1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-xinerama0
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Generate assets
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python asset_generator.py
+
+      - name: Package Sentinel Linux x64
+        run: |
+          pyinstaller --noconfirm --clean --onefile \
+            --name sentinel \
+            --add-data "config:config" \
+            --add-data "data:data" \
+            --add-data "assets:assets" \
+            --hidden-import yara \
+            main.py
+          mkdir -p release-assets
+          tar -czf release-assets/Sentinel-linux-x64.tar.gz -C dist sentinel
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-release-assets
+          path: release-assets/
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release-assets
+          path: release-bundle
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-release-assets
+          path: release-bundle
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-bundle
+        run: sha256sum Sentinel-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Publish Release
+        uses: softprops/action-github-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          name: Sentinel ${{ inputs.version || github.ref_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(inputs.version || github.ref_name, '-') }}
+          files: release-bundle/*

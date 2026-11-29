@@ -7,9 +7,9 @@
 ![License](https://img.shields.io/badge/License-GPL--3.0-emerald)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
-**An open-source PyQt5 desktop security suite with real-time file monitoring, YARA & hash detection, quarantine management, firewall/network inspection, performance optimization, and scheduled scanning.**
+**A Windows-first, cross-platform open-source PyQt5 desktop security suite with real-time file monitoring, YARA & hash detection, quarantine management, firewall/network inspection, performance optimization, and scheduled scanning.**
 
-[Installation](#-installation) • [Documentation](#-documentation) • [Features](#-features) • [Contributing](#-contributing)
+[Installation](#-installation) • [Documentation](#-documentation) • [Features](#-features) • [Roadmap](plan.md) • [Contributing](#-contributing)
 
 </div>
 
@@ -59,20 +59,24 @@ cd sentinel-antivirus
 # Install dependencies
 pip install -r requirements.txt
 
+# Generate icon PNGs and sentinel.ico (required once after cloning)
+python asset_generator.py
+
 # Run the desktop application
 python main.py
 ```
 
-For platform-specific dependencies and headless Linux setup (`Xvfb` + `noVNC`), see the [Installation Guide](docs/INSTALLATION.md).
+For Windows-specific setup, Linux runtime libraries, and headless container display (`Xvfb` + `noVNC`), see the [Installation Guide](docs/INSTALLATION.md).
 
 ---
 
 ## Documentation
 
-- **[Installation Guide](docs/INSTALLATION.md)** — Cross-platform setup, dependencies, and troubleshooting
+- **[Production Roadmap](plan.md)** — Windows-first implementation progress, Phase 1–5 roadmap, and kernel/EDR architecture plan
+- **[Installation Guide](docs/INSTALLATION.md)** — Windows-first & Linux/macOS setup, icon generation, and troubleshooting
 - **[Architecture Documentation](docs/ARCHITECTURE.md)** — Layer design, threading, and data flow
 - **[API Documentation](docs/API.md)** — Public core services, models, and extension points
-- **[Contributing Guide](docs/CONTRIBUTING.md)** — Development setup, testing, and PR workflow
+- **[Contributing Guide](docs/CONTRIBUTING.md)** — Development setup, CI/CD pipelines, testing, and PR workflow
 
 ---
 
@@ -167,11 +171,15 @@ To verify Sentinel's detection capabilities:
 
 ---
 
-## Testing
+## Testing & CI/CD
+
+Run the full automated pytest suite (66 active unit/UI tests):
 
 ```bash
-QT_QPA_PLATFORM=offscreen pytest -v tests/test_scan_engine.py tests/test_signature_checker.py tests/test_signature_db.py tests/test_realtime.py tests/test_scheduler.py
+QT_QPA_PLATFORM=offscreen pytest -v
 ```
+
+GitHub Actions workflows in `.github/workflows/ci.yml` and `.github/workflows/release.yml` continuously run bytecode compilation, `ruff` syntax checks, `bandit` security scans, `pytest` across **Windows (`windows-latest`)** and **Linux (`ubuntu-latest`)** on Python 3.11 & 3.12, and PyInstaller binary packaging.
 
 ---
 

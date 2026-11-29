@@ -1,0 +1,183 @@
+name: Sentinel CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-security:
+    name: Compile, Lint & Security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install lint & security tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff bandit
+
+      - name: Validate JSON configs & signatures
+        run: |
+          python - <<'EOF'
+          import json
+          from pathlib import Path
+
+          for path in ("config/default_config.json", "data/signatures.json"):
+              data = json.loads(Path(path).read_text(encoding="utf-8"))
+              assert isinstance(data, dict) and len(data) > 0, f"Invalid JSON object in {path}"
+              print(f"Validated {path} ({len(data)} top-level keys)")
+          EOF
+
+      - name: Python bytecode compilation check
+        run: python -m compileall -q main.py sentinel/ tests/
+
+      - name: Ruff static & syntax checks
+        run: ruff check main.py sentinel/ --select E9,F63,F7,F82
+
+      - name: Bandit static security scan
+        run: bandit -r sentinel/ -ll -q
+
+  test:
+    name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install Linux Qt & libmagic runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libmagic1 libgl1 libglib2.0-0 libxkbcommon-x11-0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 \
+            libxcb-cursor0 libdbus-1-3
+
+      - name: Install dependencies & test tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-cov
+
+      - name: Generate Sentinel icon assets
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python asset_generator.py
+
+      - name: Run pytest suite with coverage
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pytest -v \
+            --junitxml=test-results-${{ runner.os }}-py${{ matrix.python-version }}.xml \
+            --cov=sentinel \
+            --cov-report=xml:coverage-${{ runner.os }}-py${{ matrix.python-version }}.xml \
+            --cov-report=term-missing
+
+      - name: Upload test & coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ runner.os }}-py${{ matrix.python-version }}
+          path: |
+            test-results-*.xml
+            coverage-*.xml
+          retention-days: 14
+
+  package-smoke:
+    name: Package Verification (${{ matrix.os }})
+    needs: [lint-and-security, test]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Linux Qt & libmagic runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libmagic1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-xinerama0
+
+      - name: Install runtime & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Generate icon assets
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python asset_generator.py
+
+      - name: Build Windows executable (PyInstaller)
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller --noconfirm --clean --windowed --onefile `
+            --name Sentinel `
+            --icon assets/icons/sentinel.ico `
+            --add-data "config;config" `
+            --add-data "data;data" `
+            --add-data "assets;assets" `
+            --hidden-import yara `
+            main.py
+          Test-Path dist/Sentinel.exe
+
+      - name: Build Linux binary (PyInstaller)
+        if: runner.os == 'Linux'
+        run: |
+          pyinstaller --noconfirm --clean --onefile \
+            --name sentinel \
+            --add-data "config:config" \
+            --add-data "data:data" \
+            --add-data "assets:assets" \
+            --hidden-import yara \
+            main.py
+          test -x dist/sentinel
+
+      - name: Upload CI build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-ci-${{ runner.os }}
+          path: dist/
+          retention-days: 7

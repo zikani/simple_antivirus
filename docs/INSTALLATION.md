@@ -1,10 +1,10 @@
 # Installation Guide
 
-This guide covers installing and running Sentinel Security Suite across **Windows**, **Linux**, and **macOS**.
+This guide covers installing and running Sentinel Security Suite, prioritizing **Windows 10/11** with secondary support for **Linux** and **macOS**.
 
 ## System Requirements
 
-- **Operating System**: Windows 10/11, modern Linux (Ubuntu/Debian/Fedora/Arch), or macOS 12+
+- **Operating System**: Windows 10/11 (Primary), modern Linux (Ubuntu/Debian/Fedora/Arch), or macOS 12+
 - **Python**: Python 3.9 or higher
 - **Memory**: Minimum 2 GB RAM (4 GB+ recommended)
 - **Disk Space**: 150 MB for dependencies, plus space for local quarantine and SQLite databases
@@ -46,18 +46,26 @@ Core runtime dependencies installed from `requirements.txt`:
 - `cryptography>=41.0.1`, `Pillow>=9.0.0`, `requests>=2.31.0`, `python-magic>=0.4.27`, `python-dotenv>=1.0.0`
 - `pywin32` / `python-magic-bin` (automatically installed on Windows only)
 
-> **Linux note (`python-magic`)**: On Debian/Ubuntu, ensure `libmagic1` and Qt XCB runtime libraries are available:
+> **Linux note (`python-magic` & Qt XCB)**: On Debian/Ubuntu, ensure `libmagic1`, `PyQt5.QtSvg`, and Qt XCB runtime libraries are available:
 > ```bash
-> sudo apt-get install -y libmagic1 libgl1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0
+> sudo apt-get install -y libmagic1 libgl1 python3-pyqt5.qtsvg libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0
 > ```
 
-### 4. Launch Sentinel
+### 4. Generate Icon Assets
+
+Icon rasters (`assets/png/`) and the Windows `.ico` bundle (`assets/icons/sentinel.ico`) are generated from vector templates at setup time:
+
+```bash
+python asset_generator.py
+```
+
+### 5. Launch Sentinel
 
 ```bash
 python main.py
 ```
 
-The Sentinel desktop window will open cleanly framed with the **Status** dashboard.
+The Sentinel desktop window will open with custom dark window controls (`Qt.Window | Qt.CustomizeWindowHint`) and the **Status** dashboard.
 
 ### Headless / Container Display (Optional Linux Mode)
 
@@ -87,7 +95,7 @@ You can export, import, or factory-reset your configuration at any time under **
 
 ```bash
 pip install pytest
-QT_QPA_PLATFORM=offscreen pytest -v tests/test_scan_engine.py tests/test_signature_checker.py tests/test_signature_db.py tests/test_realtime.py tests/test_scheduler.py
+QT_QPA_PLATFORM=offscreen pytest -v
 ```
 
 ## Troubleshooting

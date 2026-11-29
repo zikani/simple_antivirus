@@ -65,7 +65,9 @@ Sentinel is a modular PyQt5 desktop application organized cleanly across three l
 
 - **`ScanEngine` (`scanner.py`)**: `QThread` worker walking scan roots (`quick_scan_roots()`, `full_scan_roots()`, or custom path), filtering excluded folders/extensions and size caps, sorting files by priority, scanning via `SignatureChecker`, auto-quarantining non-test threats if configured, and emitting `progress`, `threat_found`, and `finished` signals.
 - **`RealTimeProtection` (`realtime.py`)**: `watchdog` `Observer` watching user folders (`Downloads`, `Desktop`, `Documents`, Temp), honoring `excluded_extensions`, `excluded_folders`, `max_file_size_mb`, `yara_enabled`, `behavioral_enabled`, and `heuristic_sensitivity`, with `try/except OSError` protection against transient temp-file races.
-- **`ScanScheduler` (`scheduler.py`)**: `QTimer`-driven schedule manager supporting Once, Daily, Weekly, and Monthly scans stored in `sentinel.db`.
+- **`ScanScheduler` (`scheduler.py`)**: `QTimer`-driven schedule manager supporting Once, Hourly, Daily, Weekly, and Monthly scans stored in `scheduled_scans.json`.
+
+> **Roadmap Note**: Sentinel targets **Windows 10/11 first** with Linux/macOS secondary support. Upcoming Windows user-mode enhancements (WFP/Firewall COM enforcement, Authenticode PE verification, Windows Service + Named Pipe IPC) and kernel-level EDR drivers (KMDF Minifilter, AMSI, `ObRegisterCallbacks`) are tracked in [`plan.md`](../plan.md).
 - **`SignatureChecker` (`signatures.py`)**: Evaluates files in order:
   1. In-memory clean/result cache `(path, size, mtime)` (optional via `scan_cache_enabled`)
   2. EICAR test string (`ThreatType.TEST`)

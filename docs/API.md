@@ -52,10 +52,11 @@ SQLite-backed definition store (`signatures.db`), automatically seeded from `dat
 sig_db = SignatureDatabase(db_path: Optional[Path] = None, auto_seed: bool = True)
 sig_db.version -> str
 sig_db.yara_rules -> Optional[yara.Rules]
-sig_db.get_summary() -> dict[str, Any]
-sig_db.reload() -> str
-sig_db.add_hash_to_blacklist(hash_value: str, category: str = "custom") -> bool
-sig_db.add_yara_rule(rule_name: str, rule_content: str) -> bool
+sig_db.get_summary() -> dict[str, int | str]
+sig_db.reload(json_path: Optional[Path] = None) -> str
+sig_db.add_hash(hash_value: str, category: Optional[str] = None) -> None
+sig_db.add_known_malware_hash(hash_value: str, category: str) -> None
+sig_db.add_yara_rule(rule_name: str, rule_content: str, enabled: bool = True) -> None
 sig_db.vacuum() -> None
 ```
 
@@ -138,7 +139,7 @@ rt.get_statistics() -> dict
 
 ### `ScanScheduler` (`sentinel/core/scheduler.py`)
 
-`QTimer`-based recurring scan manager persisted in SQLite.
+`QTimer`-based recurring scan manager persisted in `scheduled_scans.json`.
 
 ```python
 scheduler = ScanScheduler(settings: Optional[SettingsStore] = None)
@@ -146,15 +147,16 @@ scheduler = ScanScheduler(settings: Optional[SettingsStore] = None)
 scheduler.add_schedule(
     scan_type: ScanType,
     frequency: ScheduleFrequency,
-    time_of_day: str,  # "HH:MM"
-    days_of_week: Optional[list[int]] = None,
-    custom_path: str = "",
+    custom_path: Optional[str] = None,
+    scheduled_time: Optional[str] = None,  # "HH:MM"
+    day_of_week: Optional[int] = None,
+    day_of_month: Optional[int] = None,
 ) -> str
 scheduler.get_all_schedules() -> list[ScheduledScan]
 scheduler.get_upcoming_scans(limit: int = 5) -> list[tuple[ScheduledScan, datetime]]
-scheduler.enable_schedule(schedule_id: str) -> bool
-scheduler.disable_schedule(schedule_id: str) -> bool
-scheduler.remove_schedule(schedule_id: str) -> bool
+scheduler.enable_schedule(scan_id: str) -> bool
+scheduler.disable_schedule(scan_id: str) -> bool
+scheduler.remove_schedule(scan_id: str) -> bool
 ```
 
 ---

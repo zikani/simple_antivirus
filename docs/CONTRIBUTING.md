@@ -32,11 +32,14 @@ python main.py
 `tests/conftest.py` automatically isolates `APPDATA` / `HOME` paths in temporary directories so running `pytest` never modifies your personal Sentinel configuration or database.
 
 ```bash
-# Run core test suite (headless-safe)
-QT_QPA_PLATFORM=offscreen pytest -v tests/test_scan_engine.py tests/test_signature_checker.py tests/test_signature_db.py tests/test_realtime.py tests/test_scheduler.py
+# Generate PNG icon rasters & sentinel.ico before running app/UI tests
+QT_QPA_PLATFORM=offscreen python asset_generator.py
+
+# Run full pytest suite (headless-safe)
+QT_QPA_PLATFORM=offscreen pytest -v
 
 # Syntax / compile check
-python -m compileall -q main.py sentinel/
+python -m compileall -q main.py sentinel/ tests/
 ```
 
 ## Project Layout
@@ -74,19 +77,23 @@ sentinel/
 3. Verify with `pytest tests/test_signature_checker.py tests/test_signature_db.py`.
 
 ### Adding Icons
-- Place vector assets in `assets/` and regenerate PNG sizes (`16` through `256`) using `assets/asset_generator.py`.
+- Edit templates in `asset_generator.py` and regenerate PNG sizes (`16` through `256`) and `assets/icons/sentinel.ico` by running `python asset_generator.py`.
 - Use `get_icon` / `get_pixmap` from `assets/icons_loader.py` or `make_icon_label` from `sentinel/ui/widgets/common.py`.
 
 ## Coding Guidelines
 
 - Follow PEP 8 with clear docstrings and type annotations.
+- Design features **Windows-first** while maintaining clean cross-platform fallbacks for Linux/macOS (`sentinel/utils/paths.py`, `winreg` + XDG fallbacks).
 - Keep long-running scans and file I/O off the Qt main thread (`QThread` + `Qt.QueuedConnection`).
 - Always use parameterized SQLite queries in `Database` and `SignatureDatabase`.
 - Keep all security features free and un-gated — no login flows, paywalls, or telemetry collection.
 
-## Commit & Pull Request Checklist
+## CI/CD & Pull Request Checklist
 
-- [ ] Code compiles cleanly (`python -m compileall -q main.py sentinel/`)
-- [ ] Core tests pass (`QT_QPA_PLATFORM=offscreen pytest -v ...`)
+Every PR triggers `.github/workflows/ci.yml` (`compileall`, `ruff`, `bandit`, `pytest` on Windows + Ubuntu for Python 3.11 & 3.12, and PyInstaller build checks):
+
+- [ ] Code compiles cleanly (`python -m compileall -q main.py sentinel/ tests/`)
+- [ ] Static checks pass (`ruff check main.py sentinel/ --select E9,F63,F7,F82` and `bandit -r sentinel/ -ll -q`)
+- [ ] Full test suite passes (`QT_QPA_PLATFORM=offscreen pytest -v`)
 - [ ] No fake/mock metrics or hardcoded stubs introduced
-- [ ] `README.md` and `docs/` updated if public APIs, settings, or pages changed
+- [ ] `README.md`, `plan.md`, and `docs/` updated if public APIs, settings, or milestones changed

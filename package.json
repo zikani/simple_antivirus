@@ -4,10 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "PORT=3000 python3 main.py",
+    "dev": "PORT=3000 bash scripts/dev_boot.sh",
     "build": "python3 -m compileall -q main.py sentinel/",
     "lint": "python3 -m py_compile main.py sentinel/app.py sentinel/ui/main_window.py",
-    "preview": "PORT=3000 python3 main.py"
+    "preview": "PORT=3000 bash scripts/dev_boot.sh"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
