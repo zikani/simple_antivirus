@@ -4,9 +4,9 @@ Thank you for contributing to Sentinel Security Suite! Sentinel is completely op
 
 ## Prerequisites
 
-- Python 3.9 or higher
+- Python 3.11 or higher
 - Git
-- Familiarity with PyQt5 and `pytest`
+- Familiarity with PyQt6 and `pytest`
 
 ## Development Setup
 
@@ -84,7 +84,7 @@ sentinel/
 
 - Follow PEP 8 with clear docstrings and type annotations.
 - Design features **Windows-first** while maintaining clean cross-platform fallbacks for Linux/macOS (`sentinel/utils/paths.py`, `winreg` + XDG fallbacks).
-- Keep long-running scans and file I/O off the Qt main thread (`QThread` + `Qt.QueuedConnection`).
+- Keep long-running scans and file I/O off the Qt main thread (`QThread` + `Qt.ConnectionType.QueuedConnection`).
 - Always use parameterized SQLite queries in `Database` and `SignatureDatabase`.
 - Keep all security features free and un-gated — no login flows, paywalls, or telemetry collection.
 

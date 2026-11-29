@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QCheckBox,
     QFrame,
     QHBoxLayout,
@@ -33,6 +33,22 @@ def _clear_layout(lay):
             w.deleteLater()
 
 
+class _TraceScanWorker(QThread):
+    traces_ready = pyqtSignal(dict)
+
+    def __init__(self, monitor: PerformanceMonitor, parent=None):
+        super().__init__(parent)
+        self.monitor = monitor
+
+    def run(self):
+        categories = {
+            "browser_cache": self.monitor._scan_browser_cache(),
+            "temp_files": self.monitor._scan_temp_files(),
+            "app_cache": self.monitor._scan_application_cache(),
+        }
+        self.traces_ready.emit(categories)
+
+
 class PrivacyPage(QWidget):
     def __init__(self, main_window):
         super().__init__()
@@ -43,6 +59,7 @@ class PrivacyPage(QWidget):
         self._cleanup_checks: dict[str, QCheckBox] = {}
         self._cleanup_size_labels: dict[str, QLabel] = {}
         self.pref_toggles: dict[str, ToggleSwitch] = {}
+        self._trace_worker: _TraceScanWorker | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -72,7 +89,7 @@ class PrivacyPage(QWidget):
         content_layout.addStretch()
 
         layout.addWidget(scroll)
-        self.refresh_data()
+        self._recalculate_score()
 
     def _build_topbar(self):
         row = QHBoxLayout()
@@ -83,7 +100,7 @@ class PrivacyPage(QWidget):
 
         refresh_btn = QPushButton("Recalculate")
         refresh_btn.setProperty("class", "secondaryBtn")
-        refresh_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        refresh_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         refresh_btn.clicked.connect(self.refresh_data)
         row.addWidget(refresh_btn)
         return row
@@ -249,12 +266,12 @@ class PrivacyPage(QWidget):
         btn_row = QHBoxLayout()
         scan_btn = QPushButton("Scan Local Traces")
         scan_btn.setProperty("class", "secondaryBtn")
-        scan_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        scan_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         scan_btn.clicked.connect(self._scan_traces)
 
         clean_btn = QPushButton("Secure Cleanup")
         clean_btn.setObjectName("secureCleanBtn")
-        clean_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        clean_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         clean_btn.setStyleSheet(
             f"background-color: {CORAL}; color: white; border: none; border-radius: 8px;"
             " padding: 11px 22px; font-weight: 600; font-size: 13.5px;"
@@ -345,11 +362,23 @@ class PrivacyPage(QWidget):
                 self.rec_layout.addWidget(row_w)
 
     def _scan_traces(self):
-        self._trace_categories = {
-            "browser_cache": self.performance_monitor._scan_browser_cache(),
-            "temp_files": self.performance_monitor._scan_temp_files(),
-            "app_cache": self.performance_monitor._scan_application_cache(),
-        }
+        log_count = len(self.main_window.logger.get_recent_logs(500))
+        self._cleanup_size_labels["activity_logs"].setText(f"{log_count} log entries")
+
+        if self._trace_worker is not None and self._trace_worker.isRunning():
+            return
+        for key in ("browser_cache", "temp_files", "app_cache"):
+            self._cleanup_size_labels[key].setText("Scanning...")
+
+        worker = _TraceScanWorker(self.performance_monitor, parent=self)
+        worker.traces_ready.connect(self._on_traces_scanned, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        self._trace_worker = worker
+        worker.start()
+
+    def _on_traces_scanned(self, categories: dict):
+        self._trace_worker = None
+        self._trace_categories = categories
         for key, cat in self._trace_categories.items():
             lbl = self._cleanup_size_labels[key]
             if cat and cat.size_bytes > 0:
@@ -358,9 +387,6 @@ class PrivacyPage(QWidget):
                 )
             else:
                 lbl.setText("0 B (clean)")
-
-        log_count = len(self.main_window.logger.get_recent_logs(500))
-        self._cleanup_size_labels["activity_logs"].setText(f"{log_count} log entries")
 
     def _run_cleanup(self):
         categories_to_clean = []

@@ -6,9 +6,9 @@ from datetime import datetime
 from pathlib import Path
 import sys
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -89,7 +89,7 @@ class ScansPage(QWidget):
 
         sched_btn = QPushButton("Manage Schedules")
         sched_btn.setProperty("class", "secondaryBtn")
-        sched_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        sched_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         sched_btn.clicked.connect(self._open_schedule_dialog)
         row.addWidget(sched_btn)
         return row
@@ -157,7 +157,7 @@ class ScansPage(QWidget):
 
         btn = QPushButton("Configure")
         btn.setProperty("class", "secondaryBtn")
-        btn.setCursor(QCursor(Qt.PointingHandCursor))
+        btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.clicked.connect(self._open_schedule_dialog)
 
         lay.addLayout(col, 1)
@@ -199,7 +199,7 @@ class ScansPage(QWidget):
         actions = QHBoxLayout()
         self.stop_btn = QPushButton("Stop Scan")
         self.stop_btn.setObjectName("scheduleBtn")
-        self.stop_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.stop_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.stop_scan)
         actions.addStretch()
@@ -239,7 +239,7 @@ class ScansPage(QWidget):
             parent=self,
             on_changed=self._refresh_schedules,
         )
-        dlg.exec_()
+        dlg.exec()
 
     def _refresh_schedules(self):
         schedules = self.main_window.scheduler.get_all_schedules()
@@ -295,9 +295,9 @@ class ScansPage(QWidget):
             logger=self.main_window.logger,
             quarantine=self.main_window.quarantine,
         )
-        self.scan_engine.progress.connect(self._on_scan_progress, Qt.QueuedConnection)
-        self.scan_engine.threat_found.connect(self._on_threat_found, Qt.QueuedConnection)
-        self.scan_engine.finished.connect(self._on_scan_finished, Qt.QueuedConnection)
+        self.scan_engine.progress.connect(self._on_scan_progress, Qt.ConnectionType.QueuedConnection)
+        self.scan_engine.threat_found.connect(self._on_threat_found, Qt.ConnectionType.QueuedConnection)
+        self.scan_engine.finished.connect(self._on_scan_finished, Qt.ConnectionType.QueuedConnection)
         self.scan_engine.start()
 
     def stop_scan(self):
@@ -327,13 +327,13 @@ class ScansPage(QWidget):
         if threat.action == "detected" and Path(threat.path).exists():
             q_btn = QPushButton("Quarantine")
             q_btn.setProperty("class", "actionBtn")
-            q_btn.setCursor(QCursor(Qt.PointingHandCursor))
+            q_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             q_btn.clicked.connect(lambda _, r=row, t=threat: self._quarantine_threat(r, t))
 
             d_btn = QPushButton("Delete")
             d_btn.setProperty("class", "actionBtn")
             d_btn.setStyleSheet(f"color: {CORAL};")
-            d_btn.setCursor(QCursor(Qt.PointingHandCursor))
+            d_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             d_btn.clicked.connect(lambda _, r=row, t=threat: self._delete_threat(r, t))
 
             actions_lay.addWidget(q_btn)
@@ -374,10 +374,10 @@ class ScansPage(QWidget):
             self,
             "Delete Threat",
             f"Permanently delete {target.name}?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
-        if reply == QMessageBox.Yes:
+        if reply == QMessageBox.StandardButton.Yes:
             try:
                 if target.exists():
                     target.unlink()
@@ -424,18 +424,22 @@ class ScansPage(QWidget):
 
     def _refresh_history(self):
         history = self.main_window.db.get_scan_history(50)
-        self.history_table.setRowCount(0)
-        for record in history:
-            row = self.history_table.rowCount()
-            self.history_table.insertRow(row)
-            self.history_table.setItem(
-                row, 0, QTableWidgetItem(record.started_at.strftime("%Y-%m-%d %H:%M"))
-            )
-            self.history_table.setItem(row, 1, QTableWidgetItem(record.scan_type.capitalize()))
-            self.history_table.setItem(row, 2, QTableWidgetItem(f"{record.files_checked:,}"))
-            self.history_table.setItem(row, 3, QTableWidgetItem(str(record.threats_found)))
+        self.history_table.setUpdatesEnabled(False)
+        try:
+            self.history_table.setRowCount(0)
+            for record in history:
+                row = self.history_table.rowCount()
+                self.history_table.insertRow(row)
+                self.history_table.setItem(
+                    row, 0, QTableWidgetItem(record.started_at.strftime("%Y-%m-%d %H:%M"))
+                )
+                self.history_table.setItem(row, 1, QTableWidgetItem(record.scan_type.capitalize()))
+                self.history_table.setItem(row, 2, QTableWidgetItem(f"{record.files_checked:,}"))
+                self.history_table.setItem(row, 3, QTableWidgetItem(str(record.threats_found)))
 
-            mins = int(record.duration_seconds // 60)
-            secs = int(record.duration_seconds % 60)
-            duration = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
-            self.history_table.setItem(row, 4, QTableWidgetItem(duration))
+                mins = int(record.duration_seconds // 60)
+                secs = int(record.duration_seconds % 60)
+                duration = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
+                self.history_table.setItem(row, 4, QTableWidgetItem(duration))
+        finally:
+            self.history_table.setUpdatesEnabled(True)

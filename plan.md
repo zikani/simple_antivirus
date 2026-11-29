@@ -2,12 +2,12 @@
 
 ## Executive Summary
 
-Sentinel Security Suite is an open-source (GPL-3.0) PyQt5 desktop security suite engineered **Windows-first** with **Linux (and macOS) secondary support**. All features and protection modules are free and unlocked with zero login gates, paywalls, or remote telemetry.
+Sentinel Security Suite is an open-source (GPL-3.0) PyQt6 desktop security suite engineered **Windows-first** with **Linux (and macOS) secondary support**. All features and protection modules are free and unlocked with zero login gates, paywalls, or remote telemetry.
 
 - **Current Phase**: User-Mode Beta / Hardening (`v1.0.0-alpha` → `v1.0.0`)
 - **Primary Target**: Windows 10 / Windows 11 (x64)
 - **Secondary Targets**: Desktop Linux (X11/Wayland + headless Xvfb/noVNC) and macOS
-- **Automated Verification**: **66 passing pytest unit/UI tests** (`25` legacy skipped UI stubs), syntax/bytecode build checks, and GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`)
+- **Automated Verification**: **69 passing pytest unit/UI tests** (`25` legacy skipped UI stubs), syntax/bytecode build checks, and GitHub Actions CI/CD workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`)
 
 ---
 
@@ -15,17 +15,17 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt5 desktop security suite
 
 ### 1.1 Completed & Verified Components
 - ✅ **Window Chrome & Navigation (`sentinel/ui/main_window.py`, `sentinel/ui/styles.py`)**
-  - OS titlebar hidden without `Qt.FramelessWindowHint` (`Qt.Window | Qt.CustomizeWindowHint`) paired with `_WindowControlBar` (drag move, double-click maximize/restore, minimize, maximize, close)
-  - Smooth animated collapsible sidebar (`248px` ↔ `76px` via `QParallelAnimationGroup`)
+  - PyQt6 desktop architecture (`Qt.WindowType.Window | Qt.WindowType.CustomizeWindowHint` without `FramelessWindowHint`) paired with `_WindowControlBar` (drag move, double-click maximize/restore, minimize, maximize, close)
+  - Smooth animated collapsible sidebar (`248px` ↔ `76px` via `QParallelAnimationGroup`) and cached `QPainter` pens/brushes in `StatusRing` and `ToggleSwitch`
   - Multi-resolution application/window/tray icons (`asset_generator.py` → `16px`–`512px`)
   - `QSystemTrayIcon` integration (`Show/Hide`, `Quick Scan`, master `Protection ON/OFF`, `Quit`, `minimize_to_tray`)
 - ✅ **Eight Functional Pages (`sentinel/ui/pages/`)**
-  - **Status**: `StatusRing`, monthly SQLite stats, quick-action cards, 6 unlocked module toggles, live thread-safe `ActivityLogger` stream, Alerts & Help/EICAR dialogs
-  - **Scans**: Quick, Full, and Custom folder scans (`ScanEngine` `QThread`), `ScanScheduler` summary/dialog, live progress, manual Quarantine/Delete actions, and persistent scan history
+  - **Status**: `StatusRing`, monthly SQLite stats, quick-action cards, 6 unlocked module toggles, bounded live thread-safe `ActivityLogger` stream (`<= 150` rows), Alerts & Help/EICAR dialogs
+  - **Scans**: Quick, Full, and Custom folder scans (`ScanEngine` `QThread`), `ScanScheduler` summary/dialog, live progress, manual Quarantine/Delete actions, and batched scan history table
   - **Quarantine**: Isolated file vault (`quarantine/`), Restore to original path, Permanent Delete
   - **Firewall**: Live socket inspection (`psutil.net_connections()`), suspicious port matching against `SignatureDatabase`, persistent allow/block monitoring rules in SQLite
-  - **Performance**: Live CPU/RAM/disk telemetry, temporary/browser/app cache cleanup, Windows Registry / Linux XDG autostart listing & toggling, SQLite `VACUUM`, live Process & Memory Inspector
-  - **Privacy**: Dynamic `0–100` posture score with recommendations, local privacy toggles, and real trace cleanup
+  - **Performance**: Non-blocking CPU/RAM/disk telemetry (`psutil.cpu_percent(interval=None)` + visibility-gated refresh timer), `os.scandir` async junk scanner worker (`_JunkScanWorker`), Windows Registry / Linux XDG autostart listing & toggling, SQLite `VACUUM`, live Process & Memory Inspector
+  - **Privacy**: Dynamic `0–100` posture score with recommendations, local privacy toggles, and background `_TraceScanWorker` trace cleanup
   - **Network / VPN**: Live adapter interface table, tunnel detection (`tun`, `tap`, `wg`, `utun`, `tailscale`, etc.), DNS display, installed VPN CLI detection, `.ovpn` / `.conf` profile inspection
   - **Settings**: Complete **General settings** (`auto_quarantine`, `realtime_on_startup`, `start_minimized`, `minimize_to_tray`, `notifications`) and **Advanced settings** (`max_file_size_mb`, `scan_large_files`, `heuristic_sensitivity`, `yara_enabled`, `behavioral_enabled`, `scan_cache_enabled` + Clear Cache, `local_diagnostics`, `excluded_extensions`, JSON Export/Import/Reset Defaults), excluded folders, virus definition reload
 - ✅ **Core Security Services (`sentinel/core/`)**
@@ -44,9 +44,9 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt5 desktop security suite
 - ⚠️ **Windows DNS Parsing (`sentinel/ui/pages/vpn_page.py`)**: `_read_dns_servers()` only reads `/etc/resolv.conf` (returns `"System managed"` on Windows).
 - ⚠️ **Unencrypted Quarantine (`sentinel/core/quarantine.py`)**: Isolated binaries are moved unencrypted with original extensions intact.
 - ⚠️ **UI-Only Protection Modules**: `web_shield`, `email_guard`, `ransomware_shield`, and `behavior_shield` persist toggles without dedicated blocking engines; `firewall` inspects sockets passively without modifying Windows Firewall/WFP rules; `sites_blocked` stat is never incremented.
-- ⚠️ **Custom Window Chrome on Windows (`sentinel/ui/main_window.py`)**: Uses `Qt.Window | Qt.CustomizeWindowHint` without native `WM_NCCALCSIZE`/`WM_NCHITTEST` handling for Windows 10/11 Aero Snap and edge resize.
+- ⚠️ **Custom Window Chrome on Windows (`sentinel/ui/main_window.py`)**: Uses `Qt.WindowType.Window | Qt.WindowType.CustomizeWindowHint` without native `WM_NCCALCSIZE`/`WM_NCHITTEST` handling for Windows 10/11 Aero Snap and edge resize.
 - ⚠️ **GUI-Coupled Background Lifecycle**: Real-time monitoring and scheduled scans stop when the desktop process exits (no Windows Service).
-- ⚠️ **Performance & Caching Debt**: `psutil.cpu_percent(interval=0.5)` blocks the UI thread every 5s; `ScanEngine` ignores `max_workers=4` and keeps scan cache scoped per scan run (`SettingsPage._clear_scan_cache` clears a separate instance); `SignatureDatabase` properties open connections without `with closing(...)`; `ScheduledScan` monthly day `29–31` fails on shorter months.
+- ⚠️ **Scanner & Scheduler Caching Debt**: `ScanEngine` ignores `max_workers=4` and keeps scan cache scoped per scan run (`SettingsPage._clear_scan_cache` clears a separate instance); `SignatureDatabase` properties open connections without `with closing(...)`; `ScheduledScan` monthly day `29–31` fails on shorter months.
 
 ---
 
@@ -55,6 +55,9 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt5 desktop security suite
 ### Phase 1: Immediate Stabilization & Core Fixes (Weeks 1–2)
 **Priority**: Critical
 
+- [x] **Migrate GUI to PyQt6 & Eliminate Main-Thread UI Stalls (`sentinel/ui/`, `sentinel/core/performance.py`, `requirements.txt`)**
+  - Migrated all Qt widgets, pages, `asset_generator.py`, tests, and headless launcher from PyQt5 to PyQt6 (`PyQt6>=6.8.0`) and updated runtime dependencies (`Pillow>=13.0.0`, `psutil>=7.0.0`, `watchdog>=6.0.0`, `cryptography>=44.0.0`, `yara-python>=4.5.1`)
+  - Made `PerformanceMonitor.get_system_health()` non-blocking (`interval=None`), replaced slow `rglob("*")` junk/trace walks with `os.scandir`, moved junk/trace scans onto `QThread` workers, gated `PerformancePage` timer on visibility, cached `QPainter` pens, and capped `StatusPage.log_list` at 150 rows
 - [ ] **Clean & Harden Signature Feeds (`data/signatures.json`, `sentinel/core/signature_db.py`)**
   - Remove empty-file MD5 (`d41d8cd98f00b204e9800998ecf8427e`), trivial hashes, and placeholder strings
   - Tighten overly broad `Ransomware_Pattern` YARA rule to avoid false positives on documentation
@@ -63,10 +66,9 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt5 desktop security suite
 - [ ] **Encrypt & Defang Quarantine (`sentinel/core/quarantine.py`)**
   - Encrypt quarantined payloads (AES-GCM / Windows DPAPI) into `.quar` envelopes
   - Record SHA-256 hash and file size in `sentinel.db`; strip execute ACLs (`icacls` / `chmod`)
-- [ ] **Fix Scanner, Cache, Scheduler & UI Threading**
+- [ ] **Fix Scanner, Cache & Scheduler**
   - Share a persistent/SQLite clean-file metadata cache wired cleanly to **Settings → Clear Cache**
   - Implement true worker-pool scanning (`max_workers`) and streaming directory traversal
-  - Move `PerformanceMonitor.get_system_health()` CPU polling off the Qt main thread
   - Clamp `ScheduledScan` monthly `day_of_month` to month length and store `watchdog` watch handles for proper `_unwatch_directory`
 
 ### Phase 2: Windows-First User-Mode Security Enhancements (Weeks 3–6)
@@ -133,7 +135,7 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt5 desktop security suite
 
 | Gate | Target | Current Baseline |
 |------|--------|------------------|
-| Automated Unit & UI Tests | >85% coverage across `sentinel/core/` | **66 passing tests** (`25` legacy skipped UI tests to modernize) |
+| Automated Unit & UI Tests | >85% coverage across `sentinel/core/` | **69 passing tests** (`25` legacy skipped UI tests to modernize) |
 | Windows & Linux CI | Green on `windows-latest` + `ubuntu-latest` (Py 3.11, 3.12) | Configured in `.github/workflows/ci.yml` |
 | Static Security Scan | Zero high-severity `bandit` findings | Enforced in CI `lint-and-security` job |
 | Quarantine Safety | Encrypted + non-executable `.quar` storage | Plain file move (targeted in Phase 1) |
@@ -141,7 +143,7 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt5 desktop security suite
 
 ---
 
-**Document Version**: 2.0
-**Last Updated**: 2026-11-28
+**Document Version**: 2.1
+**Last Updated**: 2026-11-29
 **Owner**: Sentinel Open-Source Contributors
-**Status**: Active Development — Windows-First Roadmap
+**Status**: Active Development — PyQt6 Windows-First Roadmap

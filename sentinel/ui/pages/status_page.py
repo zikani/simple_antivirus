@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from PyQt5.QtCore import Qt, QSize, pyqtSignal
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt, QSize, pyqtSignal
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
     QGridLayout,
@@ -63,7 +63,7 @@ class StatusPage(QWidget):
         self.scan_engine = None
         self.sig_db = SignatureDatabase()
 
-        self.log_received.connect(self._on_log_added_ui, Qt.QueuedConnection)
+        self.log_received.connect(self._on_log_added_ui, Qt.ConnectionType.QueuedConnection)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -112,7 +112,7 @@ class StatusPage(QWidget):
         bell.setProperty("class", "iconBtn")
         bell.setFixedSize(46, 46)
         bell.setToolTip("Recent Alerts & Activity")
-        bell.setCursor(QCursor(Qt.PointingHandCursor))
+        bell.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         if get_icon:
             bell.setIcon(get_icon("bell", "dim", 32))
             bell.setIconSize(QSize(28, 28))
@@ -122,7 +122,7 @@ class StatusPage(QWidget):
         help_btn.setProperty("class", "iconBtn")
         help_btn.setFixedSize(46, 46)
         help_btn.setToolTip("About Sentinel & Detection Testing")
-        help_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        help_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         if get_icon:
             help_btn.setIcon(get_icon("help_circle", "dim", 32))
             help_btn.setIconSize(QSize(28, 28))
@@ -177,7 +177,7 @@ class StatusPage(QWidget):
         actions.setSpacing(10)
         self.scan_btn = QPushButton("Run Smart Scan")
         self.scan_btn.setObjectName("scanBtn")
-        self.scan_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.scan_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         if get_icon:
             self.scan_btn.setIcon(get_icon("search", "dark", 24))
             self.scan_btn.setIconSize(QSize(24, 24))
@@ -185,7 +185,7 @@ class StatusPage(QWidget):
 
         schedule_btn = QPushButton("Schedule scan")
         schedule_btn.setObjectName("scheduleBtn")
-        schedule_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        schedule_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         schedule_btn.clicked.connect(self._open_schedule_dialog)
 
         actions.addWidget(self.scan_btn)
@@ -284,7 +284,7 @@ class StatusPage(QWidget):
             link = QLabel(link_text)
             link.setObjectName("sectionLink")
             if on_link_click:
-                link.setCursor(QCursor(Qt.PointingHandCursor))
+                link.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
                 link.mousePressEvent = lambda _e: on_link_click()
             row.addWidget(link)
         return row
@@ -368,9 +368,9 @@ class StatusPage(QWidget):
 
         self.log_list = QListWidget()
         self.log_list.setObjectName("logList")
-        self.log_list.setFrameShape(QFrame.NoFrame)
+        self.log_list.setFrameShape(QFrame.Shape.NoFrame)
         self.log_list.setMaximumHeight(230)
-        self.log_list.setFocusPolicy(Qt.NoFocus)
+        self.log_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         l_lay.addWidget(self.log_list)
 
         row.addWidget(stats, 10)
@@ -507,6 +507,9 @@ class StatusPage(QWidget):
 
     def _on_log_added_ui(self, log: LogEntry):
         self._add_log_row(log, top=True)
+        while self.log_list.count() > 150:
+            stale_item = self.log_list.takeItem(self.log_list.count() - 1)
+            del stale_item
 
     def _open_schedule_dialog(self):
         dlg = ScheduleScanDialog(
@@ -514,7 +517,7 @@ class StatusPage(QWidget):
             parent=self,
             on_changed=self._on_schedules_changed,
         )
-        dlg.exec_()
+        dlg.exec()
 
     def _on_schedules_changed(self):
         scans_page = self.main_window.pages.get("scans")
@@ -544,7 +547,7 @@ class StatusPage(QWidget):
         btn_row = QHBoxLayout()
         clear_btn = QPushButton("Clear Logs")
         clear_btn.setProperty("class", "secondaryBtn")
-        clear_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        clear_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
 
         def clear_all():
             self.main_window.db.clear_logs()
@@ -558,11 +561,11 @@ class StatusPage(QWidget):
 
         close_btn = QPushButton("Close")
         close_btn.setObjectName("scanBtn")
-        close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         close_btn.clicked.connect(dlg.accept)
         btn_row.addWidget(close_btn)
         lay.addLayout(btn_row)
-        dlg.exec_()
+        dlg.exec()
 
     def _open_help_dialog(self):
         summary = self.sig_db.get_summary()
@@ -590,13 +593,13 @@ class StatusPage(QWidget):
         )
         info.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
         info.setWordWrap(True)
-        info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(info)
 
         btn_row = QHBoxLayout()
         settings_btn = QPushButton("Open Settings")
         settings_btn.setProperty("class", "secondaryBtn")
-        settings_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        settings_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
 
         def go_settings():
             dlg.accept()
@@ -608,11 +611,11 @@ class StatusPage(QWidget):
 
         close_btn = QPushButton("Close")
         close_btn.setObjectName("scanBtn")
-        close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         close_btn.clicked.connect(dlg.accept)
         btn_row.addWidget(close_btn)
         lay.addLayout(btn_row)
-        dlg.exec_()
+        dlg.exec()
 
     def start_scan(self):
         if self.scanning:
@@ -636,9 +639,9 @@ class StatusPage(QWidget):
             logger=self.main_window.logger,
             quarantine=self.main_window.quarantine,
         )
-        self.scan_engine.progress.connect(self._on_scan_progress, Qt.QueuedConnection)
-        self.scan_engine.threat_found.connect(self._on_threat_found, Qt.QueuedConnection)
-        self.scan_engine.finished.connect(self._on_scan_finished, Qt.QueuedConnection)
+        self.scan_engine.progress.connect(self._on_scan_progress, Qt.ConnectionType.QueuedConnection)
+        self.scan_engine.threat_found.connect(self._on_threat_found, Qt.ConnectionType.QueuedConnection)
+        self.scan_engine.finished.connect(self._on_scan_finished, Qt.ConnectionType.QueuedConnection)
         self.scan_engine.start()
 
     def _on_scan_progress(self, pct, current_file):

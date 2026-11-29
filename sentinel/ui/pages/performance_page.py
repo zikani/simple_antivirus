@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import psutil
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFrame,
@@ -37,6 +37,19 @@ def _clear_layout(lay):
             w.deleteLater()
 
 
+class _JunkScanWorker(QThread):
+    scan_ready = pyqtSignal(list, bool)
+
+    def __init__(self, monitor: PerformanceMonitor, prompt_clean: bool = False, parent=None):
+        super().__init__(parent)
+        self.monitor = monitor
+        self.prompt_clean = prompt_clean
+
+    def run(self):
+        categories = self.monitor.scan_junk_files()
+        self.scan_ready.emit(categories, self.prompt_clean)
+
+
 class PerformancePage(QWidget):
     def __init__(self, main_window):
         super().__init__()
@@ -45,9 +58,10 @@ class PerformancePage(QWidget):
         self.junk_categories = []
         self.selected_categories: set[str] = set()
         self.startup_programs = []
+        self._junk_worker: _JunkScanWorker | None = None
 
         self.refresh_timer = QTimer(self)
-        self.refresh_timer.timeout.connect(self._refresh_system_health)
+        self.refresh_timer.timeout.connect(self._on_timer_tick)
         self.refresh_timer.start(5000)
 
         layout = QVBoxLayout(self)
@@ -105,6 +119,10 @@ class PerformancePage(QWidget):
     def _load_initial_data(self):
         self._refresh_system_health()
         self._load_startup_programs()
+
+    def _on_timer_tick(self):
+        if self.isVisible():
+            self._refresh_system_health()
 
     def refresh_data(self):
         self._refresh_system_health()
@@ -177,7 +195,7 @@ class PerformancePage(QWidget):
         if link_text:
             link = QLabel(link_text)
             link.setObjectName("sectionLink")
-            link.setCursor(QCursor(Qt.PointingHandCursor))
+            link.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             if on_click:
                 link.mousePressEvent = lambda _e: on_click()
             row.addWidget(link)
@@ -268,8 +286,9 @@ class PerformancePage(QWidget):
 
         scan_btn = QPushButton("Scan")
         scan_btn.setObjectName("junkScanBtn")
-        scan_btn.setCursor(QCursor(Qt.PointingHandCursor))
-        scan_btn.clicked.connect(self._scan_junk_files)
+        scan_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        scan_btn.clicked.connect(lambda: self._scan_junk_files())
+        self.junk_scan_btn = scan_btn
         scan_btn.setStyleSheet(
             f"background-color: {MINT}; color: #062017; border: none; border-radius: 8px;"
             " padding: 10px 20px; font-weight: 600; font-size: 13px;"
@@ -289,7 +308,7 @@ class PerformancePage(QWidget):
 
         self.clean_btn = QPushButton("Clean Selected (0 B)")
         self.clean_btn.setObjectName("cleanAllBtn")
-        self.clean_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.clean_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.clean_btn.clicked.connect(self._clean_selected_junk)
         self.clean_btn.setEnabled(False)
         self.clean_btn.setStyleSheet(
@@ -301,10 +320,31 @@ class PerformancePage(QWidget):
 
         return container
 
-    def _scan_junk_files(self):
+    def _scan_junk_files(self, prompt_clean: bool = False):
+        if self._junk_worker is not None and self._junk_worker.isRunning():
+            return
+        if hasattr(self, "junk_scan_btn"):
+            self.junk_scan_btn.setEnabled(False)
+            self.junk_scan_btn.setText("Scanning...")
+        desc = self.junk_container.findChild(QLabel, "junkDesc")
+        if desc:
+            desc.setText("Scanning temporary and cache directories...")
+
+        worker = _JunkScanWorker(self.performance_monitor, prompt_clean=prompt_clean, parent=self)
+        worker.scan_ready.connect(self._on_junk_scan_finished, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
+        self._junk_worker = worker
+        worker.start()
+
+    def _on_junk_scan_finished(self, categories: list, prompt_clean: bool):
+        self._junk_worker = None
+        if hasattr(self, "junk_scan_btn"):
+            self.junk_scan_btn.setEnabled(True)
+            self.junk_scan_btn.setText("Scan")
+
         _clear_layout(self.junk_categories_layout)
         self.selected_categories.clear()
-        self.junk_categories = self.performance_monitor.scan_junk_files()
+        self.junk_categories = categories
 
         total_size = 0
         for category in self.junk_categories:
@@ -324,6 +364,23 @@ class PerformancePage(QWidget):
                 )
             else:
                 desc.setText("No cleanable temporary or cache files found.")
+
+        if prompt_clean:
+            if not self.junk_categories:
+                QMessageBox.information(self, "Clean Temp & Caches", "No junk or cache files found.")
+                return
+            reply = QMessageBox.question(
+                self,
+                "Clean Temp & Caches",
+                f"Found {self.performance_monitor.format_size(total_size)} across "
+                f"{len(self.junk_categories)} categories. Clean now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                cleaned = self.performance_monitor.clean_junk_files(self.junk_categories)
+                self.main_window.logger.log("OK", f"Cache cleanup removed {cleaned} file(s)")
+                self._scan_junk_files()
 
     def _update_clean_button(self, total_size):
         if total_size > 0:
@@ -358,7 +415,7 @@ class PerformancePage(QWidget):
         return item
 
     def _on_category_selected(self, category, state):
-        if state == Qt.Checked:
+        if Qt.CheckState(state) == Qt.CheckState.Checked:
             self.selected_categories.add(category.name)
         else:
             self.selected_categories.discard(category.name)
@@ -423,7 +480,7 @@ class PerformancePage(QWidget):
 
         toggle = QPushButton("Disable" if program.enabled else "Enable")
         toggle.setProperty("class", "actionBtn")
-        toggle.setCursor(QCursor(Qt.PointingHandCursor))
+        toggle.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         toggle.clicked.connect(lambda _c, prog=program: self._toggle_startup_program(prog))
 
         layout.addWidget(name_lbl, 1)
@@ -506,7 +563,7 @@ class PerformancePage(QWidget):
 
         run_btn = QPushButton("Run")
         run_btn.setObjectName("toolRunBtn")
-        run_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        run_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         run_btn.setStyleSheet(
             f"background-color: {MINT}; color: #062017; border: none; border-radius: 6px;"
             " padding: 8px 16px; font-weight: 600; font-size: 12px;"
@@ -519,23 +576,7 @@ class PerformancePage(QWidget):
         return item
 
     def _tool_clean_caches(self):
-        self._scan_junk_files()
-        if not self.junk_categories:
-            QMessageBox.information(self, "Clean Temp & Caches", "No junk or cache files found.")
-            return
-        total = sum(c.size_bytes for c in self.junk_categories)
-        reply = QMessageBox.question(
-            self,
-            "Clean Temp & Caches",
-            f"Found {self.performance_monitor.format_size(total)} across "
-            f"{len(self.junk_categories)} categories. Clean now?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
-        )
-        if reply == QMessageBox.Yes:
-            cleaned = self.performance_monitor.clean_junk_files(self.junk_categories)
-            self.main_window.logger.log("OK", f"Cache cleanup removed {cleaned} file(s)")
-            self._scan_junk_files()
+        self._scan_junk_files(prompt_clean=True)
 
     def _tool_compact_databases(self):
         sig_db = SignatureDatabase()
@@ -603,10 +644,10 @@ class PerformancePage(QWidget):
 
         close_btn = QPushButton("Close")
         close_btn.setObjectName("scanBtn")
-        close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         close_btn.clicked.connect(dlg.accept)
-        lay.addWidget(close_btn, alignment=Qt.AlignRight)
-        dlg.exec_()
+        lay.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
 
     def _tool_refresh_all(self):
         self._refresh_system_health()

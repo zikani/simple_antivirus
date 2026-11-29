@@ -18,7 +18,7 @@ _NOVNC_INDEX_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sentinel Antivirus — PyQt5 Desktop</title>
+  <title>Sentinel Antivirus — PyQt6 Desktop</title>
   <style>
     html, body {
       margin: 0;
@@ -57,7 +57,7 @@ _NOVNC_INDEX_HTML = """<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <div id="status-banner">Connecting to Sentinel PyQt5 Desktop...</div>
+  <div id="status-banner">Connecting to Sentinel PyQt6 Desktop...</div>
   <div id="screen"></div>
   <script type="module">
     import RFB from './core/rfb.js';
@@ -73,7 +73,7 @@ _NOVNC_INDEX_HTML = """<!DOCTYPE html>
     let retries = 0;
 
     function connect() {
-      banner.textContent = 'Connecting to Sentinel PyQt5 Desktop...';
+      banner.textContent = 'Connecting to Sentinel PyQt6 Desktop...';
       banner.classList.remove('hidden');
 
       rfb = new RFB(screen, url);
@@ -88,7 +88,7 @@ _NOVNC_INDEX_HTML = """<!DOCTYPE html>
       rfb.addEventListener('disconnect', () => {
         if (retries < 15) {
           retries += 1;
-          banner.textContent = 'Reconnecting to Sentinel PyQt5 Desktop...';
+          banner.textContent = 'Reconnecting to Sentinel PyQt6 Desktop...';
           banner.classList.remove('hidden');
           setTimeout(connect, 1000);
         } else {

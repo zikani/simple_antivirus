@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from PyQt5.QtCore import (
+from PyQt6.QtCore import (
     QEasingCurve,
     QParallelAnimationGroup,
     QPoint,
@@ -13,16 +13,18 @@ from PyQt5.QtCore import (
     QSize,
     Qt,
 )
-from PyQt5.QtGui import QCursor, QIcon, QTransform
-from PyQt5.QtWidgets import (
+from PyQt6.QtGui import QAction, QCursor, QIcon, QTransform
+from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QPushButton,
     QStackedWidget,
+    QStyle,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -84,21 +86,21 @@ class _WindowControlBar(QFrame):
         self.min_btn.setProperty("class", "winCtrlBtn")
         self.min_btn.setFixedSize(32, 26)
         self.min_btn.setToolTip("Minimize")
-        self.min_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.min_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.min_btn.clicked.connect(self._win.showMinimized)
 
         self.max_btn = QPushButton("□")
         self.max_btn.setProperty("class", "winCtrlBtn")
         self.max_btn.setFixedSize(32, 26)
         self.max_btn.setToolTip("Maximize / Restore")
-        self.max_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.max_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.max_btn.clicked.connect(self._toggle_maximize)
 
         self.close_btn = QPushButton("✕")
         self.close_btn.setProperty("class", "winCtrlClose")
         self.close_btn.setFixedSize(32, 26)
         self.close_btn.setToolTip("Close")
-        self.close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.close_btn.clicked.connect(self._win.close)
 
         lay.addWidget(self.min_btn)
@@ -114,23 +116,23 @@ class _WindowControlBar(QFrame):
             self.max_btn.setText("❐")
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             handle = self._win.windowHandle()
             if handle is not None and hasattr(handle, "startSystemMove"):
                 if handle.startSystemMove():
                     event.accept()
                     return
-            self._drag_offset = event.globalPos() - self._win.frameGeometry().topLeft()
+            self._drag_offset = event.globalPosition().toPoint() - self._win.frameGeometry().topLeft()
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self._drag_offset is not None and (event.buttons() & Qt.LeftButton):
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             if self._win.isMaximized():
                 self._win.showNormal()
                 self.max_btn.setText("□")
-            self._win.move(event.globalPos() - self._drag_offset)
+            self._win.move(event.globalPosition().toPoint() - self._drag_offset)
             event.accept()
             return
         super().mouseMoveEvent(event)
@@ -140,7 +142,7 @@ class _WindowControlBar(QFrame):
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self._toggle_maximize()
             event.accept()
             return
@@ -151,8 +153,8 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Sentinel")
-        # Hide native OS window titlebar without using Qt.FramelessWindowHint
-        self.setWindowFlags(Qt.Window | Qt.CustomizeWindowHint)
+        # Hide native OS window titlebar without using Qt.WindowType.FramelessWindowHint
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.CustomizeWindowHint)
         win_icon = _load_window_icon()
         if not win_icon.isNull():
             self.setWindowIcon(win_icon)
@@ -202,8 +204,8 @@ class MainWindow(QMainWindow):
         self._init_pages()
 
         # Connect real-time & scheduler signals
-        self.realtime.threat_detected.connect(self._on_realtime_threat, Qt.QueuedConnection)
-        self.scheduler.scan_triggered.connect(self._on_scheduled_scan, Qt.QueuedConnection)
+        self.realtime.threat_detected.connect(self._on_realtime_threat, Qt.ConnectionType.QueuedConnection)
+        self.scheduler.scan_triggered.connect(self._on_scheduled_scan, Qt.ConnectionType.QueuedConnection)
 
         if self.modules.get_module_state("file_shield") and self.settings.realtime_on_startup:
             self.realtime.enable()
@@ -215,7 +217,7 @@ class MainWindow(QMainWindow):
             return QIcon()
         base = get_icon("chevron_right", "dim", 32).pixmap(28, 28)
         if not collapsed:
-            base = base.transformed(QTransform().rotate(180), Qt.SmoothTransformation)
+            base = base.transformed(QTransform().rotate(180), Qt.TransformationMode.SmoothTransformation)
         return QIcon(base)
 
     def _build_sidebar(self):
@@ -233,7 +235,7 @@ class MainWindow(QMainWindow):
         if get_icon:
             brand_icon = QLabel()
             brand_icon.setFixedSize(36, 36)
-            brand_icon.setAlignment(Qt.AlignCenter)
+            brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             brand_icon.setPixmap(get_icon("shield_check", "mint", 48).pixmap(36, 36))
         else:
             brand_icon = QLabel("🛡")
@@ -269,7 +271,7 @@ class MainWindow(QMainWindow):
             btn.setCheckable(True)
             btn.setChecked(checked)
             btn.setToolTip(text)
-            btn.setCursor(QCursor(Qt.PointingHandCursor))
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             if get_icon and icon_name:
                 btn.setIcon(get_icon(icon_name, "dim", 32))
                 btn.setIconSize(QSize(28, 28))
@@ -304,7 +306,7 @@ class MainWindow(QMainWindow):
         toggle_btn.setProperty("collapsed", False)
         toggle_btn.setCheckable(False)
         toggle_btn.setToolTip("Collapse sidebar")
-        toggle_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         if get_icon:
             toggle_btn.setIcon(self._chevron_icon(False))
             toggle_btn.setIconSize(QSize(28, 28))
@@ -430,7 +432,7 @@ class MainWindow(QMainWindow):
             anim.setDuration(220)
             anim.setStartValue(start_width)
             anim.setEndValue(target_width)
-            anim.setEasingCurve(QEasingCurve.InOutCubic)
+            anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
             group.addAnimation(anim)
 
         if not self.sidebar_collapsed:
@@ -457,7 +459,7 @@ class MainWindow(QMainWindow):
             tray_pixmap = get_icon("shield_check", "mint", 64).pixmap(64, 64)
             tray_icon = QIcon(tray_pixmap)
         else:
-            tray_icon = self.style().standardIcon(self.style().SP_ComputerIcon)
+            tray_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
 
         self.tray_icon.setIcon(tray_icon)
         tray_menu = self._build_tray_menu()
@@ -469,8 +471,6 @@ class MainWindow(QMainWindow):
 
     def _build_tray_menu(self):
         """Build system tray context menu."""
-        from PyQt5.QtWidgets import QAction, QMenu
-
         menu = QMenu()
 
         self.show_action = QAction("Hide Sentinel", self)
@@ -515,9 +515,9 @@ class MainWindow(QMainWindow):
 
     def _on_tray_activated(self, reason):
         """Handle tray icon activation."""
-        if reason == QSystemTrayIcon.Trigger:
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
             self._toggle_window_visibility()
-        elif reason == QSystemTrayIcon.DoubleClick:
+        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self._show_window()
 
     def _toggle_window_visibility(self):
@@ -579,7 +579,7 @@ class MainWindow(QMainWindow):
             self.tray_icon.showMessage(
                 "Sentinel Threat Detected",
                 f"{threat.threat_type.value}: {Path(threat.path).name} ({threat.action})",
-                QSystemTrayIcon.Warning,
+                QSystemTrayIcon.MessageIcon.Warning,
                 5000,
             )
 
@@ -591,12 +591,48 @@ class MainWindow(QMainWindow):
             if hasattr(scans_page, "_refresh_schedules"):
                 scans_page._refresh_schedules()
 
+    def _shutdown_background_workers(self):
+        """Stop timers and wait briefly for background page workers before teardown."""
+        perf_page = self.pages.get("performance")
+        if perf_page is not None:
+            if hasattr(perf_page, "refresh_timer") and perf_page.refresh_timer.isActive():
+                perf_page.refresh_timer.stop()
+            junk_worker = getattr(perf_page, "_junk_worker", None)
+            if junk_worker is not None:
+                try:
+                    if junk_worker.isRunning():
+                        junk_worker.wait(2000)
+                except RuntimeError:
+                    pass
+
+        privacy_page = self.pages.get("privacy")
+        if privacy_page is not None:
+            trace_worker = getattr(privacy_page, "_trace_worker", None)
+            if trace_worker is not None:
+                try:
+                    if trace_worker.isRunning():
+                        trace_worker.wait(2000)
+                except RuntimeError:
+                    pass
+
+        for page_name in ("status", "scans"):
+            page = self.pages.get(page_name)
+            engine = getattr(page, "scan_engine", None) if page is not None else None
+            if engine is not None:
+                try:
+                    if engine.isRunning():
+                        engine.stop()
+                        engine.wait(2000)
+                except RuntimeError:
+                    pass
+
     def _quit_application(self):
         """Quit the application completely."""
         self._force_quit = True
         self.realtime.disable()
         if hasattr(self, "scheduler") and self.scheduler._timer.isActive():
             self.scheduler._timer.stop()
+        self._shutdown_background_workers()
         self.tray_icon.hide()
         self.close()
         app = QApplication.instance()
@@ -617,6 +653,7 @@ class MainWindow(QMainWindow):
             self.realtime.disable()
             if hasattr(self, "scheduler") and self.scheduler._timer.isActive():
                 self.scheduler._timer.stop()
+            self._shutdown_background_workers()
             event.accept()
 
     def _update_quarantine_badge(self):

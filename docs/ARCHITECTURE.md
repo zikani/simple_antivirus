@@ -4,7 +4,7 @@ This document outlines the architecture and design patterns behind Sentinel Secu
 
 ## Overview
 
-Sentinel is a modular PyQt5 desktop application organized cleanly across three layers:
+Sentinel is a modular PyQt6 desktop application organized cleanly across three layers:
 
 1. **Presentation Layer (`sentinel/ui/`)** — Framed `MainWindow` with an animated collapsible sidebar, system tray integration, shared custom widgets, and eight functional pages.
 2. **Service Layer (`sentinel/core/`)** — Background threads, watchdog listeners, schedulers, SQLite persistence managers, signature matchers, and host resource/network inspectors.
@@ -42,7 +42,7 @@ Sentinel is a modular PyQt5 desktop application organized cleanly across three l
 ## 1. Presentation Layer (`sentinel/ui/`)
 
 ### `MainWindow` (`sentinel/ui/main_window.py`)
-- Uses `Qt.Window | Qt.CustomizeWindowHint` (avoiding `Qt.FramelessWindowHint` while hiding the OS window titlebar) with a multi-resolution `sentinel_<size>.png` application icon and an integrated draggable window control strip (minimize, maximize/restore, close).
+- Uses `Qt.WindowType.Window | Qt.WindowType.CustomizeWindowHint` (avoiding `Qt.WindowType.FramelessWindowHint` while hiding the OS window titlebar) with a multi-resolution `sentinel_<size>.png` application icon and an integrated draggable window control strip (minimize, maximize/restore, close).
 - **Animated Sidebar**: Uses a `QParallelAnimationGroup` animating `minimumWidth` and `maximumWidth` smoothly (`220ms`, `InOutCubic`) between `248px` (expanded) and `76px` (collapsed), hiding labels during collapse, rotating the chevron indicator, and centering enlarged nav icons cleanly.
 - **System Tray**: `QSystemTrayIcon` supporting Show/Hide, Quick Scan trigger, master Protection ON/OFF toggle synchronized with `ModuleManager` and `RealTimeProtection`, desktop threat notifications, and `minimize_to_tray` close behavior.
 
@@ -51,8 +51,8 @@ Sentinel is a modular PyQt5 desktop application organized cleanly across three l
 - **ScansPage**: Quick/Full/Custom scan triggers, scheduled scan summary, live progress & stop control, threat actions table, and scan history table.
 - **QuarantinePage**: Isolated file counter, restore-to-origin workflow, and permanent deletion.
 - **FirewallPage**: Live host socket table (`psutil.net_connections`), suspicious port matching against `SignatureDatabase`, and custom persistent allow/block rules.
-- **PerformancePage**: 5-second live CPU/RAM/disk health polling, temp/cache cleanup categories, OS startup item inspection, SQLite `VACUUM`, and live Process & Memory Inspector dialog.
-- **PrivacyPage**: Dynamic 0–100 security & privacy posture score with actionable recommendations, local privacy toggles, and real trace cleanup.
+- **PerformancePage**: Visibility-gated 5-second live CPU/RAM/disk health polling (`interval=None`), background `_JunkScanWorker` (`os.scandir`), OS startup item inspection, SQLite `VACUUM`, and live Process & Memory Inspector dialog.
+- **PrivacyPage**: Dynamic 0–100 security & privacy posture score with actionable recommendations, local privacy toggles, and background `_TraceScanWorker` cleanup.
 - **VPNPage**: Live adapter interface list, active tunnel detection (`tun`/`tap`/`wg`/`utun`/etc.), DNS server lookup, CLI client detection, and `.ovpn` / `.conf` profile inspector.
 - **SettingsPage**:
   - **General settings**: `auto_quarantine`, `realtime_on_startup`, `start_minimized`, `minimize_to_tray`, `notifications`.
@@ -86,6 +86,6 @@ Sentinel is a modular PyQt5 desktop application organized cleanly across three l
 ## 3. Threading & Concurrency
 
 - **Main Qt Thread**: All widget creation, layout animations, dialogs, and tray menus.
-- **Scan Thread (`ScanEngine`)**: Opens its own thread-local `Database` and `SignatureDatabase` SQLite connections inside `run()`, communicating back strictly via `Qt.QueuedConnection` signals.
-- **Watchdog Thread (`RealTimeProtection`)**: Serializes event scans under `threading.Lock` and emits `threat_detected` onto the main thread via `Qt.QueuedConnection`.
+- **Scan Thread (`ScanEngine`)**: Opens its own thread-local `Database` and `SignatureDatabase` SQLite connections inside `run()`, communicating back strictly via `Qt.ConnectionType.QueuedConnection` signals.
+- **Watchdog Thread (`RealTimeProtection`)**: Serializes event scans under `threading.Lock` and emits `threat_detected` onto the main thread via `Qt.ConnectionType.QueuedConnection`.
 - **ActivityLogger**: Dispatches new log entries to UI listeners via Qt signals (`log_received`) to remain thread-safe across background threads.

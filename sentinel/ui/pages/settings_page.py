@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -270,7 +270,7 @@ class SettingsPage(QWidget):
 
         clear_cache_btn = QPushButton("Clear Cache")
         clear_cache_btn.setProperty("class", "secondaryBtn")
-        clear_cache_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        clear_cache_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         clear_cache_btn.clicked.connect(self._clear_scan_cache)
 
         cache_toggle = ToggleSwitch(checked=self.main_window.settings.scan_cache_enabled)
@@ -309,7 +309,7 @@ class SettingsPage(QWidget):
         self.extensions_edit.setText(", ".join(self.main_window.settings.excluded_extensions))
         save_ext_btn = QPushButton("Save Extensions")
         save_ext_btn.setProperty("class", "secondaryBtn")
-        save_ext_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        save_ext_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         save_ext_btn.clicked.connect(self._save_excluded_extensions)
         ext_input_row.addWidget(self.extensions_edit, 1)
         ext_input_row.addWidget(save_ext_btn)
@@ -323,18 +323,18 @@ class SettingsPage(QWidget):
 
         export_btn = QPushButton("Export Config")
         export_btn.setProperty("class", "secondaryBtn")
-        export_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        export_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         export_btn.clicked.connect(self._export_config)
 
         import_btn = QPushButton("Import Config")
         import_btn.setProperty("class", "secondaryBtn")
-        import_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        import_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         import_btn.clicked.connect(self._import_config)
 
         reset_btn = QPushButton("Reset Defaults")
         reset_btn.setProperty("class", "secondaryBtn")
         reset_btn.setStyleSheet(f"color: {CORAL};")
-        reset_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        reset_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         reset_btn.clicked.connect(self._reset_defaults)
 
         cfg_row.addWidget(export_btn)
@@ -364,7 +364,7 @@ class SettingsPage(QWidget):
         remove_btn = QPushButton("Remove Selected")
         remove_btn.setProperty("class", "secondaryBtn")
         remove_btn.setStyleSheet(f"color: {CORAL};")
-        remove_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        remove_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         remove_btn.clicked.connect(self._remove_excluded_folder)
         header.addWidget(remove_btn)
 
@@ -373,7 +373,7 @@ class SettingsPage(QWidget):
             f"background-color: {MINT}; color: #062017; border: none; border-radius: 6px;"
             " padding: 6px 14px; font-weight: 700; font-size: 12px;"
         )
-        add_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        add_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         add_btn.clicked.connect(self._add_excluded_folder)
         header.addWidget(add_btn)
         lay.addLayout(header)
@@ -410,7 +410,7 @@ class SettingsPage(QWidget):
             f"background-color: {MINT}; color: #062017; border: none; border-radius: 6px;"
             " padding: 10px 20px; font-weight: 700; font-size: 13px;"
         )
-        update_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        update_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         update_btn.clicked.connect(self._update_definitions)
         lay.addWidget(update_btn)
 
@@ -454,7 +454,7 @@ class SettingsPage(QWidget):
             f"color: {TEXT_DIM}; font-family: '{FONT_MONO}'; font-size: 12px;"
         )
         eicar_desc.setWordWrap(True)
-        eicar_desc.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        eicar_desc.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(eicar_desc)
 
         return card
@@ -561,10 +561,10 @@ class SettingsPage(QWidget):
             self,
             "Reset Default Settings",
             "Restore all General, Advanced, exclusion, and module settings to factory defaults?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
-        if reply != QMessageBox.Yes:
+        if reply != QMessageBox.StandardButton.Yes:
             return
         self.main_window.settings.reset_defaults()
         self.refresh_data()

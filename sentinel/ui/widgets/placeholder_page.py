@@ -1,7 +1,7 @@
 """Coming soon placeholder page."""
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QWidget, QVBoxLayout, QFrame, QLabel
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFrame, QLabel
 
 from sentinel.core.constants import FONT_DISPLAY, MINT, TEXT_DIM
 
@@ -17,19 +17,19 @@ class PlaceholderPage(QWidget):
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(48, 48, 48, 48)
         card_layout.setSpacing(12)
-        card_layout.setAlignment(Qt.AlignCenter)
+        card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         icon = QLabel("🔒")
-        icon.setAlignment(Qt.AlignCenter)
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         icon.setStyleSheet(f"font-size: 42px; color: {MINT}; background: transparent;")
 
         title_lbl = QLabel(title)
         title_lbl.setObjectName("placeholderTitle")
-        title_lbl.setAlignment(Qt.AlignCenter)
+        title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         desc_lbl = QLabel(description)
         desc_lbl.setObjectName("placeholderDesc")
-        desc_lbl.setAlignment(Qt.AlignCenter)
+        desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         desc_lbl.setWordWrap(True)
         desc_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
 

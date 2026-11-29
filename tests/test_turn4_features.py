@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import time
+from datetime import datetime
 from pathlib import Path
 
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtTest import QTest
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtTest import QTest
 
-from sentinel.core.models import ThreatType
+from sentinel.core.models import LogEntry, ThreatType
+from sentinel.core.performance import PerformanceMonitor
 from sentinel.core.settings import SettingsStore
 from sentinel.core.signature_db import SignatureDatabase
 from sentinel.core.signatures import SignatureChecker
@@ -18,9 +21,9 @@ from sentinel.ui.widgets.status_ring import StatusRing
 
 def test_main_window_has_no_os_titlebar_and_is_not_frameless(main_window):
     flags = main_window.windowFlags()
-    assert not bool(flags & Qt.FramelessWindowHint)
-    assert not bool(flags & Qt.WindowTitleHint)
-    assert bool(flags & Qt.CustomizeWindowHint)
+    assert not bool(flags & Qt.WindowType.FramelessWindowHint)
+    assert not bool(flags & Qt.WindowType.WindowTitleHint)
+    assert bool(flags & Qt.WindowType.CustomizeWindowHint)
     assert not main_window.windowIcon().isNull()
     assert main_window.window_bar.min_btn is not None
     assert main_window.window_bar.max_btn is not None
@@ -147,3 +150,34 @@ def test_heuristic_sensitivity_and_yara_flags(tmp_path):
         assert t_high == ThreatType.HEURISTIC
     finally:
         db.close()
+
+
+def test_performance_monitor_non_blocking_health():
+    monitor = PerformanceMonitor()
+    started = time.perf_counter()
+    health = monitor.get_system_health()
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.25
+    assert health.health_status in ("Good", "Fair", "Poor")
+
+
+def test_status_page_log_list_bounded(status_page):
+    status_page.log_list.clear()
+    now = datetime.now()
+    for i in range(175):
+        status_page._on_log_added_ui(
+            LogEntry(id=i, time_str="12:00:00", tag="INFO", message=f"Event #{i}", created_at=now)
+        )
+    assert status_page.log_list.count() == 150
+
+
+def test_privacy_page_async_trace_scan(main_window):
+    main_window._navigate_to("privacy")
+    privacy_page = main_window.pages["privacy"]
+    privacy_page._scan_traces()
+    for _ in range(40):
+        if privacy_page._trace_worker is None:
+            break
+        QTest.qWait(50)
+    assert privacy_page._trace_worker is None
+    assert privacy_page._cleanup_size_labels["temp_files"].text() != "Scanning..."

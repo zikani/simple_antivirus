@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -58,7 +58,7 @@ class QuarantinePage(QWidget):
 
         refresh_btn = QPushButton("Refresh")
         refresh_btn.setProperty("class", "secondaryBtn")
-        refresh_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        refresh_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         refresh_btn.clicked.connect(self._refresh_quarantine)
         row.addWidget(refresh_btn)
         return row
@@ -92,7 +92,7 @@ class QuarantinePage(QWidget):
         self.count_lbl.setStyleSheet(
             f"font-family: '{FONT_MONO}'; font-size: 32px; font-weight: 700; color: {CORAL};"
         )
-        self.count_lbl.setAlignment(Qt.AlignCenter)
+        self.count_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         s_lay.addWidget(self.count_lbl)
 
         row.addWidget(stats_card)
@@ -118,55 +118,59 @@ class QuarantinePage(QWidget):
     def _refresh_quarantine(self):
         records = self.main_window.quarantine.get_all_records()
         self.count_lbl.setText(str(len(records)))
-        self.table.clearSpans()
-        self.table.setRowCount(0)
+        self.table.setUpdatesEnabled(False)
+        try:
+            self.table.clearSpans()
+            self.table.setRowCount(0)
 
-        if not records:
-            self._show_empty_state()
-            return
+            if not records:
+                self._show_empty_state()
+                return
 
-        for record in records:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
+            for record in records:
+                row = self.table.rowCount()
+                self.table.insertRow(row)
 
-            self.table.setItem(row, 0, QTableWidgetItem(record.filename))
-            self.table.setItem(row, 1, QTableWidgetItem(record.original_path))
-            self.table.setItem(row, 2, QTableWidgetItem(record.threat_type))
-            self.table.setItem(
-                row, 3, QTableWidgetItem(record.quarantined_at.strftime("%Y-%m-%d %H:%M"))
-            )
+                self.table.setItem(row, 0, QTableWidgetItem(record.filename))
+                self.table.setItem(row, 1, QTableWidgetItem(record.original_path))
+                self.table.setItem(row, 2, QTableWidgetItem(record.threat_type))
+                self.table.setItem(
+                    row, 3, QTableWidgetItem(record.quarantined_at.strftime("%Y-%m-%d %H:%M"))
+                )
 
-            actions_widget = QWidget()
-            actions_layout = QHBoxLayout(actions_widget)
-            actions_layout.setContentsMargins(4, 2, 4, 2)
-            actions_layout.setSpacing(6)
+                actions_widget = QWidget()
+                actions_layout = QHBoxLayout(actions_widget)
+                actions_layout.setContentsMargins(4, 2, 4, 2)
+                actions_layout.setSpacing(6)
 
-            restore_btn = QPushButton("Restore")
-            restore_btn.setStyleSheet(
-                f"background-color: {MINT}; color: #062017; border: none; border-radius: 4px;"
-                " padding: 4px 10px; font-weight: 600; font-size: 11px;"
-            )
-            restore_btn.setCursor(QCursor(Qt.PointingHandCursor))
-            restore_btn.clicked.connect(lambda checked, r=record.id: self._restore_item(r))
+                restore_btn = QPushButton("Restore")
+                restore_btn.setStyleSheet(
+                    f"background-color: {MINT}; color: #062017; border: none; border-radius: 4px;"
+                    " padding: 4px 10px; font-weight: 600; font-size: 11px;"
+                )
+                restore_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                restore_btn.clicked.connect(lambda checked, r=record.id: self._restore_item(r))
 
-            delete_btn = QPushButton("Delete")
-            delete_btn.setStyleSheet(
-                f"background-color: {CORAL}; color: #062017; border: none; border-radius: 4px;"
-                " padding: 4px 10px; font-weight: 600; font-size: 11px;"
-            )
-            delete_btn.setCursor(QCursor(Qt.PointingHandCursor))
-            delete_btn.clicked.connect(lambda checked, r=record.id: self._delete_item(r))
+                delete_btn = QPushButton("Delete")
+                delete_btn.setStyleSheet(
+                    f"background-color: {CORAL}; color: #062017; border: none; border-radius: 4px;"
+                    " padding: 4px 10px; font-weight: 600; font-size: 11px;"
+                )
+                delete_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                delete_btn.clicked.connect(lambda checked, r=record.id: self._delete_item(r))
 
-            actions_layout.addWidget(restore_btn)
-            actions_layout.addWidget(delete_btn)
-            actions_layout.addStretch()
+                actions_layout.addWidget(restore_btn)
+                actions_layout.addWidget(delete_btn)
+                actions_layout.addStretch()
 
-            self.table.setCellWidget(row, 4, actions_widget)
+                self.table.setCellWidget(row, 4, actions_widget)
+        finally:
+            self.table.setUpdatesEnabled(True)
 
     def _show_empty_state(self):
         self.table.setRowCount(1)
         empty_label = QLabel("No items in quarantine")
-        empty_label.setAlignment(Qt.AlignCenter)
+        empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_label.setStyleSheet(f"color: {TEXT_DIM}; font-size: 14px; padding: 40px;")
         self.table.setCellWidget(0, 0, empty_label)
         self.table.setSpan(0, 0, 1, 5)
@@ -183,11 +187,11 @@ class QuarantinePage(QWidget):
             self,
             "Restore File",
             "Are you sure you want to restore this file? It will be moved back to its original location.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
 
-        if reply == QMessageBox.Yes:
+        if reply == QMessageBox.StandardButton.Yes:
             record = self.main_window.db.get_quarantine_by_id(record_id)
             success = self.main_window.quarantine.restore(record_id)
             if success:
@@ -205,11 +209,11 @@ class QuarantinePage(QWidget):
             self,
             "Delete Permanently",
             "Are you sure you want to delete this file permanently? This action cannot be undone.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
 
-        if reply == QMessageBox.Yes:
+        if reply == QMessageBox.StandardButton.Yes:
             record = self.main_window.db.get_quarantine_by_id(record_id)
             success = self.main_window.quarantine.delete_permanently(record_id)
             if success:

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, QTime
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt, QTime
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
@@ -113,7 +113,7 @@ class ScheduleScanDialog(QDialog):
 
         self.folder_btn = QPushButton("Choose Folder…")
         self.folder_btn.setProperty("class", "secondaryBtn")
-        self.folder_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        self.folder_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.folder_btn.clicked.connect(self._pick_folder)
         self.folder_btn.hide()
         extra_row.addWidget(self.folder_btn)
@@ -127,7 +127,7 @@ class ScheduleScanDialog(QDialog):
 
         add_btn = QPushButton("Add Schedule")
         add_btn.setObjectName("scanBtn")
-        add_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        add_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         add_btn.clicked.connect(self._add_schedule)
         extra_row.addWidget(add_btn)
 
@@ -147,7 +147,7 @@ class ScheduleScanDialog(QDialog):
         btn_row.addStretch()
         close_btn = QPushButton("Close")
         close_btn.setProperty("class", "secondaryBtn")
-        close_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         close_btn.clicked.connect(self.accept)
         btn_row.addWidget(close_btn)
         root.addLayout(btn_row)
@@ -228,7 +228,7 @@ class ScheduleScanDialog(QDialog):
 
             toggle_btn = QPushButton("Pause" if sched.enabled else "Enable")
             toggle_btn.setProperty("class", "actionBtn")
-            toggle_btn.setCursor(QCursor(Qt.PointingHandCursor))
+            toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             toggle_btn.clicked.connect(
                 lambda _, sid=sched.scan_id, en=sched.enabled: self._toggle_schedule(sid, not en)
             )
@@ -237,7 +237,7 @@ class ScheduleScanDialog(QDialog):
             del_btn = QPushButton("Delete")
             del_btn.setProperty("class", "actionBtn")
             del_btn.setStyleSheet(f"color: {CORAL};")
-            del_btn.setCursor(QCursor(Qt.PointingHandCursor))
+            del_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             del_btn.clicked.connect(lambda _, sid=sched.scan_id: self._delete_schedule(sid))
             lay.addWidget(del_btn)
 

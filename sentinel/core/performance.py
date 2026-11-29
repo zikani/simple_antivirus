@@ -53,10 +53,14 @@ class PerformanceMonitor:
     def __init__(self):
         self._junk_categories = None
         self._startup_programs = None
+        try:
+            psutil.cpu_percent(interval=None)
+        except Exception:
+            pass
     
-    def get_system_health(self) -> SystemHealth:
-        """Get current system health metrics."""
-        cpu_percent = psutil.cpu_percent(interval=0.5)
+    def get_system_health(self, cpu_sample_interval: float | None = None) -> SystemHealth:
+        """Get current system health metrics without blocking the caller by default."""
+        cpu_percent = psutil.cpu_percent(interval=cpu_sample_interval)
         
         memory = psutil.virtual_memory()
         memory_used_gb = memory.used / (1024**3)
@@ -176,6 +180,35 @@ class PerformanceMonitor:
             )
         return None
 
+    def _scandir_stats(self, root_dir: Path, suffix: str | None = None, max_files: int = 10000) -> tuple[list[Path], int]:
+        """Fast iterative directory traversal using os.scandir without following symlinks."""
+        paths: list[Path] = []
+        total_size = 0
+        stack = [str(root_dir)]
+        suffix_lower = suffix.lower() if suffix else None
+
+        while stack and len(paths) < max_files:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                if suffix_lower and not entry.name.lower().endswith(suffix_lower):
+                                    continue
+                                total_size += entry.stat(follow_symlinks=False).st_size
+                                paths.append(Path(entry.path))
+                                if len(paths) >= max_files:
+                                    break
+                        except (OSError, PermissionError):
+                            continue
+            except (OSError, PermissionError):
+                continue
+
+        return paths, total_size
+
     def _scan_browser_cache(self) -> Optional[JunkFileCategory]:
         """Scan browser cache directories."""
         cache_dirs = []
@@ -209,17 +242,9 @@ class PerformanceMonitor:
         for cache_dir in cache_dirs:
             if not cache_dir.exists():
                 continue
-            try:
-                for item in cache_dir.rglob("*"):
-                    if item.is_file():
-                        try:
-                            size = item.stat().st_size
-                            total_size += size
-                            paths.append(item)
-                        except (OSError, PermissionError):
-                            pass
-            except (OSError, PermissionError):
-                pass
+            found_paths, found_size = self._scandir_stats(cache_dir)
+            paths.extend(found_paths)
+            total_size += found_size
 
         if total_size > 0:
             return JunkFileCategory(
@@ -254,17 +279,9 @@ class PerformanceMonitor:
         for cache_dir in cache_dirs:
             if not cache_dir.exists():
                 continue
-            try:
-                for item in cache_dir.rglob("*"):
-                    if item.is_file():
-                        try:
-                            size = item.stat().st_size
-                            total_size += size
-                            paths.append(item)
-                        except (OSError, PermissionError):
-                            pass
-            except (OSError, PermissionError):
-                pass
+            found_paths, found_size = self._scandir_stats(cache_dir)
+            paths.extend(found_paths)
+            total_size += found_size
 
         if total_size > 0:
             return JunkFileCategory(
@@ -288,17 +305,9 @@ class PerformanceMonitor:
 
         for log_dir in log_dirs:
             if log_dir.exists():
-                try:
-                    for item in log_dir.rglob("*.log"):
-                        if item.is_file():
-                            try:
-                                size = item.stat().st_size
-                                total_size += size
-                                paths.append(item)
-                            except (OSError, PermissionError):
-                                pass
-                except (OSError, PermissionError):
-                    pass
+                found_paths, found_size = self._scandir_stats(log_dir, suffix=".log")
+                paths.extend(found_paths)
+                total_size += found_size
 
         if total_size > 0:
             return JunkFileCategory(
@@ -322,17 +331,9 @@ class PerformanceMonitor:
         for trash_dir in trash_dirs:
             if not trash_dir.exists():
                 continue
-            try:
-                for item in trash_dir.rglob("*"):
-                    if item.is_file():
-                        try:
-                            size = item.stat().st_size
-                            total_size += size
-                            paths.append(item)
-                        except (OSError, PermissionError):
-                            pass
-            except (OSError, PermissionError):
-                pass
+            found_paths, found_size = self._scandir_stats(trash_dir)
+            paths.extend(found_paths)
+            total_size += found_size
 
         if total_size > 0:
             return JunkFileCategory(

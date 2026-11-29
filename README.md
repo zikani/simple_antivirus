@@ -2,12 +2,12 @@
 
 <div align="center">
 
-![Python](https://img.shields.io/badge/Python-3.9%2B-blue)
-![PyQt5](https://img.shields.io/badge/PyQt5-5.15%2B-green)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
+![PyQt6](https://img.shields.io/badge/PyQt6-6.8%2B-green)
 ![License](https://img.shields.io/badge/License-GPL--3.0-emerald)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
-**A Windows-first, cross-platform open-source PyQt5 desktop security suite with real-time file monitoring, YARA & hash detection, quarantine management, firewall/network inspection, performance optimization, and scheduled scanning.**
+**A Windows-first, cross-platform open-source PyQt6 desktop security suite with real-time file monitoring, YARA & hash detection, quarantine management, firewall/network inspection, performance optimization, and scheduled scanning.**
 
 [Installation](#-installation) • [Documentation](#-documentation) • [Features](#-features) • [Roadmap](plan.md) • [Contributing](#-contributing)
 
@@ -46,7 +46,7 @@
 
 ### Prerequisites
 
-- Python 3.9 or higher
+- Python 3.11 or higher
 - Windows 10/11, Linux (X11/Wayland or headless Xvfb), or macOS
 
 ### Quick Start
@@ -115,7 +115,7 @@ sentinel/
 │   │   └── signatures.py          # SignatureChecker (EICAR, MD5/SHA-256, YARA, heuristics, cache)
 │   ├── ui/
 │   │   ├── main_window.py         # MainWindow with animated collapsible sidebar & system tray
-│   │   ├── styles.py              # Global PyQt5 QSS theme
+│   │   ├── styles.py              # Global PyQt6 QSS theme
 │   │   ├── widgets/
 │   │   │   ├── common.py          # QuickCard, ModuleCard, LogRow, icon badge helpers
 │   │   │   ├── schedule_dialog.py # Recurring scan schedule manager dialog

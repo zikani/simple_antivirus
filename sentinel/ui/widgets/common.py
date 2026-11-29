@@ -1,8 +1,8 @@
 """Shared UI helper widgets."""
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import QFrame, QLabel, QVBoxLayout, QHBoxLayout, QWidget
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import QFrame, QLabel, QVBoxLayout, QHBoxLayout, QWidget
 
 from sentinel.core.constants import (
     BLUE, BLUE_DIM, CORAL, CORAL_DIM, FONT_BODY, FONT_MONO, LINE, MINT, MINT_DIM,
@@ -41,7 +41,7 @@ else:
 def make_icon_label(icon_name, bg_color, fg_color, size=48, css_class="quickIcon", glyph_size=None):
     lbl = QLabel()
     lbl.setFixedSize(size, size)
-    lbl.setAlignment(Qt.AlignCenter)
+    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
     lbl.setProperty("class", css_class)
     radius = max(10, size // 4)
     lbl.setStyleSheet(
@@ -60,7 +60,7 @@ def make_icon_label(icon_name, bg_color, fg_color, size=48, css_class="quickIcon
 
 def hline():
     line = QFrame()
-    line.setFrameShape(QFrame.HLine)
+    line.setFrameShape(QFrame.Shape.HLine)
     line.setProperty("class", "statDivider")
     line.setFixedHeight(1)
     line.setStyleSheet(f"background-color: {LINE}; border: none;")
@@ -71,7 +71,7 @@ class QuickCard(QFrame):
     def __init__(self, icon_name, bg, fg, title, desc, on_click=None):
         super().__init__()
         self.setProperty("class", "quickCard")
-        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(10)
@@ -177,7 +177,7 @@ class LogRow(QWidget):
             f"font-size: 10px; font-weight: 700; font-family: '{FONT_BODY}';"
         )
         tag_lbl.setFixedWidth(58)
-        tag_lbl.setAlignment(Qt.AlignCenter)
+        tag_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         text_lbl = QLabel(text)
         text_lbl.setStyleSheet(

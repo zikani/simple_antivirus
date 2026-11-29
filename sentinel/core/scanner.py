@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PyQt5.QtCore import QThread, pyqtSignal
+from PyQt6.QtCore import QThread, pyqtSignal
 
 from sentinel.core.logger import ActivityLogger
 from sentinel.core.models import ScanReport, ScanType, ThreatItem, ThreatType

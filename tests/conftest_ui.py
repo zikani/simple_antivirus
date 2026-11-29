@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from PyQt5.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication
 
 # Add project root to path
 project_root = Path(__file__).parent.parent
@@ -32,6 +32,8 @@ def main_window(qapp):
     window.realtime.disable()
     if hasattr(window, "scheduler") and window.scheduler._timer.isActive():
         window.scheduler._timer.stop()
+    if hasattr(window, "_shutdown_background_workers"):
+        window._shutdown_background_workers()
     window.tray_icon.hide()
     window.close()
 

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import psutil
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
@@ -152,7 +152,7 @@ class FirewallPage(QWidget):
 
         refresh_btn = QPushButton("Refresh Sockets")
         refresh_btn.setProperty("class", "secondaryBtn")
-        refresh_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        refresh_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         refresh_btn.clicked.connect(self.refresh_data)
         row.addWidget(refresh_btn)
         return row
@@ -240,7 +240,7 @@ class FirewallPage(QWidget):
 
         add_btn = QPushButton("+ Add new rule")
         add_btn.setObjectName("addRuleBtn")
-        add_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        add_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         add_btn.setStyleSheet(
             f"background: transparent; color: {MINT}; border: 1px dashed {MINT};"
             " border-radius: 8px; padding: 10px; font-weight: 600; font-size: 13px;"
@@ -275,7 +275,7 @@ class FirewallPage(QWidget):
 
         toggle_btn = QPushButton("Disable" if is_active else "Enable")
         toggle_btn.setProperty("class", "actionBtn")
-        toggle_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         toggle_btn.clicked.connect(
             lambda _c, rid=rule["id"], en=is_active: self._toggle_rule(rid, not en)
         )
@@ -283,7 +283,7 @@ class FirewallPage(QWidget):
         del_btn = QPushButton("Delete")
         del_btn.setProperty("class", "actionBtn")
         del_btn.setStyleSheet(f"color: {CORAL};")
-        del_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        del_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         del_btn.clicked.connect(lambda _c, rid=rule["id"]: self._delete_rule(rid))
 
         layout.addWidget(status_dot)
@@ -307,7 +307,7 @@ class FirewallPage(QWidget):
 
     def _open_add_rule_dialog(self):
         dlg = AddFirewallRuleDialog(self)
-        if dlg.exec_() == QDialog.Accepted:
+        if dlg.exec() == QDialog.DialogCode.Accepted:
             data = dlg.get_rule_data()
             self.main_window.db.add_firewall_rule(
                 description=data["description"],
@@ -371,48 +371,52 @@ class FirewallPage(QWidget):
         listen_count = 0
         flagged_count = 0
 
-        self.connections_table.setRowCount(0)
-        for conn in conns[:100]:
-            laddr = f"{conn.laddr.ip}:{conn.laddr.port}" if conn.laddr else "—"
-            raddr = f"{conn.raddr.ip}:{conn.raddr.port}" if conn.raddr else "—"
-            lport = conn.laddr.port if conn.laddr else None
-            rport = conn.raddr.port if conn.raddr else None
+        self.connections_table.setUpdatesEnabled(False)
+        try:
+            self.connections_table.setRowCount(0)
+            for conn in conns[:100]:
+                laddr = f"{conn.laddr.ip}:{conn.laddr.port}" if conn.laddr else "—"
+                raddr = f"{conn.raddr.ip}:{conn.raddr.port}" if conn.raddr else "—"
+                lport = conn.laddr.port if conn.laddr else None
+                rport = conn.raddr.port if conn.raddr else None
 
-            proto = "TCP" if conn.type == 1 else ("UDP" if conn.type == 2 else str(conn.type))
-            status = conn.status or "OPEN"
+                proto = "TCP" if conn.type == 1 else ("UDP" if conn.type == 2 else str(conn.type))
+                status = conn.status or "OPEN"
 
-            if status == "LISTEN":
-                listen_count += 1
-            elif status == "ESTABLISHED":
-                active_count += 1
+                if status == "LISTEN":
+                    listen_count += 1
+                elif status == "ESTABLISHED":
+                    active_count += 1
 
-            pid = conn.pid
-            if pid and pid not in proc_names:
-                try:
-                    proc_names[pid] = psutil.Process(pid).name()
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    proc_names[pid] = f"pid:{pid}"
-            proc_name = proc_names.get(pid, "system") if pid else "system"
+                pid = conn.pid
+                if pid and pid not in proc_names:
+                    try:
+                        proc_names[pid] = psutil.Process(pid).name()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        proc_names[pid] = f"pid:{pid}"
+                proc_name = proc_names.get(pid, "system") if pid else "system"
 
-            inspection = "Allowed"
-            if (lport in blocked_ports) or (rport in blocked_ports):
-                inspection = "Matches BLOCK Rule"
-                flagged_count += 1
-            elif (lport in suspicious_ports) or (rport in suspicious_ports):
-                inspection = "Suspicious Port Signature"
-                flagged_count += 1
+                inspection = "Allowed"
+                if (lport in blocked_ports) or (rport in blocked_ports):
+                    inspection = "Matches BLOCK Rule"
+                    flagged_count += 1
+                elif (lport in suspicious_ports) or (rport in suspicious_ports):
+                    inspection = "Suspicious Port Signature"
+                    flagged_count += 1
 
-            row = self.connections_table.rowCount()
-            self.connections_table.insertRow(row)
-            self.connections_table.setItem(row, 0, QTableWidgetItem(proc_name))
-            self.connections_table.setItem(row, 1, QTableWidgetItem(proto))
-            self.connections_table.setItem(row, 2, QTableWidgetItem(laddr))
-            self.connections_table.setItem(row, 3, QTableWidgetItem(raddr))
-            self.connections_table.setItem(row, 4, QTableWidgetItem(status))
-            insp_item = QTableWidgetItem(inspection)
-            if inspection != "Allowed":
-                insp_item.setForeground(Qt.red)
-            self.connections_table.setItem(row, 5, insp_item)
+                row = self.connections_table.rowCount()
+                self.connections_table.insertRow(row)
+                self.connections_table.setItem(row, 0, QTableWidgetItem(proc_name))
+                self.connections_table.setItem(row, 1, QTableWidgetItem(proto))
+                self.connections_table.setItem(row, 2, QTableWidgetItem(laddr))
+                self.connections_table.setItem(row, 3, QTableWidgetItem(raddr))
+                self.connections_table.setItem(row, 4, QTableWidgetItem(status))
+                insp_item = QTableWidgetItem(inspection)
+                if inspection != "Allowed":
+                    insp_item.setForeground(Qt.GlobalColor.red)
+                self.connections_table.setItem(row, 5, insp_item)
+        finally:
+            self.connections_table.setUpdatesEnabled(True)
 
         self.active_stat_val.setText(str(active_count))
         self.listen_stat_val.setText(str(listen_count))

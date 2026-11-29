@@ -7,7 +7,7 @@ from sentinel.utils.headless_display import ensure_display
 
 
 def _load_app_icon():
-    from PyQt5.QtGui import QIcon
+    from PyQt6.QtGui import QIcon
 
     icon = QIcon()
     icons_dir = Path(__file__).resolve().parent.parent / "assets" / "icons"
@@ -19,7 +19,7 @@ def _load_app_icon():
 
 
 def create_app():
-    from PyQt5.QtWidgets import QApplication
+    from PyQt6.QtWidgets import QApplication
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Sentinel")
@@ -32,7 +32,7 @@ def create_app():
 
 def main():
     virtual_display = ensure_display()
-    from PyQt5.QtWidgets import QSystemTrayIcon
+    from PyQt6.QtWidgets import QSystemTrayIcon
     from sentinel.ui.main_window import MainWindow
 
     app = create_app()
@@ -43,4 +43,4 @@ def main():
         window._hide_window()
     else:
         window.show()
-    sys.exit(app.exec_())
+    sys.exit(app.exec())

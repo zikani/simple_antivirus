@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Generator
 
 import pytest
-from PyQt5.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication
 
 from sentinel.core.realtime import RealTimeProtection
 from sentinel.core.signature_db import SignatureDatabase
@@ -118,6 +118,8 @@ def main_window(qapp):
     window.realtime.disable()
     if hasattr(window, "scheduler") and window.scheduler._timer.isActive():
         window.scheduler._timer.stop()
+    if hasattr(window, "_shutdown_background_workers"):
+        window._shutdown_background_workers()
     window.tray_icon.hide()
     window.close()
 

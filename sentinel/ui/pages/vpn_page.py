@@ -7,9 +7,9 @@ import socket
 from pathlib import Path
 
 import psutil
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QCursor
-from PyQt5.QtWidgets import (
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -82,7 +82,7 @@ class VPNPage(QWidget):
 
         refresh_btn = QPushButton("Refresh")
         refresh_btn.setProperty("class", "secondaryBtn")
-        refresh_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        refresh_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         refresh_btn.clicked.connect(self.refresh_data)
         row.addWidget(refresh_btn)
         return row
@@ -181,7 +181,7 @@ class VPNPage(QWidget):
         btn_row = QHBoxLayout()
         inspect_btn = QPushButton("Inspect .ovpn / WireGuard .conf Profile")
         inspect_btn.setObjectName("scanBtn")
-        inspect_btn.setCursor(QCursor(Qt.PointingHandCursor))
+        inspect_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         inspect_btn.clicked.connect(self._inspect_vpn_profile)
         btn_row.addWidget(inspect_btn)
         btn_row.addStretch()
@@ -253,37 +253,41 @@ class VPNPage(QWidget):
         total_rx = 0
         total_tx = 0
 
-        self.if_table.setRowCount(0)
-        for iface in sorted(addrs.keys()):
-            iface_addrs = addrs[iface]
-            st = stats.get(iface)
-            is_up = bool(st and st.isup)
-            io = io_counters.get(iface)
-            rx = io.bytes_recv if io else 0
-            tx = io.bytes_sent if io else 0
-            total_rx += rx
-            total_tx += tx
+        self.if_table.setUpdatesEnabled(False)
+        try:
+            self.if_table.setRowCount(0)
+            for iface in sorted(addrs.keys()):
+                iface_addrs = addrs[iface]
+                st = stats.get(iface)
+                is_up = bool(st and st.isup)
+                io = io_counters.get(iface)
+                rx = io.bytes_recv if io else 0
+                tx = io.bytes_sent if io else 0
+                total_rx += rx
+                total_tx += tx
 
-            ipv4 = "—"
-            for addr in iface_addrs:
-                if addr.family == socket.AF_INET:
-                    ipv4 = addr.address
-                    if is_up and not iface.startswith("lo") and primary_ip == "Unavailable":
-                        primary_ip = addr.address
-                    break
+                ipv4 = "—"
+                for addr in iface_addrs:
+                    if addr.family == socket.AF_INET:
+                        ipv4 = addr.address
+                        if is_up and not iface.startswith("lo") and primary_ip == "Unavailable":
+                            primary_ip = addr.address
+                        break
 
-            is_tunnel = iface.lower().startswith(TUNNEL_PREFIXES)
-            if is_tunnel and is_up:
-                active_tunnels.append(iface)
+                is_tunnel = iface.lower().startswith(TUNNEL_PREFIXES)
+                if is_tunnel and is_up:
+                    active_tunnels.append(iface)
 
-            row = self.if_table.rowCount()
-            self.if_table.insertRow(row)
-            self.if_table.setItem(row, 0, QTableWidgetItem(iface))
-            self.if_table.setItem(row, 1, QTableWidgetItem("UP" if is_up else "DOWN"))
-            self.if_table.setItem(row, 2, QTableWidgetItem(ipv4))
-            self.if_table.setItem(row, 3, QTableWidgetItem("VPN / Tunnel" if is_tunnel else "Host Adapter"))
-            self.if_table.setItem(row, 4, QTableWidgetItem(_fmt_bytes(rx)))
-            self.if_table.setItem(row, 5, QTableWidgetItem(_fmt_bytes(tx)))
+                row = self.if_table.rowCount()
+                self.if_table.insertRow(row)
+                self.if_table.setItem(row, 0, QTableWidgetItem(iface))
+                self.if_table.setItem(row, 1, QTableWidgetItem("UP" if is_up else "DOWN"))
+                self.if_table.setItem(row, 2, QTableWidgetItem(ipv4))
+                self.if_table.setItem(row, 3, QTableWidgetItem("VPN / Tunnel" if is_tunnel else "Host Adapter"))
+                self.if_table.setItem(row, 4, QTableWidgetItem(_fmt_bytes(rx)))
+                self.if_table.setItem(row, 5, QTableWidgetItem(_fmt_bytes(tx)))
+        finally:
+            self.if_table.setUpdatesEnabled(True)
 
         if active_tunnels:
             self.status_badge.setText(f"Tunnel Active ({active_tunnels[0]})")

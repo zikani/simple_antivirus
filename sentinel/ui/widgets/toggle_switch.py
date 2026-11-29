@@ -1,8 +1,8 @@
 """Pill-shaped on/off toggle switch."""
 
-from PyQt5.QtCore import Qt, QRectF, pyqtProperty, QPropertyAnimation, QEasingCurve
-from PyQt5.QtGui import QColor, QPainter, QCursor
-from PyQt5.QtWidgets import QCheckBox
+from PyQt6.QtCore import Qt, QRectF, pyqtProperty, QPropertyAnimation, QEasingCurve
+from PyQt6.QtGui import QColor, QPainter, QCursor
+from PyQt6.QtWidgets import QCheckBox
 
 from sentinel.core.constants import MINT
 
@@ -11,12 +11,15 @@ class ToggleSwitch(QCheckBox):
     def __init__(self, checked=True, parent=None):
         super().__init__(parent)
         self.setChecked(checked)
-        self.setCursor(QCursor(Qt.PointingHandCursor))
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFixedSize(38, 22)
         self._knob_x = 19.0 if checked else 3.0
+        self._on_color = QColor(MINT)
+        self._off_color = QColor(90, 104, 128)
+        self._knob_color = QColor("#ffffff")
         self.anim = QPropertyAnimation(self, b"knobPos", self)
         self.anim.setDuration(160)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.toggled.connect(self._animate)
 
     def _animate(self, checked):
@@ -36,10 +39,10 @@ class ToggleSwitch(QCheckBox):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        track_color = QColor(MINT) if self.isChecked() else QColor(90, 104, 128)
-        p.setPen(Qt.NoPen)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track_color = self._on_color if self.isChecked() else self._off_color
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(track_color)
         p.drawRoundedRect(0, 0, 38, 22, 11, 11)
-        p.setBrush(QColor("#ffffff"))
+        p.setBrush(self._knob_color)
         p.drawEllipse(QRectF(self._knob_x, 3, 16, 16))
