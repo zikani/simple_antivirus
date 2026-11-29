@@ -97,7 +97,12 @@ jobs:
       - name: Run pytest suite with coverage
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -v --junitxml=test-results-${{ runner.os }}-py${{ matrix.python-version }}.xml --cov=sentinel --cov-report=xml:coverage-${{ runner.os }}-py${{ matrix.python-version }}.xml --cov-report=term-missing
+        run: >-
+          python -m pytest -v
+          --junitxml=test-results-${{ runner.os }}-py${{ matrix.python-version }}.xml
+          --cov=sentinel
+          --cov-report=xml:coverage-${{ runner.os }}-py${{ matrix.python-version }}.xml
+          --cov-report=term-missing
 
       - name: Upload test & coverage artifacts
         if: always()
