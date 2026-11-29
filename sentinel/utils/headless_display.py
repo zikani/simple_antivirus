@@ -240,11 +240,12 @@ def ensure_display() -> bool:
             _CHILDREN.append(vnc_proc)
             _wait_for_port("127.0.0.1", vnc_port, timeout=1.5)
 
+            bind_host = os.environ.get("SENTINEL_VNC_HOST", "0.0.0.0")  # nosec B104
             ws_proc = subprocess.Popen(
                 [
                     websockify_bin,
                     f"--web={novnc_dir}",
-                    f"0.0.0.0:{web_port}",
+                    f"{bind_host}:{web_port}",
                     f"127.0.0.1:{vnc_port}",
                 ],
                 env=env,

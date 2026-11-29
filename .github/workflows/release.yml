@@ -34,7 +34,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libmagic1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-xinerama0
+            libmagic1 libgl1 libegl1 libfontconfig1 libglib2.0-0 libxkbcommon-x11-0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 \
+            libxcb-cursor0 libdbus-1-3
 
       - name: Install dependencies & test
         env:
@@ -120,7 +123,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libmagic1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-xinerama0
+            libmagic1 libgl1 libegl1 libfontconfig1 libglib2.0-0 libxkbcommon-x11-0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 \
+            libxcb-cursor0 libdbus-1-3
 
       - name: Install dependencies & PyInstaller
         run: |

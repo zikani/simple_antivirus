@@ -253,6 +253,4 @@ QLabel.tagInfo {{ background-color: {BLUE_DIM}; color: {BLUE}; }}
 QLabel.tagDanger {{ background-color: {CORAL_DIM}; color: {CORAL}; }}
 """
 
-from sentinel.core.constants import AMBER, AMBER_DIM  # noqa: E402
-
 STYLESHEET += PAGE_EXTRA

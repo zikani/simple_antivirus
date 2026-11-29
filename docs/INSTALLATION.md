@@ -48,7 +48,7 @@ Core runtime dependencies installed from `requirements.txt`:
 
 > **Linux note (`python-magic` & Qt XCB)**: On Debian/Ubuntu, ensure `libmagic1`, `PyQt6.QtSvg`, and Qt XCB runtime libraries are available:
 > ```bash
-> sudo apt-get install -y libmagic1 libgl1 python3-pyqt6.qtsvg libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0
+> sudo apt-get install -y libmagic1 libgl1 libegl1 python3-pyqt6.qtsvg libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0
 > ```
 
 ### 4. Generate Icon Assets

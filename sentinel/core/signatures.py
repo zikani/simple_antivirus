@@ -46,7 +46,7 @@ class SignatureChecker:
         if not blacklist and not any(known_hashes.values()):
             return False, ""
         try:
-            md5 = hashlib.md5()
+            md5 = hashlib.md5(usedforsecurity=False)
             sha256 = hashlib.sha256()
             with open(file_path, "rb") as f:
                 for chunk in iter(lambda: f.read(8192), b""):

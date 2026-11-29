@@ -5,8 +5,8 @@ from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import QFrame, QLabel, QVBoxLayout, QHBoxLayout, QWidget
 
 from sentinel.core.constants import (
-    BLUE, BLUE_DIM, CORAL, CORAL_DIM, FONT_BODY, FONT_MONO, LINE, MINT, MINT_DIM,
-    TEXT, TEXT_DIM, TEXT_FAINT,
+    AMBER, AMBER_DIM, BLUE, BLUE_DIM, CORAL, CORAL_DIM, FONT_BODY, FONT_MONO,
+    LINE, MINT, MINT_DIM, TEXT, TEXT_DIM, TEXT_FAINT,
 )
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch
 
@@ -150,15 +150,13 @@ class ModuleCard(QFrame):
 class LogRow(QWidget):
     TAG_COLORS = {
         "ok": (MINT_DIM, MINT),
-        "warn": (AMBER_DIM, AMBER) if False else ("rgba(255,178,56,34)", "#FFB238"),
+        "warn": (AMBER_DIM, AMBER),
         "info": (BLUE_DIM, BLUE),
         "danger": (CORAL_DIM, CORAL),
     }
 
     def __init__(self, time_str, tag, text):
         super().__init__()
-        from sentinel.core.constants import AMBER, AMBER_DIM
-        self.TAG_COLORS["warn"] = (AMBER_DIM, AMBER)
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 7, 8, 7)

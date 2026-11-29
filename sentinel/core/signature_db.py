@@ -477,15 +477,16 @@ class SignatureDatabase:
         with closing(self._get_connection()) as conn:
             cursor = conn.cursor()
             counts = {}
-            for key, table in (
-                ("hashes", "hash_blacklist"),
-                ("known_hashes", "known_malware_hashes"),
-                ("extensions", "suspicious_extensions"),
-                ("double_extensions", "double_extension_patterns"),
-                ("yara_rules", "yara_rules"),
-                ("behavioral", "behavioral_signatures"),
-            ):
-                cursor.execute(f"SELECT COUNT(*) FROM {table}")
+            queries = (
+                ("hashes", "SELECT COUNT(*) FROM hash_blacklist"),
+                ("known_hashes", "SELECT COUNT(*) FROM known_malware_hashes"),
+                ("extensions", "SELECT COUNT(*) FROM suspicious_extensions"),
+                ("double_extensions", "SELECT COUNT(*) FROM double_extension_patterns"),
+                ("yara_rules", "SELECT COUNT(*) FROM yara_rules"),
+                ("behavioral", "SELECT COUNT(*) FROM behavioral_signatures"),
+            )
+            for key, query in queries:
+                cursor.execute(query)
                 counts[key] = int(cursor.fetchone()[0])
         counts["version"] = self.version
         counts["total"] = (
