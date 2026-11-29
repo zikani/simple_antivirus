@@ -55,8 +55,8 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt6 desktop security suite
 ### Phase 1: Immediate Stabilization & Core Fixes (Weeks 1–2)
 **Priority**: Critical
 
-- [x] **Migrate GUI to PyQt6 & Eliminate Main-Thread UI Stalls (`sentinel/ui/`, `sentinel/core/performance.py`, `requirements.txt`)**
-  - Migrated all Qt widgets, pages, `asset_generator.py`, tests, and headless launcher from PyQt5 to PyQt6 (`PyQt6>=6.8.0`) and updated runtime dependencies (`Pillow>=13.0.0`, `psutil>=7.0.0`, `watchdog>=6.0.0`, `cryptography>=44.0.0`, `yara-python>=4.5.1`)
+- [x] **Upgrade GUI to PyQt6 & Eliminate Main-Thread UI Stalls (`sentinel/ui/`, `sentinel/core/performance.py`, `requirements.txt`)**
+  - Upgraded all Qt widgets, pages, `asset_generator.py`, tests, and headless launcher to PyQt6 (`PyQt6>=6.8.0`) and updated runtime dependencies (`Pillow>=13.0.0`, `psutil>=7.0.0`, `watchdog>=6.0.0`, `cryptography>=44.0.0`, `yara-python>=4.5.1`)
   - Made `PerformanceMonitor.get_system_health()` non-blocking (`interval=None`), replaced slow `rglob("*")` junk/trace walks with `os.scandir`, moved junk/trace scans onto `QThread` workers, gated `PerformancePage` timer on visibility, cached `QPainter` pens, and capped `StatusPage.log_list` at 150 rows
 - [ ] **Clean & Harden Signature Feeds (`data/signatures.json`, `sentinel/core/signature_db.py`)**
   - Remove empty-file MD5 (`d41d8cd98f00b204e9800998ecf8427e`), trivial hashes, and placeholder strings
@@ -135,7 +135,7 @@ Sentinel Security Suite is an open-source (GPL-3.0) PyQt6 desktop security suite
 
 | Gate | Target | Current Baseline |
 |------|--------|------------------|
-| Automated Unit & UI Tests | >85% coverage across `sentinel/core/` | **69 passing tests** (`25` legacy skipped UI tests to modernize) |
+| Automated Unit & UI Tests | >85% coverage across `sentinel/core/` | **71 passing tests** (`25` legacy skipped UI tests to modernize) |
 | Windows & Linux CI | Green on `windows-latest` + `ubuntu-latest` (Py 3.11, 3.12) | Configured in `.github/workflows/ci.yml` |
 | Static Security Scan | Zero high-severity `bandit` findings | Enforced in CI `lint-and-security` job |
 | Quarantine Safety | Encrypted + non-executable `.quar` storage | Plain file move (targeted in Phase 1) |

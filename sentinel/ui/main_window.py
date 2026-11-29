@@ -593,6 +593,10 @@ class MainWindow(QMainWindow):
 
     def _shutdown_background_workers(self):
         """Stop timers and wait briefly for background page workers before teardown."""
+        status_page = self.pages.get("status")
+        if status_page is not None and hasattr(status_page, "ring"):
+            status_page.ring.stop_animations()
+
         perf_page = self.pages.get("performance")
         if perf_page is not None:
             if hasattr(perf_page, "refresh_timer") and perf_page.refresh_timer.isActive():

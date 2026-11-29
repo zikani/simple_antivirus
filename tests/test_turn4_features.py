@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import QPoint, QSize, Qt
 from PyQt6.QtTest import QTest
 
 from sentinel.core.models import LogEntry, ThreatType
@@ -17,6 +17,7 @@ from sentinel.core.signatures import SignatureChecker
 from sentinel.ui.main_window import SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED
 from sentinel.ui.widgets.common import ModuleCard, QuickCard
 from sentinel.ui.widgets.status_ring import StatusRing
+from sentinel.ui.widgets.toggle_switch import ToggleSwitch
 
 
 def test_main_window_has_no_os_titlebar_and_is_not_frameless(main_window):
@@ -181,3 +182,47 @@ def test_privacy_page_async_trace_scan(main_window):
         QTest.qWait(50)
     assert privacy_page._trace_worker is None
     assert privacy_page._cleanup_size_labels["temp_files"].text() != "Scanning..."
+
+
+def test_toggle_switch_click_and_animation(qapp):
+    toggle = ToggleSwitch(checked=False)
+    toggle.show()
+    assert toggle._knob_x == 3.0
+
+    # Clicking anywhere on the 38x22 pill (including right half) must toggle and animate
+    QTest.mouseClick(toggle, Qt.MouseButton.LeftButton, pos=QPoint(30, 11))
+    assert toggle.isChecked() is True
+    QTest.qWait(220)
+    assert abs(toggle._knob_x - 19.0) < 0.2
+
+    # Programmatic update even with blockSignals(True) must also animate/sync knob
+    toggle.blockSignals(True)
+    toggle.setChecked(False)
+    toggle.blockSignals(False)
+    QTest.qWait(220)
+    assert abs(toggle._knob_x - 3.0) < 0.2
+    toggle.close()
+
+
+def test_status_ring_animations(qapp):
+    ring = StatusRing()
+    ring.show()
+    QTest.qWait(40)
+    orbit_before = ring._orbit_angle
+    QTest.qWait(100)
+    assert ring._orbit_angle != orbit_before
+
+    ring.set_progress(40.0)
+    QTest.qWait(320)
+    assert abs(ring._progress - 40.0) < 0.5
+
+    ring.start_sweep()
+    assert ring.sweep_timer.isActive()
+    sweep_before = ring._sweep_angle
+    QTest.qWait(80)
+    assert ring._sweep_angle != sweep_before
+
+    ring.stop_animations()
+    assert not ring.sweep_timer.isActive()
+    assert not ring._idle_timer.isActive()
+    ring.close()

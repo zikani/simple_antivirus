@@ -426,6 +426,8 @@ class StatusPage(QWidget):
             )
             if not self.scanning:
                 self.ring.set_color(MINT)
+                self.ring.set_progress(100.0)
+                self.ring.set_idle_pulse(True)
                 self.ring.status_lbl.setText("Protected")
                 self.ring.sub_lbl.setText(f"{active}/{total} modules active")
         elif active > 0:
@@ -438,6 +440,8 @@ class StatusPage(QWidget):
             )
             if not self.scanning:
                 self.ring.set_color(AMBER)
+                self.ring.set_progress(round((active / total) * 100.0, 1))
+                self.ring.set_idle_pulse(True)
                 self.ring.status_lbl.setText("Partial")
                 self.ring.sub_lbl.setText(f"{active}/{total} modules active")
         else:
@@ -450,6 +454,8 @@ class StatusPage(QWidget):
             )
             if not self.scanning:
                 self.ring.set_color(CORAL)
+                self.ring.set_progress(0.0)
+                self.ring.set_idle_pulse(False)
                 self.ring.status_lbl.setText("Paused")
                 self.ring.sub_lbl.setText("0 modules active")
 
