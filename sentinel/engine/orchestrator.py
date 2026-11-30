@@ -406,33 +406,37 @@ class ScanOrchestrator:
         )
 
         processed = 0
-        for file_res in run_bounded_pipeline(
-            target_iter,
-            lambda disc: self.inspect_discovered_item(
-                disc,
-                request,
-                definition_version=scan_definition_version,
-                policy_sig=scan_policy_sig,
-            ),
-            max_workers=request.max_workers,
-            queue_maxsize=request.queue_maxsize,
-            cancellation_token=token,
-        ):
-            results.append(file_res)
-            summary.record_result(file_res)
-            processed += 1
-            if progress_callback is not None:
-                try:
-                    progress_callback(
-                        ScanProgress(
-                            processed=processed,
-                            total_discovered=None,
-                            current_file=str(file_res.path),
-                            percent=min(99, processed % 100),
+        self.cache.begin_batch()
+        try:
+            for file_res in run_bounded_pipeline(
+                target_iter,
+                lambda disc: self.inspect_discovered_item(
+                    disc,
+                    request,
+                    definition_version=scan_definition_version,
+                    policy_sig=scan_policy_sig,
+                ),
+                max_workers=request.max_workers,
+                queue_maxsize=request.queue_maxsize,
+                cancellation_token=token,
+            ):
+                results.append(file_res)
+                summary.record_result(file_res)
+                processed += 1
+                if progress_callback is not None:
+                    try:
+                        progress_callback(
+                            ScanProgress(
+                                processed=processed,
+                                total_discovered=None,
+                                current_file=str(file_res.path),
+                                percent=min(99, processed % 100),
+                            )
                         )
-                    )
-                except Exception as exc:  # pragma: no cover
-                    logger.debug("Progress callback raised: %s", exc)
+                    except Exception as exc:  # pragma: no cover
+                        logger.debug("Progress callback raised: %s", exc)
+        finally:
+            self.cache.end_batch()
 
         finished_at = datetime.now(timezone.utc)
         summary.scan_cancelled = token.is_cancelled
