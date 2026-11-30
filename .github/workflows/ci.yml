@@ -88,7 +88,8 @@ jobs:
 
   wdk-driver-build:
     name: Windows Kernel Minifilter WDK Build (.sys)
-    runs-on: windows-latest
+    # WDK 10.0.26100.6584 ships MSBuild 17 tasks; pair it with VS 2022.
+    runs-on: windows-2022
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -100,6 +101,15 @@ jobs:
         uses: microsoft/setup-msbuild@v3
         with:
           msbuild-architecture: x64
+
+      - name: Verify Visual Studio 2022 / MSBuild 17 toolchain
+        shell: pwsh
+        run: |
+          $versionText = (& msbuild -version -nologo | Out-String)
+          Write-Host $versionText
+          if ($versionText -notmatch '(?m)^\s*17\.') {
+            throw "WDK 10.0.26100.6584 requires Visual Studio 2022 / MSBuild 17. Found: $versionText"
+          }
 
       - name: Restore WDK & Windows SDK NuGet packages
         run: nuget restore native/sentinel_minifilter/packages.config -PackagesDirectory native/sentinel_minifilter/packages
