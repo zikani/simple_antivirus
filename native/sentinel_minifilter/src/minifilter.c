@@ -1,7 +1,7 @@
 /*
  * Sentinel Security Suite — Telemetry-First Windows Filter Manager Minifilter
  *
- * Build target: Windows Driver Kit (WDK) x64 (`_KERNEL_MODE` defined).
+ * Build target: Windows Driver Kit (WDK) x64 (`SENTINEL_WDK_BUILD` defined).
  * Policy:
  *   - Observes bounded IRP_MJ_CREATE, IRP_MJ_SET_INFORMATION, and IRP_MJ_CLEANUP metadata.
  *   - Never performs YARA, hashing, archive parsing, or indefinite synchronous user-mode waits.
@@ -11,7 +11,7 @@
 
 #include "minifilter_protocol.h"
 
-#ifdef _KERNEL_MODE
+#ifdef SENTINEL_WDK_BUILD
 
 #include <fltKernel.h>
 #include <ntstrsafe.h>
