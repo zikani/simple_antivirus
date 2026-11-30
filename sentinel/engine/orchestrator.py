@@ -134,7 +134,12 @@ class ScanOrchestrator:
             return [], [f"Archive member read failure: {exc}"]
 
     def inspect_discovered_item(
-        self, item: DiscoveredItem, request: ScanRequest
+        self,
+        item: DiscoveredItem,
+        request: ScanRequest,
+        *,
+        definition_version: Optional[str] = None,
+        policy_sig: Optional[str] = None,
     ) -> FileScanResult:
         t0 = time.perf_counter()
         token = request.cancellation_token
@@ -220,8 +225,8 @@ class ScanOrchestrator:
                 inode=snap.inode,
             )
 
-        def_version = self.definition_store.version
-        policy_sig = self._policy_signature(request)
+        def_version = definition_version or self.definition_store.version
+        effective_policy_sig = policy_sig or self._policy_signature(request)
 
         if request.use_cache and snap.identity_verified:
             cached = self.cache.lookup(
@@ -231,7 +236,7 @@ class ScanOrchestrator:
                 sha256=snap.sha256,
                 engine_version=self.config.engine_version,
                 definition_version=def_version,
-                policy_sig=policy_sig,
+                policy_sig=effective_policy_sig,
                 device_id=snap.device_id,
                 inode=snap.inode,
             )
@@ -386,6 +391,11 @@ class ScanOrchestrator:
         )
         results: list[FileScanResult] = []
 
+        # Definition and policy metadata are immutable for this scan. Compute once,
+        # rather than querying the definition database for every file.
+        scan_definition_version = self.definition_store.version
+        scan_policy_sig = self._policy_signature(request)
+
         target_iter = iter_scan_targets(
             request.targets,
             exclusions=request.exclusions,
@@ -397,7 +407,12 @@ class ScanOrchestrator:
         processed = 0
         for file_res in run_bounded_pipeline(
             target_iter,
-            lambda disc: self.inspect_discovered_item(disc, request),
+            lambda disc: self.inspect_discovered_item(
+                disc,
+                request,
+                definition_version=scan_definition_version,
+                policy_sig=scan_policy_sig,
+            ),
             max_workers=request.max_workers,
             queue_maxsize=request.queue_maxsize,
             cancellation_token=token,
