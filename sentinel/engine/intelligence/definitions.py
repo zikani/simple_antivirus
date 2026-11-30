@@ -53,6 +53,7 @@ class DefinitionStore:
         self._lock = threading.RLock()
         self._indicator_cache: dict[str, tuple[str, ...]] = {}
         self._sha_cache: dict[str, Optional[HashDefinition]] = {}
+        self._sha_cache_loaded = False
         self._init_schema()
         if json_seed_path is not None and json_seed_path.exists():
             if self.is_empty():
@@ -120,6 +121,7 @@ class DefinitionStore:
         with self._lock:
             self._indicator_cache.clear()
             self._sha_cache.clear()
+            self._sha_cache_loaded = False
 
     def is_empty(self) -> bool:
         with self._lock, closing(self._connect()) as conn:
@@ -154,7 +156,21 @@ class DefinitionStore:
     def add_sha256_definition(self, entry: dict[str, Any]) -> HashDefinition:
         validated = validate_definition_entry(entry)
         with self._lock:
-            self._sha_cache.pop(validated["sha256"], None)
+            if self._sha_cache_loaded:
+                self._sha_cache[validated["sha256"]] = (
+                    None if validated["review_status"] == "disabled" else HashDefinition(
+                        sha256=validated["sha256"],
+                        category=validated["category"],
+                        family=validated["family"],
+                        source=validated["source"],
+                        identifier=validated["identifier"],
+                        version=validated["version"],
+                        added_at=validated["added_at"] or datetime.now(timezone.utc).isoformat(),
+                        review_status=validated["review_status"],
+                    )
+                )
+            else:
+                self._sha_cache.pop(validated["sha256"], None)
         added_at = validated["added_at"] or datetime.now(timezone.utc).isoformat()
         enabled = 0 if validated["review_status"] == "disabled" else 1
         with self._lock, closing(self._connect()) as conn:
@@ -204,35 +220,33 @@ class DefinitionStore:
         from sentinel.engine.intelligence.validator import DISALLOWED_TRIVIAL_SHA256
         if normalized in DISALLOWED_TRIVIAL_SHA256:
             return None
+        # Load the enabled hash index once. The store is updated atomically and
+        # clear_caches() invalidates this snapshot after imports/reloads.
         with self._lock:
-            if normalized in self._sha_cache:
-                return self._sha_cache[normalized]
-        with self._lock, closing(self._connect()) as conn:
-            row = conn.execute(
-                """
-                SELECT sha256, category, family, source, identifier, version, added_at, review_status
-                FROM sha256_definitions
-                WHERE sha256 = ? AND enabled = 1 AND review_status != 'disabled'
-                """,
-                (normalized,),
-            ).fetchone()
-        if not row:
-            with self._lock:
-                self._sha_cache[normalized] = None
-            return None
-        result = HashDefinition(
-            sha256=row["sha256"],
-            category=row["category"],
-            family=row["family"],
-            source=row["source"],
-            identifier=row["identifier"],
-            version=row["version"],
-            added_at=row["added_at"],
-            review_status=row["review_status"],
-        )
-        with self._lock:
-            self._sha_cache[normalized] = result
-        return result
+            if not self._sha_cache_loaded:
+                with closing(self._connect()) as conn:
+                    rows = conn.execute(
+                        """
+                        SELECT sha256, category, family, source, identifier, version, added_at, review_status
+                        FROM sha256_definitions
+                        WHERE enabled = 1 AND review_status != 'disabled'
+                        """
+                    ).fetchall()
+                self._sha_cache = {
+                    str(row["sha256"]): HashDefinition(
+                        sha256=row["sha256"],
+                        category=row["category"],
+                        family=row["family"],
+                        source=row["source"],
+                        identifier=row["identifier"],
+                        version=row["version"],
+                        added_at=row["added_at"],
+                        review_status=row["review_status"],
+                    )
+                    for row in rows
+                }
+                self._sha_cache_loaded = True
+            return self._sha_cache.get(normalized)
 
     def get_sha256_definitions(self, only_enabled: bool = True) -> list[HashDefinition]:
         query = (
