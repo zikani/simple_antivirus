@@ -367,7 +367,7 @@ class ScanOrchestrator:
                 mtime_ns=snap.mtime_ns,
                 engine_version=self.config.engine_version,
                 definition_version=def_version,
-                policy_sig=policy_sig,
+                policy_sig=effective_policy_sig,
                 device_id=snap.device_id,
                 inode=snap.inode,
             )
@@ -384,16 +384,17 @@ class ScanOrchestrator:
         t0 = time.perf_counter()
         token = request.cancellation_token or CancellationToken()
 
+# Definition and policy metadata are immutable for this scan. Compute once,
+        # rather than querying the definition database for every file.
+        scan_definition_version = self.definition_store.version
         summary = ScanSummary(
             engine_version=self.config.engine_version,
-            definition_version=self.definition_store.version,
+            definition_version=scan_definition_version,
             verdict_policy_version=VerdictPolicy.version,
         )
         results: list[FileScanResult] = []
 
-        # Definition and policy metadata are immutable for this scan. Compute once,
-        # rather than querying the definition database for every file.
-        scan_definition_version = self.definition_store.version
+        # Capture the definition/policy fingerprint once for the entire batch.
         scan_policy_sig = self._policy_signature(request)
 
         target_iter = iter_scan_targets(
