@@ -42,6 +42,7 @@ from sentinel.engine.intelligence.updater import DefinitionUpdater, load_ed25519
 from sentinel.ui.widgets.common import hline, make_icon_label
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch
 from sentinel.utils.paths import app_data_dir, signatures_path
+from sentinel.version import __version__
 
 
 class _DefinitionUpdateWorker(QThread):
@@ -594,7 +595,7 @@ class SettingsPage(QWidget):
         title.setStyleSheet(
             f"font-family: '{FONT_DISPLAY}'; font-size: 18px; font-weight: 700; color: {TEXT};"
         )
-        version = QLabel("Version 1.0.0 — All modules unlocked under GPL-3.0")
+        version = QLabel(f"Version {__version__} — All modules unlocked under GPL-3.0")
         version.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
         title_col.addWidget(title)
         title_col.addWidget(version)
