@@ -31,7 +31,8 @@ typedef struct SentinelServiceHealth {
 typedef struct SentinelServiceContext {
     SentinelServiceHealth health;
     SentinelPolicySnapshot active_policy;
-    SentinelIpcMessage queue[SENTINEL_SVC_MAX_QUEUE];
+    /* Keep the large ring buffer off the Windows 1 MiB default thread stack. */
+    SentinelIpcMessage* queue;
     uint32_t head;
     uint32_t tail;
     uint32_t count;
