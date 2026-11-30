@@ -54,21 +54,33 @@ class ScanCache:
         self._lock = threading.RLock()
         self._pending_writes: list[tuple] = []
         self._batch_depth = 0
+        self._batch_connection: Optional[sqlite3.Connection] = None
         self._init_schema()
 
     def begin_batch(self) -> None:
         """Defer cache writes until the current scan batch has finished."""
         with self._lock:
             self._batch_depth += 1
+            if self._batch_depth == 1:
+                self._batch_connection = sqlite3.connect(
+                    str(self.db_path), timeout=30.0, check_same_thread=False
+                )
+                self._batch_connection.row_factory = sqlite3.Row
 
     def end_batch(self) -> None:
-        """Finish a scan batch and persist all queued cache entries in one transaction."""
+        """Finish a scan batch, persist writes, and close its shared SQLite connection."""
         with self._lock:
             if self._batch_depth > 0:
                 self._batch_depth -= 1
             should_flush = self._batch_depth == 0
         if should_flush:
-            self.flush()
+            try:
+                self.flush()
+            finally:
+                with self._lock:
+                    if self._batch_connection is not None:
+                        self._batch_connection.close()
+                        self._batch_connection = None
 
     def flush(self) -> None:
         """Persist pending cache entries with one executemany transaction."""
@@ -78,33 +90,40 @@ class ScanCache:
             pending = self._pending_writes
             self._pending_writes = []
             try:
-                with closing(self._connect()) as conn:
-                    conn.executemany(
-                        """
-                        INSERT OR REPLACE INTO scan_cache (
-                            path, size_bytes, mtime_ns, device_id, inode, sha256,
-                            engine_version, definition_version, policy_sig,
-                            status, verdict, file_type, reason, evidence_json, cached_at
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        pending,
-                    )
-                    row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
-                    if row and row[0] > self.max_entries:
-                        excess = row[0] - self.max_entries
-                        conn.execute(
-                            """
-                            DELETE FROM scan_cache WHERE rowid IN (
-                                SELECT rowid FROM scan_cache ORDER BY cached_at ASC LIMIT ?
-                            )
-                            """,
-                            (excess,),
-                        )
-                    conn.commit()
+                conn = self._batch_connection
+                if conn is None:
+                    with closing(self._connect()) as standalone:
+                        self._write_pending(standalone, pending)
+                else:
+                    self._write_pending(conn, pending)
             except Exception:
                 self._pending_writes = pending + self._pending_writes
                 raise
+
+    def _write_pending(self, conn: sqlite3.Connection, pending: list[tuple]) -> None:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO scan_cache (
+                path, size_bytes, mtime_ns, device_id, inode, sha256,
+                engine_version, definition_version, policy_sig,
+                status, verdict, file_type, reason, evidence_json, cached_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            pending,
+        )
+        row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
+        if row and row[0] > self.max_entries:
+            excess = row[0] - self.max_entries
+            conn.execute(
+                """
+                DELETE FROM scan_cache WHERE rowid IN (
+                    SELECT rowid FROM scan_cache ORDER BY cached_at ASC LIMIT ?
+                )
+                """,
+                (excess,),
+            )
+        conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
@@ -165,26 +184,22 @@ class ScanCache:
         with self._lock:
             if self._batch_depth == 0 and self._pending_writes:
                 self.flush()
-        with self._lock, closing(self._connect()) as conn:
-            row = conn.execute(
-                """
-                SELECT status, verdict, file_type, reason, evidence_json, cached_at
-                FROM scan_cache
-                WHERE path = ? AND size_bytes = ? AND mtime_ns = ? AND device_id = ? AND inode = ?
-                  AND sha256 = ? AND engine_version = ? AND definition_version = ? AND policy_sig = ?
-                """,
-                (
-                    str(path),
-                    size_bytes,
-                    mtime_ns,
-                    int(device_id),
-                    int(inode),
-                    sha256,
-                    engine_version,
-                    definition_version,
-                    policy_sig,
-                ),
-            ).fetchone()
+        params = (
+            str(path), size_bytes, mtime_ns, int(device_id), int(inode), sha256,
+            engine_version, definition_version, policy_sig,
+        )
+        query = """
+            SELECT status, verdict, file_type, reason, evidence_json, cached_at
+            FROM scan_cache
+            WHERE path = ? AND size_bytes = ? AND mtime_ns = ? AND device_id = ? AND inode = ?
+              AND sha256 = ? AND engine_version = ? AND definition_version = ? AND policy_sig = ?
+        """
+        with self._lock:
+            if self._batch_depth > 0 and self._batch_connection is not None:
+                row = self._batch_connection.execute(query, params).fetchone()
+            else:
+                with closing(self._connect()) as conn:
+                    row = conn.execute(query, params).fetchone()
         if not row:
             return None
 
