@@ -646,10 +646,12 @@ class SettingsPage(QWidget):
 
     def _core_definition_store(self) -> DefinitionStore:
         seed = signatures_path()
-        return DefinitionStore(
-            app_data_dir() / "core_definitions.db",
-            json_seed_path=seed if seed.exists() else None,
-        )
+        store = DefinitionStore(app_data_dir() / "core_definitions.db")
+        # Seed a brand-new store once. Never re-import the bundled baseline into
+        # an existing store: that would undo an explicit LKG rollback.
+        if store.is_empty() and seed.exists():
+            store.import_json_baseline(seed)
+        return store
 
     def _refresh_definitions_label(self):
         store = self._core_definition_store()
