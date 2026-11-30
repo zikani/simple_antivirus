@@ -9,6 +9,7 @@ import shutil
 import socket
 import sqlite3
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -115,13 +116,16 @@ class DefinitionUpdater:
         self._dns_resolver = dns_resolver or _default_dns_resolver
 
     def _snapshot_database(self, source: Path, destination: Path) -> None:
-        """Create a consistent SQLite snapshot, including committed WAL pages."""
+        """Create a consistent SQLite snapshot and close both handles before returning."""
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists():
             destination.unlink()
-        with sqlite3.connect(str(source), timeout=30.0) as src:
-            with sqlite3.connect(str(destination), timeout=30.0) as dst:
+        # sqlite3.Connection's context manager commits/rolls back; it does NOT close.
+        # Explicit closing is required on Windows before replacing or renaming files.
+        with closing(sqlite3.connect(str(source), timeout=30.0)) as src:
+            with closing(sqlite3.connect(str(destination), timeout=30.0)) as dst:
                 src.backup(dst)
+                dst.commit()
 
     def validate_remote_url(self, url: str, *, strict_dns: bool = False) -> str:
         raw = str(url or "").strip()
@@ -315,9 +319,17 @@ class DefinitionUpdater:
 
         # 3. Backup last-known-good store before staging
         if self.store.db_path.exists():
-            tmp_lkg = self.lkg_path.with_suffix(".tmp")
-            self._snapshot_database(self.store.db_path, tmp_lkg)
-            os.replace(tmp_lkg, self.lkg_path)
+            fd, tmp_name = tempfile.mkstemp(
+                prefix="definitions-lkg-", suffix=".tmp", dir=str(self.backup_dir)
+            )
+            os.close(fd)
+            tmp_lkg = Path(tmp_name)
+            try:
+                self._snapshot_database(self.store.db_path, tmp_lkg)
+                os.replace(tmp_lkg, self.lkg_path)
+            finally:
+                if tmp_lkg.exists():
+                    tmp_lkg.unlink()
 
         # 4. Stage into a temporary DB, validate, then atomically swap into place
         fd, staged_name = tempfile.mkstemp(
