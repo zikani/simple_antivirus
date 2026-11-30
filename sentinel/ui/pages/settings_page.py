@@ -55,8 +55,10 @@ class _DefinitionUpdateWorker(QThread):
         bundle_path: str = "",
         pubkey_path: str = "",
         restore_lkg: bool = False,
+        definitions_db_path: Optional[Path] = None,
     ):
         super().__init__()
+        self.definitions_db_path = Path(definitions_db_path) if definitions_db_path else None
         self.feed_url = feed_url.strip()
         self.bundle_path = bundle_path.strip()
         self.pubkey_path = pubkey_path.strip()
@@ -64,7 +66,7 @@ class _DefinitionUpdateWorker(QThread):
 
     def run(self) -> None:
         try:
-            engine = SentinelEngine.default()
+            engine = SentinelEngine.default(definitions_db_path=self.definitions_db_path)
             public_key = None
             if self.pubkey_path:
                 public_key = load_ed25519_public_key(Path(self.pubkey_path))
@@ -846,6 +848,7 @@ class SettingsPage(QWidget):
             bundle_path=bundle_path,
             pubkey_path=self.pubkey_path_edit.text().strip(),
             restore_lkg=restore_lkg,
+            definitions_db_path=self._core_definition_store().db_path,
         )
         self._def_worker.finished_update.connect(
             self._on_definition_worker_finished, Qt.ConnectionType.QueuedConnection
