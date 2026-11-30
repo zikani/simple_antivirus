@@ -1,3 +1,3 @@
 """Sentinel — Security Dashboard desktop application."""
 
-__version__ = "1.0.0"
+from sentinel.version import __version__
