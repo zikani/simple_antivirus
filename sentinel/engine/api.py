@@ -165,7 +165,7 @@ class SentinelEngine:
             self.definition_store,
             public_key=public_key,
             hmac_secret=hmac_secret,
-            backup_dir=app_data_dir() / "definitions_lkg",
+            backup_dir=self.definition_store.db_path.parent / "definitions_lkg",
         )
         result = updater.fetch_and_apply(
             url, allow_rollback=allow_rollback, timeout=timeout
@@ -177,7 +177,7 @@ class SentinelEngine:
         """Restore the last-known-good definition database snapshot and reload detectors."""
         updater = DefinitionUpdater(
             self.definition_store,
-            backup_dir=app_data_dir() / "definitions_lkg",
+            backup_dir=self.definition_store.db_path.parent / "definitions_lkg",
         )
         restored = updater.restore_last_known_good()
         if restored:
