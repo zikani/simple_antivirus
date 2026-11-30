@@ -52,7 +52,59 @@ class ScanCache:
         self.max_entries = max(100, int(max_entries))
         self.ttl_seconds = max(1, int(ttl_seconds))
         self._lock = threading.RLock()
+        self._pending_writes: list[tuple] = []
+        self._batch_depth = 0
         self._init_schema()
+
+    def begin_batch(self) -> None:
+        """Defer cache writes until the current scan batch has finished."""
+        with self._lock:
+            self._batch_depth += 1
+
+    def end_batch(self) -> None:
+        """Finish a scan batch and persist all queued cache entries in one transaction."""
+        with self._lock:
+            if self._batch_depth > 0:
+                self._batch_depth -= 1
+            should_flush = self._batch_depth == 0
+        if should_flush:
+            self.flush()
+
+    def flush(self) -> None:
+        """Persist pending cache entries with one executemany transaction."""
+        with self._lock:
+            if not self._pending_writes:
+                return
+            pending = self._pending_writes
+            self._pending_writes = []
+            try:
+                with closing(self._connect()) as conn:
+                    conn.executemany(
+                        """
+                        INSERT OR REPLACE INTO scan_cache (
+                            path, size_bytes, mtime_ns, device_id, inode, sha256,
+                            engine_version, definition_version, policy_sig,
+                            status, verdict, file_type, reason, evidence_json, cached_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        pending,
+                    )
+                    row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
+                    if row and row[0] > self.max_entries:
+                        excess = row[0] - self.max_entries
+                        conn.execute(
+                            """
+                            DELETE FROM scan_cache WHERE rowid IN (
+                                SELECT rowid FROM scan_cache ORDER BY cached_at ASC LIMIT ?
+                            )
+                            """,
+                            (excess,),
+                        )
+                    conn.commit()
+            except Exception:
+                self._pending_writes = pending + self._pending_writes
+                raise
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
@@ -110,6 +162,9 @@ class ScanCache:
         device_id: int = 0,
         inode: int = 0,
     ) -> Optional[FileScanResult]:
+        with self._lock:
+            if self._batch_depth == 0 and self._pending_writes:
+                self.flush()
         with self._lock, closing(self._connect()) as conn:
             row = conn.execute(
                 """
@@ -209,49 +264,31 @@ class ScanCache:
             ]
         )
         now = datetime.now(timezone.utc).isoformat()
-        with self._lock, closing(self._connect()) as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO scan_cache (
-                    path, size_bytes, mtime_ns, device_id, inode, sha256,
-                    engine_version, definition_version, policy_sig,
-                    status, verdict, file_type, reason, evidence_json, cached_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(result.path),
-                    result.size_bytes,
-                    mtime_ns,
-                    int(device_id),
-                    int(inode),
-                    result.sha256,
-                    engine_version,
-                    definition_version,
-                    policy_sig,
-                    result.status.value,
-                    result.verdict.value,
-                    result.file_type,
-                    result.reason,
-                    evidence_payload,
-                    now,
-                ),
-            )
-            # Evict oldest entries if table grows beyond cap
-            row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
-            if row and row[0] > self.max_entries:
-                excess = row[0] - self.max_entries
-                conn.execute(
-                    """
-                    DELETE FROM scan_cache WHERE rowid IN (
-                        SELECT rowid FROM scan_cache ORDER BY cached_at ASC LIMIT ?
-                    )
-                    """,
-                    (excess,),
-                )
-            conn.commit()
+        row = (
+            str(result.path),
+            result.size_bytes,
+            mtime_ns,
+            int(device_id),
+            int(inode),
+            result.sha256,
+            engine_version,
+            definition_version,
+            policy_sig,
+            result.status.value,
+            result.verdict.value,
+            result.file_type,
+            result.reason,
+            evidence_payload,
+            now,
+        )
+        with self._lock:
+            self._pending_writes.append(row)
+            flush_now = self._batch_depth == 0
+        if flush_now:
+            self.flush()
 
     def clear(self) -> int:
+        self.flush()
         with self._lock, closing(self._connect()) as conn:
             row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
             count = int(row[0]) if row else 0
