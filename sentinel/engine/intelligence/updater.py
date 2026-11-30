@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -112,6 +113,15 @@ class DefinitionUpdater:
         self.backup_dir.mkdir(parents=True, exist_ok=True)
         self.lkg_path = self.backup_dir / "definitions.lkg.db"
         self._dns_resolver = dns_resolver or _default_dns_resolver
+
+    def _snapshot_database(self, source: Path, destination: Path) -> None:
+        """Create a consistent SQLite snapshot, including committed WAL pages."""
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            destination.unlink()
+        with sqlite3.connect(str(source), timeout=30.0) as src:
+            with sqlite3.connect(str(destination), timeout=30.0) as dst:
+                src.backup(dst)
 
     def validate_remote_url(self, url: str, *, strict_dns: bool = False) -> str:
         raw = str(url or "").strip()
@@ -306,7 +316,7 @@ class DefinitionUpdater:
         # 3. Backup last-known-good store before staging
         if self.store.db_path.exists():
             tmp_lkg = self.lkg_path.with_suffix(".tmp")
-            shutil.copy2(self.store.db_path, tmp_lkg)
+            self._snapshot_database(self.store.db_path, tmp_lkg)
             os.replace(tmp_lkg, self.lkg_path)
 
         # 4. Stage into a temporary DB, validate, then atomically swap into place
@@ -317,7 +327,7 @@ class DefinitionUpdater:
         staged_path = Path(staged_name)
         try:
             if self.store.db_path.exists():
-                shutil.copy2(self.store.db_path, staged_path)
+                self._snapshot_database(self.store.db_path, staged_path)
             staged_store = DefinitionStore(staged_path)
             for entry in manifest.entries:
                 staged_store.add_sha256_definition(entry)
@@ -392,7 +402,7 @@ class DefinitionUpdater:
             return False
         previous_version = self.store.version if self.store.db_path.exists() else "unknown"
         tmp_restore = self.store.db_path.with_suffix(".restore")
-        shutil.copy2(self.lkg_path, tmp_restore)
+        self._snapshot_database(self.lkg_path, tmp_restore)
         os.replace(tmp_restore, self.store.db_path)
         restored_version = self.store.version
         self.store.record_update_event(
