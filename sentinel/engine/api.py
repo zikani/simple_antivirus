@@ -145,7 +145,7 @@ class SentinelEngine:
             self.definition_store,
             public_key=public_key,
             hmac_secret=hmac_secret,
-            backup_dir=app_data_dir() / "definitions_lkg",
+            backup_dir=self.definition_store.db_path.parent / "definitions_lkg",
         )
         result = updater.apply_manifest_file(Path(manifest_path), allow_rollback=allow_rollback)
         self.reload_definitions()
