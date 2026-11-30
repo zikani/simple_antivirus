@@ -115,6 +115,7 @@ class SentinelEngine:
 
     def reload_definitions(self) -> int:
         """Reload definition-backed detectors (such as YARA) and invalidate cached clean verdicts."""
+        self.definition_store.clear_caches()
         for detector in self.orchestrator.detectors:
             reload_fn = getattr(detector, "reload", None)
             if callable(reload_fn):
