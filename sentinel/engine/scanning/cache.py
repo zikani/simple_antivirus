@@ -29,18 +29,28 @@ CACHEABLE_OUTCOMES = frozenset(
 )
 
 
+DEFAULT_CACHE_TTL_SECONDS = 7 * 86400
+
+
 class ScanCache:
     """
-    Persistent scan cache keyed by (path, size_bytes, mtime_ns, sha256, engine_version, definition_version, policy_sig).
+    Persistent scan cache keyed by (path, size_bytes, mtime_ns, device_id, inode, sha256,
+    engine_version, definition_version, policy_sig) with freshness TTL & completeness guard.
 
-    Transient errors, inaccessible files, skipped files, unsupported entries, and cancelled scans
-    are NEVER persisted as clean results.
+    Incomplete inspections, detector errors, inaccessible/skipped/unsupported/cancelled scans,
+    and mid-scan identity mutations are NEVER persisted as clean results.
     """
 
-    def __init__(self, db_path: Optional[Path] = None, max_entries: int = 20000) -> None:
+    def __init__(
+        self,
+        db_path: Optional[Path] = None,
+        max_entries: int = 20000,
+        ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
+    ) -> None:
         self.db_path = Path(db_path) if db_path else (app_data_dir() / "scan_cache.db")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.max_entries = max(100, int(max_entries))
+        self.ttl_seconds = max(1, int(ttl_seconds))
         self._lock = threading.RLock()
         self._init_schema()
 
@@ -57,6 +67,8 @@ class ScanCache:
                     path TEXT NOT NULL,
                     size_bytes INTEGER NOT NULL,
                     mtime_ns INTEGER NOT NULL,
+                    device_id INTEGER NOT NULL DEFAULT 0,
+                    inode INTEGER NOT NULL DEFAULT 0,
                     sha256 TEXT NOT NULL,
                     engine_version TEXT NOT NULL,
                     definition_version TEXT NOT NULL,
@@ -75,6 +87,14 @@ class ScanCache:
                 CREATE INDEX IF NOT EXISTS idx_scan_cache_time ON scan_cache (cached_at);
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(scan_cache)").fetchall()
+            }
+            if "device_id" not in cols:
+                conn.execute("ALTER TABLE scan_cache ADD COLUMN device_id INTEGER NOT NULL DEFAULT 0")
+            if "inode" not in cols:
+                conn.execute("ALTER TABLE scan_cache ADD COLUMN inode INTEGER NOT NULL DEFAULT 0")
             conn.commit()
 
     def lookup(
@@ -87,19 +107,23 @@ class ScanCache:
         engine_version: str,
         definition_version: str,
         policy_sig: str,
+        device_id: int = 0,
+        inode: int = 0,
     ) -> Optional[FileScanResult]:
         with self._lock, closing(self._connect()) as conn:
             row = conn.execute(
                 """
-                SELECT status, verdict, file_type, reason, evidence_json
+                SELECT status, verdict, file_type, reason, evidence_json, cached_at
                 FROM scan_cache
-                WHERE path = ? AND size_bytes = ? AND mtime_ns = ? AND sha256 = ?
-                  AND engine_version = ? AND definition_version = ? AND policy_sig = ?
+                WHERE path = ? AND size_bytes = ? AND mtime_ns = ? AND device_id = ? AND inode = ?
+                  AND sha256 = ? AND engine_version = ? AND definition_version = ? AND policy_sig = ?
                 """,
                 (
                     str(path),
                     size_bytes,
                     mtime_ns,
+                    int(device_id),
+                    int(inode),
                     sha256,
                     engine_version,
                     definition_version,
@@ -107,6 +131,15 @@ class ScanCache:
                 ),
             ).fetchone()
         if not row:
+            return None
+
+        try:
+            cached_dt = datetime.fromisoformat(row["cached_at"])
+            if cached_dt.tzinfo is None:
+                cached_dt = cached_dt.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - cached_dt).total_seconds() > self.ttl_seconds:
+                return None
+        except Exception:
             return None
 
         evidence = [
@@ -134,6 +167,8 @@ class ScanCache:
             evidence=evidence,
             reason=row["reason"],
             cached=True,
+            device_id=device_id,
+            inode=inode,
         )
 
     def store(
@@ -144,8 +179,16 @@ class ScanCache:
         engine_version: str,
         definition_version: str,
         policy_sig: str,
+        device_id: int = 0,
+        inode: int = 0,
     ) -> None:
-        if result.status.value not in CACHEABLE_OUTCOMES or not result.sha256:
+        if (
+            result.status.value not in CACHEABLE_OUTCOMES
+            or not result.sha256
+            or not result.inspection_complete
+            or not result.file_identity_verified
+            or bool(result.detector_errors)
+        ):
             return
 
         evidence_payload = json.dumps(
@@ -170,16 +213,18 @@ class ScanCache:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO scan_cache (
-                    path, size_bytes, mtime_ns, sha256,
+                    path, size_bytes, mtime_ns, device_id, inode, sha256,
                     engine_version, definition_version, policy_sig,
                     status, verdict, file_type, reason, evidence_json, cached_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(result.path),
                     result.size_bytes,
                     mtime_ns,
+                    int(device_id),
+                    int(inode),
                     result.sha256,
                     engine_version,
                     definition_version,

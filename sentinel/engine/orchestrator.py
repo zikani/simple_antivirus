@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import time
@@ -17,6 +18,7 @@ from sentinel.engine.models import (
     DetectionEvidence,
     FileOutcome,
     FileScanResult,
+    InspectionCompleteness,
     ProgressCallback,
     ScanProgress,
     ScanRequest,
@@ -27,7 +29,7 @@ from sentinel.engine.models import (
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
 from sentinel.engine.scanning.cache import ScanCache
 from sentinel.engine.scanning.file_identity import identify_file_type
-from sentinel.engine.scanning.file_reader import compute_sha256_streaming, read_header_bytes
+from sentinel.engine.scanning.file_reader import read_snapshot_for_scan
 from sentinel.engine.scanning.traversal import DiscoveredItem, iter_scan_targets
 from sentinel.engine.scanning.workers import run_bounded_pipeline
 from sentinel.engine.verdict import VerdictPolicy
@@ -72,12 +74,22 @@ class ScanOrchestrator:
         self.detectors = [d for d in self.detectors if d.name != name]
         return len(self.detectors) < before
 
+    def _definition_fingerprint(self) -> str:
+        summary = self.definition_store.summary()
+        raw = (
+            f"{self.definition_store.version}|"
+            f"{summary.get('sha256_count', 0)}|"
+            f"{summary.get('yara_count', 0)}|"
+            f"{summary.get('indicator_count', 0)}"
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
     def _policy_signature(self, request: ScanRequest) -> str:
         detector_sig = ",".join(f"{d.name}:{d.version}" for d in self.detectors)
         return (
             f"p={VerdictPolicy.version}|y={int(request.yara_enabled)}|"
             f"b={int(request.behavioral_enabled)}|s={request.heuristic_sensitivity}|"
-            f"a={int(request.scan_archives)}|{detector_sig}"
+            f"a={int(request.scan_archives)}|dfp={self._definition_fingerprint()}|{detector_sig}"
         )
 
     def _run_detectors(self, context: FileContext) -> tuple[list[DetectionEvidence], list[str]]:
@@ -95,29 +107,31 @@ class ScanOrchestrator:
 
     def _inspect_archive_member(
         self, member_path: Path, request: ScanRequest
-    ) -> list[DetectionEvidence]:
+    ) -> tuple[list[DetectionEvidence], list[str]]:
         try:
-            header = read_header_bytes(member_path, limit=8192)
-            sha256, size_bytes = compute_sha256_streaming(
+            snap = read_snapshot_for_scan(
                 member_path, cancellation_token=request.cancellation_token
             )
-            file_type = identify_file_type(header, member_path)
+            if snap.cancelled:
+                return [], ["Archive member scan cancelled."]
+            if not snap.identity_verified:
+                return [], ["Archive member changed on disk while scanning."]
+            file_type = identify_file_type(snap.header, member_path)
             ctx = FileContext(
                 path=member_path,
                 file_type=file_type,
-                size_bytes=size_bytes,
-                sha256=sha256,
-                header=header,
+                size_bytes=snap.size_bytes,
+                sha256=snap.sha256,
+                header=snap.header,
                 yara_enabled=request.yara_enabled,
                 behavioral_enabled=request.behavioral_enabled,
                 heuristic_sensitivity=request.heuristic_sensitivity,
                 cancellation_token=request.cancellation_token,
             )
-            ev, _ = self._run_detectors(ctx)
-            return ev
+            return self._run_detectors(ctx)
         except OSError as exc:
-            logger.debug("Archive member inspection skipped for %s: %s", member_path, exc)
-            return []
+            logger.debug("Archive member inspection failed for %s: %s", member_path, exc)
+            return [], [f"Archive member read failure: {exc}"]
 
     def inspect_discovered_item(
         self, item: DiscoveredItem, request: ScanRequest
@@ -132,9 +146,16 @@ class ScanOrchestrator:
                 verdict=Verdict.UNKNOWN,
                 reason="Scan cancelled.",
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
+                inspection_complete=False,
+                completeness=InspectionCompleteness.CANCELLED,
             )
 
         if item.direct_outcome is not None:
+            comp = (
+                InspectionCompleteness.FAILED
+                if item.direct_outcome == FileOutcome.ERROR
+                else InspectionCompleteness.PARTIAL
+            )
             return FileScanResult(
                 path=item.path,
                 status=item.direct_outcome,
@@ -143,82 +164,88 @@ class ScanOrchestrator:
                 reason=item.reason,
                 error_message=item.reason if item.direct_outcome in (FileOutcome.INACCESSIBLE, FileOutcome.ERROR) else None,
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
+                inspection_complete=False,
+                completeness=comp,
+                device_id=item.device_id or None,
+                inode=item.inode or None,
             )
 
         max_bytes = request.max_file_size_mb * 1024 * 1024
         try:
-            st = os.stat(item.path, follow_symlinks=False)
-            size_bytes = st.st_size
-            mtime_ns = st.st_mtime_ns
+            snap = read_snapshot_for_scan(
+                item.path,
+                header_limit=8192,
+                max_bytes=max_bytes,
+                cancellation_token=token,
+            )
         except OSError as exc:
             return FileScanResult(
                 path=item.path,
                 status=FileOutcome.INACCESSIBLE,
                 verdict=Verdict.UNKNOWN,
+                size_bytes=item.size_bytes,
                 error_message=str(exc),
-                reason=f"File inaccessible: {exc}",
+                reason=f"Read/open error: {exc}",
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
+                inspection_complete=False,
+                completeness=InspectionCompleteness.PARTIAL,
             )
 
-        if size_bytes > max_bytes:
+        if snap.exceeded_limit:
             return FileScanResult(
                 path=item.path,
                 status=FileOutcome.SKIPPED,
                 verdict=Verdict.UNKNOWN,
-                size_bytes=size_bytes,
+                size_bytes=snap.size_bytes,
                 reason=f"Exceeds size limit ({request.max_file_size_mb} MB).",
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
+                inspection_complete=False,
+                completeness=InspectionCompleteness.PARTIAL,
+                device_id=snap.device_id,
+                inode=snap.inode,
             )
 
-        try:
-            header = read_header_bytes(item.path, limit=8192)
-            sha256, actual_size = compute_sha256_streaming(item.path, cancellation_token=token)
-        except OSError as exc:
-            return FileScanResult(
-                path=item.path,
-                status=FileOutcome.INACCESSIBLE,
-                verdict=Verdict.UNKNOWN,
-                size_bytes=size_bytes,
-                error_message=str(exc),
-                reason=f"Read error: {exc}",
-                duration_ms=(time.perf_counter() - t0) * 1000.0,
-            )
-
-        if token and token.is_cancelled:
+        if snap.cancelled or (token and token.is_cancelled):
             return FileScanResult(
                 path=item.path,
                 status=FileOutcome.CANCELLED,
                 verdict=Verdict.UNKNOWN,
-                size_bytes=actual_size,
-                sha256=sha256,
+                size_bytes=snap.size_bytes,
+                sha256=snap.sha256,
                 reason="Scan cancelled.",
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
+                inspection_complete=False,
+                completeness=InspectionCompleteness.CANCELLED,
+                device_id=snap.device_id,
+                inode=snap.inode,
             )
 
         def_version = self.definition_store.version
         policy_sig = self._policy_signature(request)
 
-        if request.use_cache:
+        if request.use_cache and snap.identity_verified:
             cached = self.cache.lookup(
                 path=item.path,
-                size_bytes=actual_size,
-                mtime_ns=mtime_ns,
-                sha256=sha256,
+                size_bytes=snap.size_bytes,
+                mtime_ns=snap.mtime_ns,
+                sha256=snap.sha256,
                 engine_version=self.config.engine_version,
                 definition_version=def_version,
                 policy_sig=policy_sig,
+                device_id=snap.device_id,
+                inode=snap.inode,
             )
             if cached is not None:
                 cached.duration_ms = (time.perf_counter() - t0) * 1000.0
                 return cached
 
-        file_type = identify_file_type(header, item.path)
+        file_type = identify_file_type(snap.header, item.path)
         context = FileContext(
             path=item.path,
             file_type=file_type,
-            size_bytes=actual_size,
-            sha256=sha256,
-            header=header,
+            size_bytes=snap.size_bytes,
+            sha256=snap.sha256,
+            header=snap.header,
             yara_enabled=request.yara_enabled,
             behavioral_enabled=request.behavioral_enabled,
             heuristic_sensitivity=request.heuristic_sensitivity,
@@ -241,50 +268,103 @@ class ScanOrchestrator:
                 cancellation_token=token,
             )
             evidence.extend(arc_outcome.evidence)
+            if arc_outcome.member_errors:
+                detector_errors.extend(arc_outcome.member_errors)
             non_clean_archive_outcome = ArchiveScanner.map_non_clean_outcome(arc_outcome)
             if arc_outcome.corrupt_error:
                 archive_reason = arc_outcome.corrupt_error
+            elif arc_outcome.member_errors:
+                archive_reason = "; ".join(arc_outcome.member_errors)
             elif arc_outcome.unsupported_reason:
                 archive_reason = arc_outcome.unsupported_reason
             elif arc_outcome.limit_exceeded:
                 archive_reason = arc_outcome.limit_exceeded
+
+        # Revalidate file identity after detectors finish so concurrent writes don't get cached/trusted
+        identity_verified = snap.identity_verified
+        try:
+            post_st = os.lstat(item.path)
+            if (
+                post_st.st_dev != snap.device_id
+                or post_st.st_ino != snap.inode
+                or post_st.st_size != snap.size_bytes
+                or post_st.st_mtime_ns != snap.mtime_ns
+            ):
+                identity_verified = False
+        except OSError:
+            identity_verified = False
 
         decision = VerdictPolicy.evaluate(evidence)
         final_status = decision.status
         final_verdict = decision.verdict
         final_reason = decision.reason
         error_msg: Optional[str] = "; ".join(detector_errors) if detector_errors else None
+        inspection_complete = True
+        completeness = InspectionCompleteness.COMPLETE
+
+        # Detector errors must NEVER silently imply CLEAN
+        if detector_errors:
+            inspection_complete = False
+            if final_status == FileOutcome.CLEAN:
+                final_status = FileOutcome.ERROR
+                final_verdict = Verdict.UNKNOWN
+                completeness = InspectionCompleteness.FAILED
+                final_reason = f"Inspection failed due to detector error(s): {error_msg}"
+            else:
+                completeness = InspectionCompleteness.PARTIAL
 
         # Unsupported/corrupt archive must NOT silently look clean when no threat was proven
         if final_status == FileOutcome.CLEAN and non_clean_archive_outcome is not None:
             final_status = non_clean_archive_outcome
             final_verdict = Verdict.UNKNOWN
             final_reason = archive_reason
+            inspection_complete = False
+            completeness = (
+                InspectionCompleteness.FAILED
+                if non_clean_archive_outcome == FileOutcome.ERROR
+                else InspectionCompleteness.PARTIAL
+            )
             if non_clean_archive_outcome == FileOutcome.ERROR:
                 error_msg = archive_reason
+        elif non_clean_archive_outcome is not None:
+            inspection_complete = False
+            completeness = InspectionCompleteness.PARTIAL
+
+        if not identity_verified:
+            inspection_complete = False
+            if completeness == InspectionCompleteness.COMPLETE:
+                completeness = InspectionCompleteness.PARTIAL
 
         result = FileScanResult(
             path=item.path,
             status=final_status,
             verdict=final_verdict,
             file_type=file_type,
-            size_bytes=actual_size,
-            sha256=sha256,
+            size_bytes=snap.size_bytes,
+            sha256=snap.sha256,
             evidence=evidence,
             reason=final_reason,
             error_message=error_msg,
             cached=False,
             duration_ms=(time.perf_counter() - t0) * 1000.0,
             policy_version=decision.policy_version,
+            inspection_complete=inspection_complete,
+            completeness=completeness,
+            detector_errors=detector_errors,
+            file_identity_verified=identity_verified,
+            device_id=snap.device_id,
+            inode=snap.inode,
         )
 
-        if request.use_cache:
+        if request.use_cache and inspection_complete and identity_verified and not detector_errors:
             self.cache.store(
                 result,
-                mtime_ns=mtime_ns,
+                mtime_ns=snap.mtime_ns,
                 engine_version=self.config.engine_version,
                 definition_version=def_version,
                 policy_sig=policy_sig,
+                device_id=snap.device_id,
+                inode=snap.inode,
             )
 
         return result
@@ -339,6 +419,7 @@ class ScanOrchestrator:
                     logger.debug("Progress callback raised: %s", exc)
 
         finished_at = datetime.now(timezone.utc)
+        summary.scan_cancelled = token.is_cancelled
         summary.duration_seconds = max(0.0, time.perf_counter() - t0)
         if progress_callback is not None:
             try:

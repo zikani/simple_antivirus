@@ -20,6 +20,10 @@ from sentinel.engine.models import (
 )
 
 
+MAX_ARCHIVE_HEADERS_EXAMINED = 5000
+MAX_MEMBER_NAME_CHARS = 1024
+
+
 @dataclass
 class ArchiveScanOutcome:
     """Aggregated outcome from inspecting a container archive."""
@@ -30,6 +34,7 @@ class ArchiveScanOutcome:
     unsupported_reason: Optional[str] = None
     corrupt_error: Optional[str] = None
     limit_exceeded: Optional[str] = None
+    member_errors: list[str] = field(default_factory=list)
 
 
 def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
@@ -39,8 +44,8 @@ def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
 
 
 def _is_safe_member_name(name: str, extract_root: Path) -> bool:
-    """Reject empty names, absolute paths, Windows drive prefixes, and Zip-Slip traversal."""
-    if not name or "\x00" in name:
+    """Reject empty/oversized/control-char names, absolute paths, drive prefixes, and Zip-Slip traversal."""
+    if not name or len(name) > MAX_MEMBER_NAME_CHARS or any(ord(ch) < 32 for ch in name):
         return False
     normalized_slashes = name.replace("\\", "/")
     if normalized_slashes.startswith("/") or ":" in normalized_slashes.split("/")[0]:
@@ -60,13 +65,13 @@ def _is_safe_member_name(name: str, extract_root: Path) -> bool:
 class ArchiveScanner:
     """
     Safely inspects ZIP archives inside isolated per-entry temporary directories
-    with strict limits against bombs, path traversal, symlinks, and long timeouts.
+    with strict limits against bombs, metadata exhaustion, path traversal, symlinks, and errors.
     """
 
     def scan_zip(
         self,
         archive_path: Path,
-        inspect_file_fn: Callable[[Path], list[DetectionEvidence]],
+        inspect_file_fn: Callable[[Path], object],
         *,
         depth: int = 1,
         max_depth: int = 3,
@@ -80,7 +85,12 @@ class ArchiveScanner:
     ) -> ArchiveScanOutcome:
         outcome = ArchiveScanOutcome()
         start_time = started_monotonic if started_monotonic is not None else time.monotonic()
-        state = budget_state if budget_state is not None else {"expanded_bytes": 0, "entries": 0}
+        state = (
+            budget_state
+            if budget_state is not None
+            else {"expanded_bytes": 0, "entries": 0, "headers_examined": 0}
+        )
+        max_headers = max(MAX_ARCHIVE_HEADERS_EXAMINED, max_entries * 4)
 
         if depth > max_depth:
             outcome.limit_exceeded = f"Maximum archive nesting depth ({max_depth}) reached."
@@ -98,8 +108,7 @@ class ArchiveScanner:
 
         try:
             with zipfile.ZipFile(archive_path, "r") as zf:
-                infos = zf.infolist()
-                for info in infos:
+                for info in zf.infolist():
                     if cancellation_token and cancellation_token.is_cancelled:
                         outcome.unsupported_reason = "Cancelled during archive inspection."
                         return outcome
@@ -107,6 +116,23 @@ class ArchiveScanner:
                     if (time.monotonic() - start_time) > timeout_seconds:
                         outcome.limit_exceeded = (
                             f"Archive inspection exceeded {timeout_seconds:.1f}s timeout."
+                        )
+                        return outcome
+
+                    state["headers_examined"] = state.get("headers_examined", 0) + 1
+                    if state["headers_examined"] > max_headers:
+                        outcome.limit_exceeded = (
+                            f"Archive central directory header budget exceeded ({max_headers})."
+                        )
+                        outcome.evidence.append(
+                            DetectionEvidence(
+                                engine="archive_scanner",
+                                engine_version=ENGINE_VERSION,
+                                identifier="archive_metadata_limit",
+                                category="archive_limit",
+                                strength=EvidenceStrength.WEAK_CONTEXT,
+                                description=outcome.limit_exceeded,
+                            )
                         )
                         return outcome
 
@@ -128,6 +154,10 @@ class ArchiveScanner:
                                 description=outcome.limit_exceeded,
                             )
                         )
+                        return outcome
+
+                    if info.file_size < 0 or info.compress_size < 0:
+                        outcome.corrupt_error = f"Malformed archive metadata sizes on entry {info.filename!r}."
                         return outcome
 
                     if _is_zip_symlink(info):
@@ -194,7 +224,7 @@ class ArchiveScanner:
                                     identifier="archive_path_traversal",
                                     category="archive_security",
                                     strength=EvidenceStrength.MODERATE,
-                                    description=f"Archive Zip-Slip path traversal rejected: {info.filename}",
+                                    description=f"Archive Zip-Slip path traversal rejected: {info.filename[:256]}",
                                 )
                             )
                             continue
@@ -220,8 +250,21 @@ class ArchiveScanner:
                                     return outcome
                                 dst.write(chunk)
 
+                        if extracted_bytes != info.file_size:
+                            outcome.corrupt_error = (
+                                f"Archive member size mismatch for {info.filename[:128]} "
+                                f"(declared {info.file_size}, read {extracted_bytes})."
+                            )
+                            return outcome
+
                         outcome.entries_scanned += 1
-                        entry_ev = inspect_file_fn(target_file)
+                        inspect_res = inspect_file_fn(target_file)
+                        if isinstance(inspect_res, tuple) and len(inspect_res) == 2:
+                            entry_ev, m_errors = inspect_res
+                            outcome.member_errors.extend(m_errors)
+                        else:
+                            entry_ev = inspect_res  # type: ignore[assignment]
+
                         for ev in entry_ev:
                             outcome.evidence.append(
                                 DetectionEvidence(
@@ -259,6 +302,9 @@ class ArchiveScanner:
                                 outcome.evidence.extend(nested.evidence)
                                 outcome.entries_scanned += nested.entries_scanned
                                 outcome.encrypted_entries += nested.encrypted_entries
+                                outcome.member_errors.extend(nested.member_errors)
+                                if nested.corrupt_error and not outcome.corrupt_error:
+                                    outcome.corrupt_error = nested.corrupt_error
                                 if nested.limit_exceeded and not outcome.limit_exceeded:
                                     outcome.limit_exceeded = nested.limit_exceeded
                                 if nested.unsupported_reason and not outcome.unsupported_reason:
@@ -276,7 +322,7 @@ class ArchiveScanner:
 
     @staticmethod
     def map_non_clean_outcome(outcome: ArchiveScanOutcome) -> Optional[FileOutcome]:
-        if outcome.corrupt_error:
+        if outcome.corrupt_error or outcome.member_errors:
             return FileOutcome.ERROR
         if outcome.encrypted_entries > 0 or outcome.unsupported_reason or outcome.limit_exceeded:
             return FileOutcome.UNSUPPORTED

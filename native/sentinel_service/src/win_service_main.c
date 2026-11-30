@@ -33,7 +33,10 @@ static void report_service_status(DWORD state, DWORD exit_code, DWORD wait_hint)
     g_service_status.dwCurrentState = state;
     g_service_status.dwWin32ExitCode = exit_code;
     g_service_status.dwWaitHint = wait_hint;
-    g_service_status.dwControlsAccepted = (state == SERVICE_START_PENDING) ? 0 : SERVICE_ACCEPT_STOP;
+    g_service_status.dwControlsAccepted =
+        (state == SERVICE_START_PENDING)
+            ? 0
+            : (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_PRESHUTDOWN);
     g_service_status.dwCheckPoint =
         (state == SERVICE_RUNNING || state == SERVICE_STOPPED) ? 0 : checkpoint++;
     if (g_status_handle != NULL) {
@@ -50,7 +53,9 @@ static DWORD WINAPI service_ctrl_handler(
     (void)event_type;
     (void)event_data;
     (void)context;
-    if (control == SERVICE_CONTROL_STOP || control == SERVICE_CONTROL_SHUTDOWN) {
+    if (control == SERVICE_CONTROL_STOP ||
+        control == SERVICE_CONTROL_SHUTDOWN ||
+        control == SERVICE_CONTROL_PRESHUTDOWN) {
         report_service_status(SERVICE_STOP_PENDING, NO_ERROR, 3000);
         if (g_stop_event != NULL) {
             SetEvent(g_stop_event);
@@ -83,7 +88,7 @@ static HANDLE create_restricted_named_pipe(void) {
         SENTINEL_IPC_PIPE_NAME,
         PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_UNLIMITED_INSTANCES,
+        SENTINEL_MAX_PIPE_INSTANCES,
         (DWORD)sizeof(SentinelIpcMessage),
         (DWORD)sizeof(SentinelIpcMessage),
         1000,
@@ -99,6 +104,8 @@ static uint32_t authenticate_named_pipe_client(HANDLE pipe) {
     PSID admin_sid = NULL;
     PSID system_sid = NULL;
     SID_IDENTIFIER_AUTHORITY nt_auth = SECURITY_NT_AUTHORITY;
+    SECURITY_IMPERSONATION_LEVEL imp_level = SecurityAnonymous;
+    DWORD imp_len = 0;
     BOOL is_admin = FALSE;
     BOOL is_system = FALSE;
     ULONG client_pid = 0;
@@ -111,6 +118,18 @@ static uint32_t authenticate_named_pipe_client(HANDLE pipe) {
         return 0u;
     }
     if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) {
+        RevertToSelf();
+        return 0u;
+    }
+
+    if (!GetTokenInformation(
+            token,
+            TokenImpersonationLevel,
+            &imp_level,
+            (DWORD)sizeof(imp_level),
+            &imp_len
+        ) || imp_level < SecurityIdentification) {
+        CloseHandle(token);
         RevertToSelf();
         return 0u;
     }
@@ -148,6 +167,7 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
     HANDLE port = INVALID_HANDLE_VALUE;
     HANDLE msg_event = NULL;
     SentinelKernelPortMessage kmsg;
+    SentinelFilterConnectContext conn_ctx;
     (void)unused;
 
     msg_event = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -155,12 +175,15 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
         return 1;
     }
 
+    conn_ctx.magic = SENTINEL_FILTER_CONNECT_MAGIC;
+    conn_ctx.protocol_version = SENTINEL_PROTO_VERSION;
+
     while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
         HRESULT hr = FilterConnectCommunicationPort(
             SENTINEL_FILTER_PORT_NAME,
             0,
-            NULL,
-            0,
+            &conn_ctx,
+            (WORD)sizeof(conn_ctx),
             NULL,
             &port
         );
@@ -231,35 +254,30 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
     return 0;
 }
 
-static int read_exact_pipe(HANDLE pipe, void* buf, DWORD len) {
+static int read_exact_pipe(HANDLE pipe, HANDLE io_event, void* buf, DWORD len) {
     DWORD total = 0;
     BYTE* ptr = (BYTE*)buf;
     while (total < len) {
         OVERLAPPED ov;
         DWORD chunk = 0;
         memset(&ov, 0, sizeof(ov));
-        ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-        if (ov.hEvent == NULL) {
-            return 0;
-        }
+        ResetEvent(io_event);
+        ov.hEvent = io_event;
         if (!ReadFile(pipe, ptr + total, len - total, &chunk, &ov)) {
             if (GetLastError() != ERROR_IO_PENDING) {
-                CloseHandle(ov.hEvent);
                 return 0;
             }
             HANDLE handles[2];
             DWORD wait_res;
             handles[0] = g_stop_event;
-            handles[1] = ov.hEvent;
+            handles[1] = io_event;
             wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
             if (wait_res == WAIT_OBJECT_0 || !GetOverlappedResult(pipe, &ov, &chunk, FALSE)) {
                 CancelIoEx(pipe, &ov);
                 (void)GetOverlappedResult(pipe, &ov, &chunk, TRUE);
-                CloseHandle(ov.hEvent);
                 return 0;
             }
         }
-        CloseHandle(ov.hEvent);
         if (chunk == 0) {
             return 0;
         }
@@ -268,28 +286,31 @@ static int read_exact_pipe(HANDLE pipe, void* buf, DWORD len) {
     return 1;
 }
 
-static int write_exact_pipe(HANDLE pipe, const void* buf, DWORD len) {
+static int write_exact_pipe(HANDLE pipe, HANDLE io_event, const void* buf, DWORD len) {
     OVERLAPPED ov;
     DWORD written = 0;
     memset(&ov, 0, sizeof(ov));
-    ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-    if (ov.hEvent == NULL) {
-        return 0;
-    }
+    ResetEvent(io_event);
+    ov.hEvent = io_event;
     if (!WriteFile(pipe, buf, len, &written, &ov)) {
         if (GetLastError() != ERROR_IO_PENDING ||
             !GetOverlappedResult(pipe, &ov, &written, TRUE)) {
-            CloseHandle(ov.hEvent);
             return 0;
         }
     }
-    CloseHandle(ov.hEvent);
     return written == len;
 }
 
 static void run_named_pipe_server_loop(void) {
     HANDLE connect_event = CreateEventA(NULL, TRUE, FALSE, NULL);
-    if (connect_event == NULL) {
+    HANDLE io_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (connect_event == NULL || io_event == NULL) {
+        if (connect_event != NULL) {
+            CloseHandle(connect_event);
+        }
+        if (io_event != NULL) {
+            CloseHandle(io_event);
+        }
         return;
     }
 
@@ -339,7 +360,7 @@ static void run_named_pipe_server_loop(void) {
             while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
                 SentinelIpcMessage req;
                 SentinelIpcMessage reply;
-                if (!read_exact_pipe(pipe, &req, (DWORD)sizeof(req))) {
+                if (!read_exact_pipe(pipe, io_event, &req, (DWORD)sizeof(req))) {
                     EnterCriticalSection(&g_ctx_lock);
                     sentinel_svc_record_disconnect(&g_service_ctx);
                     LeaveCriticalSection(&g_ctx_lock);
@@ -348,7 +369,7 @@ static void run_named_pipe_server_loop(void) {
                 EnterCriticalSection(&g_ctx_lock);
                 (void)sentinel_svc_handle_rpc_request(&g_service_ctx, &req, authorized, &reply);
                 LeaveCriticalSection(&g_ctx_lock);
-                if (!write_exact_pipe(pipe, &reply, (DWORD)sizeof(reply)) || !authorized) {
+                if (!write_exact_pipe(pipe, io_event, &reply, (DWORD)sizeof(reply)) || !authorized) {
                     break;
                 }
             }
@@ -363,6 +384,7 @@ static void run_named_pipe_server_loop(void) {
         CloseHandle(pipe);
     }
 
+    CloseHandle(io_event);
     CloseHandle(connect_event);
 }
 

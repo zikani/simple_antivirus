@@ -261,12 +261,58 @@ static void test_policy_snapshot_monotonic_and_deadline_bounds(void) {
     TEST_CHECK(sentinel_svc_apply_policy(&ctx, &snap) == SENTINEL_STATUS_POLICY_REJECTED);
 }
 
+static void test_service_crash_recovery_utf16_validation_and_throughput(void) {
+    SentinelServiceContext ctx;
+    SentinelDriverRecordWire rec;
+    SentinelIpcMessage out_msg;
+    SentinelServiceHealth health;
+    uint32_t i;
+
+    sentinel_svc_init(&ctx);
+    TEST_CHECK(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
+
+    /* Unpaired UTF-16 surrogate in path is rejected cleanly without queue insertion */
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = SENTINEL_PROTO_MAGIC;
+    rec.protocol_version = SENTINEL_PROTO_VERSION;
+    rec.operation = SENTINEL_DRV_OP_CREATE;
+    rec.timestamp_utc_ns = 1732800000000000000ULL;
+    rec.path_chars = 2u;
+    rec.path_utf16[0] = 0xD800u; /* lone high surrogate */
+    rec.path_utf16[1] = 0x0041u;
+    TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    /* Simulate rapid driver/engine disconnect/reconnect churn + queue drain */
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = SENTINEL_PROTO_MAGIC;
+    rec.protocol_version = SENTINEL_PROTO_VERSION;
+    rec.operation = SENTINEL_DRV_OP_RENAME;
+    rec.timestamp_utc_ns = 1732800000000000000ULL;
+    fill_utf16_ascii(&rec, "C:\\Temp\\stress_item.exe");
+
+    for (i = 0u; i < SENTINEL_SVC_MAX_QUEUE * 3u; ++i) {
+        if ((i % 32u) == 0u) {
+            sentinel_svc_set_driver_connected(&ctx, 1u);
+            sentinel_svc_set_driver_connected(&ctx, 0u);
+        }
+        TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_OK);
+        TEST_CHECK(sentinel_svc_pop_event(&ctx, &out_msg) == SENTINEL_STATUS_OK);
+        TEST_CHECK((out_msg.header.flags & SENTINEL_FLAG_RENAME) != 0u);
+    }
+
+    health = sentinel_svc_get_health(&ctx);
+    TEST_CHECK(health.queue_depth == 0u);
+    TEST_CHECK(health.overflow_drops == 0u);
+    TEST_CHECK(health.events_dispatched == SENTINEL_SVC_MAX_QUEUE * 3u);
+}
+
 int main(void) {
     test_protocol_validation_rejects_bad_messages();
     test_driver_record_protocol_validation_and_ingestion();
     test_rpc_request_dispatch_and_auth();
     test_service_queue_overflow_auth_and_disconnects();
     test_policy_snapshot_monotonic_and_deadline_bounds();
+    test_service_crash_recovery_utf16_validation_and_throughput();
     printf("All native service & protocol C tests passed.\n");
     return 0;
 }

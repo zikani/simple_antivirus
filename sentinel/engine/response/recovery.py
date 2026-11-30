@@ -36,10 +36,19 @@ def reconcile_incomplete(service: RecoverableQuarantineService) -> RecoveryRepor
 
         if entry.state in (QuarantineState.PENDING, QuarantineState.STORED):
             if storage.exists() and service.verify_entry_integrity(entry.entry_id):
-                if original.exists():
-                    # If staging completed & verified before unlink, complete the unlink safely
+                if original.exists() and not original.is_symlink():
+                    # If staging completed & verified before unlink, verify identity and complete unlink safely
                     try:
-                        original.unlink()
+                        st = os.lstat(original)
+                        if (
+                            entry.inode is None
+                            or (
+                                st.st_dev == entry.device_id
+                                and st.st_ino == entry.inode
+                                and st.st_size == entry.size_bytes
+                            )
+                        ):
+                            os.unlink(original)
                     except OSError:
                         pass
                 service._set_state(entry.entry_id, QuarantineState.VERIFIED)

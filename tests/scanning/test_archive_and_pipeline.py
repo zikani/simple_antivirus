@@ -131,9 +131,15 @@ def test_pipeline_cancellation_worker_isolation_and_summary(tmp_path: Path):
         ScanRequest(target=tmp_path, max_workers=2, use_cache=False),
         progress_callback=events.append,
     )
-    assert res.summary.clean == 25
-    assert res.summary.scanned == 25
+    assert res.summary.clean == 0
+    assert res.summary.error == 25
+    assert res.summary.incomplete == 25
+    assert res.summary.detector_error_files == 25
+    assert res.summary.inspection_complete is False
     assert res.summary.total_seen == 25
+    assert all(
+        "exploding_detector" in (item.error_message or "") for item in res.files
+    )
     assert any(p.percent == 100 for p in events)
 
     # Pre-cancelled token exits cleanly without completing full tree
@@ -141,6 +147,7 @@ def test_pipeline_cancellation_worker_isolation_and_summary(tmp_path: Path):
     token.cancel()
     cancelled_res = engine.scan(ScanRequest(target=tmp_path, cancellation_token=token))
     assert cancelled_res.cancelled is True
+    assert cancelled_res.summary.inspection_complete is False
 
 
 def test_scan_cache_invalidation_and_error_exclusion(tmp_path: Path):

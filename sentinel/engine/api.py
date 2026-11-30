@@ -20,6 +20,7 @@ from sentinel.engine.intelligence.updater import DefinitionUpdater, UpdateResult
 from sentinel.engine.models import (
     CancellationToken,
     FileScanResult,
+    InspectionCompleteness,
     ProgressCallback,
     ScanProfile,
     ScanRequest,
@@ -218,6 +219,7 @@ __all__ = [
     "CancellationToken",
     "EngineConfig",
     "FileScanResult",
+    "InspectionCompleteness",
     "ProgressCallback",
     "ScanProfile",
     "ScanRequest",

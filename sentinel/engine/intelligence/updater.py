@@ -6,11 +6,12 @@ import ipaddress
 import json
 import os
 import shutil
+import socket
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -39,6 +40,34 @@ _BLOCKED_HOSTNAMES = frozenset(
         "metadata",
     }
 )
+_BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".arpa", ".lan", ".home")
+
+
+def _assert_public_ip(ip_str: str, raw_host: str) -> None:
+    ip = ipaddress.ip_address(ip_str)
+    mapped = getattr(ip, "ipv4_mapped", None)
+    for candidate in (ip, mapped) if mapped is not None else (ip,):
+        if (
+            candidate.is_loopback
+            or candidate.is_private
+            or candidate.is_link_local
+            or candidate.is_multicast
+            or candidate.is_reserved
+            or candidate.is_unspecified
+            or not candidate.is_global
+        ):
+            raise UpdateError(
+                f"Blocked non-public destination IP ({candidate}) resolved for host {raw_host!r}"
+            )
+
+
+def _default_dns_resolver(host: str, port: int) -> list[str]:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    ips: list[str] = []
+    for _fam, _type, _proto, _canon, sockaddr in infos:
+        if sockaddr and sockaddr[0]:
+            ips.append(str(sockaddr[0]).split("%", 1)[0])
+    return ips
 
 
 def load_ed25519_public_key(pem_path: Path) -> Ed25519PublicKey:
@@ -74,6 +103,7 @@ class DefinitionUpdater:
         public_key: Optional[Ed25519PublicKey] = None,
         hmac_secret: Optional[bytes] = None,
         backup_dir: Optional[Path] = None,
+        dns_resolver: Optional[Callable[[str, int], list[str]]] = None,
     ) -> None:
         self.store = store
         self.public_key = public_key
@@ -81,8 +111,9 @@ class DefinitionUpdater:
         self.backup_dir = backup_dir or (store.db_path.parent / "definitions_lkg")
         self.backup_dir.mkdir(parents=True, exist_ok=True)
         self.lkg_path = self.backup_dir / "definitions.lkg.db"
+        self._dns_resolver = dns_resolver or _default_dns_resolver
 
-    def validate_remote_url(self, url: str) -> str:
+    def validate_remote_url(self, url: str, *, strict_dns: bool = False) -> str:
         raw = str(url or "").strip()
         if not raw:
             raise UpdateError("Definition update URL cannot be empty.")
@@ -91,25 +122,44 @@ class DefinitionUpdater:
             raise UpdateError(f"Definition updates require HTTPS transport (got {parsed.scheme!r}).")
         if parsed.username or parsed.password:
             raise UpdateError("Definition update URL must not contain embedded credentials.")
-        host = (parsed.hostname or "").strip().lower()
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise UpdateError(f"Invalid port in definition update URL: {exc}") from exc
+        if port not in (None, 443):
+            raise UpdateError(f"Definition updates require standard HTTPS port 443 (got {port}).")
+
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
         if not host:
             raise UpdateError("Definition update URL must include a valid hostname.")
-        if host in _BLOCKED_HOSTNAMES or host.endswith(".local") or host.endswith(".localhost"):
+        if host in _BLOCKED_HOSTNAMES or any(host.endswith(suf) for suf in _BLOCKED_HOST_SUFFIXES):
             raise UpdateError(f"Blocked internal or loopback update host: {host!r}")
+
         try:
-            ip = ipaddress.ip_address(host)
-            if (
-                ip.is_loopback
-                or ip.is_private
-                or ip.is_link_local
-                or ip.is_multicast
-                or ip.is_reserved
-                or ip.is_unspecified
-            ):
-                raise UpdateError(f"Blocked non-public IP address in update URL: {host!r}")
+            _assert_public_ip(host, host)
+            return raw
         except ValueError:
-            # Domain hostname rather than IP literal
+            # Domain hostname rather than IP literal: resolve and verify every returned IP
             pass
+
+        try:
+            resolved_ips = self._dns_resolver(host, port or 443)
+        except OSError as exc:
+            if strict_dns:
+                raise UpdateError(f"DNS resolution failed for update host {host!r}: {exc}") from exc
+            resolved_ips = []
+
+        if strict_dns and not resolved_ips:
+            raise UpdateError(f"DNS resolution returned no addresses for update host {host!r}.")
+
+        for ip_str in resolved_ips:
+            try:
+                _assert_public_ip(ip_str, host)
+            except ValueError as exc:
+                raise UpdateError(
+                    f"DNS resolution returned invalid IP address {ip_str!r} for {host!r}"
+                ) from exc
+
         return raw
 
     def fetch_manifest(
@@ -119,9 +169,11 @@ class DefinitionUpdater:
         timeout: float = 15.0,
         max_bytes: int = MAX_MANIFEST_BYTES,
         session: Optional[Any] = None,
+        strict_dns: Optional[bool] = None,
     ) -> DefinitionManifest:
-        """Download and schema-parse a manifest over validated HTTPS without unsafe redirects."""
-        current_url = self.validate_remote_url(url)
+        """Download and schema-parse a manifest over validated HTTPS without unsafe redirects or SSRF."""
+        enforce_dns = (session is None) if strict_dns is None else bool(strict_dns)
+        current_url = self.validate_remote_url(url, strict_dns=enforce_dns)
         client = session or requests
         headers = {
             "Accept": "application/json",
@@ -131,6 +183,8 @@ class DefinitionUpdater:
         response = None
         for _hop in range(MAX_REDIRECT_HOPS + 1):
             try:
+                # Re-validate destination & DNS before each outbound hop to mitigate rebinding
+                current_url = self.validate_remote_url(current_url, strict_dns=enforce_dns)
                 response = client.get(
                     current_url,
                     headers=headers,
@@ -151,7 +205,9 @@ class DefinitionUpdater:
                     response.close()
                 if not location:
                     raise UpdateError("Definition server returned redirect without Location header.")
-                current_url = self.validate_remote_url(urljoin(current_url, str(location)))
+                current_url = self.validate_remote_url(
+                    urljoin(current_url, str(location)), strict_dns=enforce_dns
+                )
                 continue
             break
         else:

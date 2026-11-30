@@ -68,24 +68,30 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
     )
 
     opt_offset = coff_offset + 20
-    if opt_offset + opt_size > len(data):
+    if opt_size < 2 or opt_size > 4096 or opt_offset + opt_size > len(data):
         return PEInfo(
             valid=False,
             machine=machine,
             section_count=section_count,
-            malformed_reason="PE Optional Header extends past inspected file bounds.",
+            malformed_reason="PE Optional Header size is invalid or extends past file bounds.",
         )
 
-    is_64bit = False
+    magic = struct.unpack_from("<H", data, opt_offset)[0]
+    if magic not in (0x10B, 0x20B):
+        return PEInfo(
+            valid=False,
+            machine=machine,
+            section_count=section_count,
+            malformed_reason=f"Unsupported or invalid PE Optional Header magic ({magic:#x}).",
+        )
+    is_64bit = magic == 0x20B
+
     has_sec_dir = False
-    if opt_size >= 2:
-        magic = struct.unpack_from("<H", data, opt_offset)[0]
-        is_64bit = magic == 0x20B
-        # Security DataDirectory is index 4 (offset 128 in PE32, 144 in PE32+)
-        sec_dir_rel = 144 if is_64bit else 128
-        if opt_size >= sec_dir_rel + 8:
-            sec_va, sec_size = struct.unpack_from("<II", data, opt_offset + sec_dir_rel)
-            has_sec_dir = sec_va > 0 and sec_size > 0
+    # Security DataDirectory is index 4 (offset 128 in PE32, 144 in PE32+)
+    sec_dir_rel = 144 if is_64bit else 128
+    if opt_size >= sec_dir_rel + 8:
+        sec_va, sec_size = struct.unpack_from("<II", data, opt_offset + sec_dir_rel)
+        has_sec_dir = sec_va > 0 and sec_size >= 8
 
     sections_offset = opt_offset + opt_size
     max_entropy = 0.0
@@ -99,6 +105,7 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
             malformed_reason=f"Unusually high PE section count ({section_count}).",
         )
 
+    raw_ranges: list[tuple[int, int]] = []
     for idx in range(section_count):
         entry_off = sections_offset + idx * 40
         if entry_off + 40 > len(data):
@@ -116,6 +123,29 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
         names.append(sec_name)
 
         size_raw, ptr_raw = struct.unpack_from("<II", data, entry_off + 16)
+        if size_raw > 0x7FFF0000 or ptr_raw > 0x7FFF0000:
+            return PEInfo(
+                valid=False,
+                machine=machine,
+                is_64bit=is_64bit,
+                section_count=section_count,
+                has_security_directory=has_sec_dir,
+                section_names=names,
+                malformed_reason=f"Section {sec_name!r} has out-of-range raw file pointers.",
+            )
+        if ptr_raw > 0 and size_raw > 0:
+            for prev_start, prev_end in raw_ranges:
+                if ptr_raw < prev_end and (ptr_raw + size_raw) > prev_start:
+                    return PEInfo(
+                        valid=False,
+                        machine=machine,
+                        is_64bit=is_64bit,
+                        section_count=section_count,
+                        has_security_directory=has_sec_dir,
+                        section_names=names,
+                        malformed_reason=f"Section {sec_name!r} overlaps preceding raw section layout.",
+                    )
+            raw_ranges.append((ptr_raw, ptr_raw + size_raw))
         if ptr_raw > 0 and size_raw > 0 and ptr_raw < len(data):
             end = min(len(data), ptr_raw + min(size_raw, 1024 * 1024))
             ent = shannon_entropy(data[ptr_raw:end])
@@ -140,7 +170,7 @@ class PEStaticAnalyzer(BaseDetector):
     """
 
     name = "pe_static_analyzer"
-    version = "1.0.0"
+    version = "1.1.0"
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
         if context.file_type not in ("pe_executable", "mz_binary") and not (
@@ -148,11 +178,7 @@ class PEStaticAnalyzer(BaseDetector):
         ):
             return []
 
-        try:
-            data = read_bounded_bytes(context.path, max_bytes=4 * 1024 * 1024)
-        except OSError:
-            return []
-
+        data = read_bounded_bytes(context.path, max_bytes=4 * 1024 * 1024)
         info = parse_pe_bytes(data)
         evidence: list[DetectionEvidence] = []
 

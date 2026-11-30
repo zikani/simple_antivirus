@@ -96,8 +96,8 @@ class YaraDetector(BaseDetector):
 
         try:
             matches = self._compiled_rules.match(str(context.path), timeout=5)
-        except Exception:
-            return []
+        except Exception as exc:
+            raise RuntimeError(f"YARA match failure on {context.path}: {exc}") from exc
 
         evidence: list[DetectionEvidence] = []
         for match in matches:

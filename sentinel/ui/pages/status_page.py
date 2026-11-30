@@ -413,32 +413,38 @@ class StatusPage(QWidget):
         active = self.main_window.modules.get_active_count()
         total = self.main_window.modules.get_total_count()
         rt = getattr(self.main_window, "realtime", None)
+        rt_health = rt.get_health() if rt is not None and hasattr(rt, "get_health") else {}
         rt_stats = rt.get_statistics() if rt is not None else {}
         realtime_on = bool(rt_stats.get("enabled", False))
         rt_errors = int(rt_stats.get("monitoring_errors", 0))
         rt_dropped = int(rt_stats.get("dropped_events", 0))
+        rt_state = str(rt_health.get("state", "active" if realtime_on else "stopped"))
+        degraded = rt_state in ("degraded", "error") or rt_errors > 0 or rt_dropped > 0
 
         if active == total and total > 0:
-            if rt_errors > 0 or rt_dropped > 0:
+            if degraded:
                 self.hero_eyebrow.setText(
-                    f"●  REAL-TIME DEGRADED ({rt_errors} errors, {rt_dropped} dropped)"
+                    f"●  REAL-TIME {rt_state.upper()} ({rt_errors} errors, {rt_dropped} dropped)"
                 )
-                self.hero_eyebrow.setStyleSheet(f"color: {AMBER};")
+                self.hero_eyebrow.setStyleSheet(f"color: {CORAL if rt_state == 'error' else AMBER};")
             else:
                 self.hero_eyebrow.setText(
                     "●  REAL-TIME SHIELD ACTIVE" if realtime_on else "●  MODULES ACTIVE"
                 )
                 self.hero_eyebrow.setStyleSheet(f"color: {MINT};")
-            self.hero_title.setText("Your device is protected")
+            self.hero_title.setText("Your device is protected" if not degraded else "Protection health degraded")
             self.hero_desc.setText(
                 f"All {total} protection modules are enabled. Sentinel monitors local files "
                 "and scan targets without feature restrictions."
+                if not degraded
+                else "Real-time monitor reported degraded health or dropped events; automatic recovery is active."
             )
             if not self.scanning:
-                self.ring.set_color(AMBER if rt_errors > 0 else MINT)
+                ring_color = CORAL if rt_state == "error" else (AMBER if degraded else MINT)
+                self.ring.set_color(ring_color)
                 self.ring.set_progress(100.0)
                 self.ring.set_idle_pulse(True)
-                self.ring.status_lbl.setText("Protected" if rt_errors == 0 else "Degraded")
+                self.ring.status_lbl.setText("Degraded" if degraded else "Protected")
                 self.ring.sub_lbl.setText(f"{active}/{total} modules active")
         elif active > 0:
             self.hero_eyebrow.setText("●  PARTIAL PROTECTION")

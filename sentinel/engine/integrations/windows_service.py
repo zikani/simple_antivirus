@@ -1205,6 +1205,8 @@ class Win32NamedPipeTransport(NativeServiceTransport):
     _GENERIC_WRITE = 0x40000000
     _OPEN_EXISTING = 3
     _PIPE_READMODE_MESSAGE = 0x00000002
+    _SECURITY_SQOS_PRESENT = 0x00100000
+    _SECURITY_IDENTIFICATION = 0x00010000
     _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
     def __init__(
@@ -1240,7 +1242,7 @@ class Win32NamedPipeTransport(NativeServiceTransport):
                 0,
                 None,
                 self._OPEN_EXISTING,
-                0,
+                self._SECURITY_SQOS_PRESENT | self._SECURITY_IDENTIFICATION,
                 None,
             )
             if handle is None or handle == 0 or handle == self._INVALID_HANDLE_VALUE:

@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #define SENTINEL_PROTO_MAGIC         0x4C544E53u /* 'SNTL' */
+#define SENTINEL_FILTER_CONNECT_MAGIC 0x43544E53u /* 'SNTC' */
 #define SENTINEL_PROTO_VERSION       1u
 #define SENTINEL_MAX_PAYLOAD_BYTES   4096u
 #define SENTINEL_MAX_ID_CHARS        64u
@@ -18,6 +19,11 @@ extern "C" {
 #define SENTINEL_MIN_DEADLINE_MS     10u
 #define SENTINEL_MAX_DEADLINE_MS     250u
 #define SENTINEL_DEFAULT_DEADLINE_MS 75u
+
+typedef struct SentinelFilterConnectContext {
+    uint32_t magic;
+    uint32_t protocol_version;
+} SentinelFilterConnectContext;
 
 typedef enum SentinelMessageType {
     SENTINEL_MSG_FILE_EVENT = 1,

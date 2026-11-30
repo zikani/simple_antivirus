@@ -51,6 +51,15 @@ class Verdict(str, Enum):
     UNKNOWN = "unknown"
 
 
+class InspectionCompleteness(str, Enum):
+    """Explicit completeness classification for single files and batch scans."""
+
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
 class EvidenceStrength(str, Enum):
     """Distinguishes detection certainty qualitatively without fake probabilities."""
 
@@ -180,6 +189,12 @@ class FileScanResult:
     cached: bool = False
     duration_ms: float = 0.0
     policy_version: str = "1.0.0"
+    inspection_complete: bool = True
+    completeness: InspectionCompleteness = InspectionCompleteness.COMPLETE
+    detector_errors: list[str] = field(default_factory=list)
+    file_identity_verified: bool = True
+    device_id: Optional[int] = None
+    inode: Optional[int] = None
 
 
 @dataclass
@@ -197,7 +212,7 @@ ProgressCallback = Callable[[ScanProgress], None]
 
 @dataclass
 class ScanSummary:
-    """Aggregate summary strictly accounting for every encountered file."""
+    """Aggregate summary strictly accounting for every encountered file and completeness."""
 
     total_seen: int = 0
     scanned: int = 0
@@ -211,6 +226,9 @@ class ScanSummary:
     error: int = 0
     cancelled: int = 0
     cached_hits: int = 0
+    incomplete: int = 0
+    detector_error_files: int = 0
+    scan_cancelled: bool = False
     duration_seconds: float = 0.0
     engine_version: str = ENGINE_VERSION
     definition_version: str = "0.0.0"
@@ -220,6 +238,10 @@ class ScanSummary:
         self.total_seen += 1
         if item.cached:
             self.cached_hits += 1
+        if not item.inspection_complete or item.completeness != InspectionCompleteness.COMPLETE:
+            self.incomplete += 1
+        if item.detector_errors:
+            self.detector_error_files += 1
 
         if item.status == FileOutcome.CLEAN:
             self.scanned += 1
@@ -247,6 +269,28 @@ class ScanSummary:
     @property
     def threats_found(self) -> int:
         return self.malicious + self.suspicious + self.test_artifact
+
+    @property
+    def inspection_complete(self) -> bool:
+        return (
+            not self.scan_cancelled
+            and self.incomplete == 0
+            and self.error == 0
+            and self.inaccessible == 0
+            and self.unsupported == 0
+            and self.cancelled == 0
+            and self.detector_error_files == 0
+        )
+
+    @property
+    def completeness(self) -> InspectionCompleteness:
+        if self.cancelled > 0 or self.scan_cancelled:
+            return InspectionCompleteness.CANCELLED
+        if self.error > 0 and self.scanned == 0:
+            return InspectionCompleteness.FAILED
+        if not self.inspection_complete:
+            return InspectionCompleteness.PARTIAL
+        return InspectionCompleteness.COMPLETE
 
 
 @dataclass

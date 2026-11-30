@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Optional
@@ -94,19 +95,36 @@ class QuarantineManager:
                 logger.warning("Restore failed for record %s: %s", record_id, exc)
                 return False
 
-        # Fallback for legacy pre-existing unencrypted records created prior to engine upgrade
+        # Legacy records without a corresponding RecoverableQuarantineService entry are
+        # only permitted inside the verified vault directory after strict containment
+        # and plaintext verification (never move arbitrary paths or encrypted blobs).
         quarantine_path = Path(record.quarantine_path)
         original_path = Path(record.original_path)
-        if not quarantine_path.exists():
+        try:
+            self._service._assert_inside_vault(quarantine_path)
+        except Exception as exc:
+            logger.warning("Blocked legacy restore escaping vault (%s): %s", quarantine_path, exc)
+            return False
+
+        if not quarantine_path.exists() or not quarantine_path.is_file() or quarantine_path.is_symlink():
+            return False
+        if original_path.is_symlink():
+            logger.warning("Blocked legacy restore over symlink destination: %s", original_path)
             return False
         if original_path.exists() and not overwrite:
             return False
+
         try:
+            with open(quarantine_path, "rb") as chk:
+                if chk.read(9) == b"SENTQUAR1":
+                    logger.warning("Blocked unauthenticated restore of encrypted artifact: %s", quarantine_path)
+                    return False
             original_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(quarantine_path), str(original_path))
+            os.replace(quarantine_path, original_path)
             self.db.delete_quarantine_record(record_id)
             return True
-        except (OSError, shutil.Error):
+        except OSError as exc:
+            logger.warning("Hardened legacy restore failed for %s: %s", record_id, exc)
             return False
 
     def delete_permanently(self, record_id: int) -> bool:
@@ -128,7 +146,12 @@ class QuarantineManager:
 
         quarantine_path = Path(record.quarantine_path)
         try:
-            if quarantine_path.exists():
+            self._service._assert_inside_vault(quarantine_path)
+        except Exception as exc:
+            logger.warning("Blocked legacy delete escaping vault (%s): %s", quarantine_path, exc)
+            return False
+        try:
+            if quarantine_path.exists() and not quarantine_path.is_symlink() and quarantine_path.is_file():
                 quarantine_path.unlink()
             self.db.delete_quarantine_record(record_id)
             return True

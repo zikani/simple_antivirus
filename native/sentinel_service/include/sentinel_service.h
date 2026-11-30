@@ -7,8 +7,9 @@
 extern "C" {
 #endif
 
-#define SENTINEL_SVC_MAX_QUEUE 256u
-#define SENTINEL_IPC_PIPE_NAME "\\\\.\\pipe\\SentinelCoreIPC"
+#define SENTINEL_SVC_MAX_QUEUE    256u
+#define SENTINEL_MAX_PIPE_INSTANCES 8u
+#define SENTINEL_IPC_PIPE_NAME    "\\\\.\\pipe\\SentinelCoreIPC"
 #define SENTINEL_FILTER_PORT_NAME L"\\SentinelFilterPort"
 
 typedef struct SentinelServiceHealth {

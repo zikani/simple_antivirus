@@ -69,9 +69,48 @@ static void test_deadline_timeout_and_audit_mode_fallback(void) {
     TEST_CHECK(ring.metrics.timeout_fallbacks == 2u);
 }
 
+static void test_connect_context_validation_and_wraparound_stress(void) {
+    SentinelMfConnectContext ctx;
+    SentinelMfRingBuffer ring;
+    SentinelMfEventRecord rec;
+    SentinelMfEventRecord out;
+    uint32_t i;
+
+    ctx.magic = SENTINEL_MF_CONNECT_MAGIC;
+    ctx.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    TEST_CHECK(sentinel_mf_validate_connect_context(&ctx, (uint32_t)sizeof(ctx)) == 1);
+    TEST_CHECK(sentinel_mf_validate_connect_context(NULL, (uint32_t)sizeof(ctx)) == 0);
+    TEST_CHECK(sentinel_mf_validate_connect_context(&ctx, 2u) == 0);
+
+    ctx.magic = 0xDEADBEEFu;
+    TEST_CHECK(sentinel_mf_validate_connect_context(&ctx, (uint32_t)sizeof(ctx)) == 0);
+    ctx.magic = SENTINEL_MF_CONNECT_MAGIC;
+    ctx.protocol_version = 99u;
+    TEST_CHECK(sentinel_mf_validate_connect_context(&ctx, (uint32_t)sizeof(ctx)) == 0);
+
+    /* Multi-round ring wraparound stress + crash-recovery drain */
+    sentinel_mf_ring_init(&ring);
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = SENTINEL_MF_PROTO_MAGIC;
+    rec.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    rec.operation = SENTINEL_MF_OP_CLEANUP_MODIFIED;
+    rec.path_chars = 16u;
+
+    for (i = 0u; i < SENTINEL_MF_RING_CAPACITY * 4u; ++i) {
+        rec.process_id = i + 1u;
+        TEST_CHECK(sentinel_mf_ring_push(&ring, &rec) == 1);
+        TEST_CHECK(sentinel_mf_ring_pop(&ring, &out) == 1);
+        TEST_CHECK(out.process_id == i + 1u);
+    }
+    TEST_CHECK(ring.count == 0u);
+    TEST_CHECK(ring.metrics.enqueued == SENTINEL_MF_RING_CAPACITY * 4u);
+    TEST_CHECK(ring.metrics.overflow_drops == 0u);
+}
+
 int main(void) {
     test_ring_buffer_bounds_and_overflow_accounting();
     test_deadline_timeout_and_audit_mode_fallback();
+    test_connect_context_validation_and_wraparound_stress();
     printf("All minifilter contract tests passed.\n");
     return 0;
 }

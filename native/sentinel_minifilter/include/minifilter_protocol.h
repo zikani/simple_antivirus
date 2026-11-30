@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 #define SENTINEL_MF_PROTO_MAGIC       0x4C544E53u /* 'SNTL' */
+#define SENTINEL_MF_CONNECT_MAGIC     0x43544E53u /* 'SNTC' */
 #define SENTINEL_MF_PROTO_VERSION     1u
 #define SENTINEL_MF_MAX_PATH_CHARS    512u
 #define SENTINEL_MF_RING_CAPACITY     512u
@@ -41,6 +42,11 @@ typedef enum SentinelMfVerdictAction {
     SENTINEL_MF_ACTION_AUDIT_LOG = 1,
     SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS = 2
 } SentinelMfVerdictAction;
+
+typedef struct SentinelMfConnectContext {
+    uint32_t magic;
+    uint32_t protocol_version;
+} SentinelMfConnectContext;
 
 typedef struct SentinelMfEventRecord {
     uint32_t magic;
@@ -168,6 +174,20 @@ static __inline SentinelMfVerdictAction sentinel_mf_evaluate_fallback(
         return (SentinelMfVerdictAction)cached_decision->action;
     }
     return SENTINEL_MF_ACTION_AUDIT_LOG;
+}
+
+static __inline int sentinel_mf_validate_connect_context(
+    const SentinelMfConnectContext* ctx,
+    uint32_t ctx_size
+) {
+    if (!ctx || ctx_size != (uint32_t)sizeof(SentinelMfConnectContext)) {
+        return 0;
+    }
+    if (ctx->magic != SENTINEL_MF_CONNECT_MAGIC ||
+        ctx->protocol_version != SENTINEL_MF_PROTO_VERSION) {
+        return 0;
+    }
+    return 1;
 }
 
 #ifdef __cplusplus

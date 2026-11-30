@@ -22,10 +22,13 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
     PFLT_FILTER Filter;
     PFLT_PORT ServerPort;
     PFLT_PORT ClientPort;
+    FAST_MUTEX PortLock;
     FAST_MUTEX RingLock;
     KEVENT WakeEvent;
     KEVENT StopEvent;
     PVOID WorkerThread;
+    volatile LONG ActiveSends;
+    volatile LONG Stopping;
     SentinelMfRingBuffer Ring;
 } SENTINEL_FILTER_GLOBALS;
 
@@ -84,6 +87,9 @@ static VOID SentinelRecordMetadataEvent(
     ULONG copyChars = 0;
     int pushed = 0;
 
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0) {
+        return;
+    }
     if (KeGetCurrentIrql() > APC_LEVEL) {
         return;
     }
@@ -185,12 +191,23 @@ VOID SentinelTelemetryWorkerThread(_In_ PVOID StartContext) {
             LARGE_INTEGER timeout;
             ULONG replyLen = 0;
             NTSTATUS sendStatus;
+            PFLT_PORT localPort = NULL;
+            PFLT_FILTER filterRef = NULL;
 
-            if (KeReadStateEvent(&g_SentinelGlobals.StopEvent) != 0) {
+            if (KeReadStateEvent(&g_SentinelGlobals.StopEvent) != 0 ||
+                InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0) {
                 break;
             }
 
-            if (g_SentinelGlobals.ClientPort == NULL || g_SentinelGlobals.Filter == NULL) {
+            ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
+            localPort = g_SentinelGlobals.ClientPort;
+            filterRef = g_SentinelGlobals.Filter;
+            if (localPort != NULL && filterRef != NULL) {
+                InterlockedIncrement(&g_SentinelGlobals.ActiveSends);
+            }
+            ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
+
+            if (localPort == NULL || filterRef == NULL) {
                 break;
             }
 
@@ -202,19 +219,22 @@ VOID SentinelTelemetryWorkerThread(_In_ PVOID StartContext) {
             ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
 
             if (hasRecord == 0) {
+                InterlockedDecrement(&g_SentinelGlobals.ActiveSends);
                 break;
             }
 
             timeout.QuadPart = -10000LL * (LONGLONG)deadlineMs;
             sendStatus = FltSendMessage(
-                g_SentinelGlobals.Filter,
-                &g_SentinelGlobals.ClientPort,
+                filterRef,
+                &localPort,
                 record,
                 sizeof(*record),
                 NULL,
                 &replyLen,
                 &timeout
             );
+            InterlockedDecrement(&g_SentinelGlobals.ActiveSends);
+
             if (!NT_SUCCESS(sendStatus)) {
                 ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
                 g_SentinelGlobals.Ring.metrics.port_send_failures += 1u;
@@ -294,9 +314,16 @@ NTSTATUS SentinelInstanceSetup(
 ) {
     UNREFERENCED_PARAMETER(FltObjects);
     UNREFERENCED_PARAMETER(Flags);
-    UNREFERENCED_PARAMETER(VolumeDeviceType);
 
-    if (VolumeFilesystemType == FLT_FSTYPE_RAW || VolumeFilesystemType == FLT_FSTYPE_MUP) {
+    if (VolumeDeviceType == FILE_DEVICE_CD_ROM ||
+        VolumeDeviceType == FILE_DEVICE_CD_ROM_FILE_SYSTEM) {
+        return STATUS_FLT_DO_NOT_ATTACH;
+    }
+
+    if (VolumeFilesystemType == FLT_FSTYPE_RAW ||
+        VolumeFilesystemType == FLT_FSTYPE_MUP ||
+        VolumeFilesystemType == FLT_FSTYPE_NPFS ||
+        VolumeFilesystemType == FLT_FSTYPE_MSFS) {
         return STATUS_FLT_DO_NOT_ATTACH;
     }
     return STATUS_SUCCESS;
@@ -318,29 +345,76 @@ NTSTATUS SentinelPortConnect(
     _In_ ULONG SizeOfContext,
     _Outptr_result_maybenull_ PVOID* ConnectionPortCookie
 ) {
+    NTSTATUS status = STATUS_SUCCESS;
     UNREFERENCED_PARAMETER(ServerPortCookie);
-    UNREFERENCED_PARAMETER(ConnectionContext);
-    UNREFERENCED_PARAMETER(SizeOfContext);
     *ConnectionPortCookie = NULL;
-    g_SentinelGlobals.ClientPort = ClientPort;
-    KeSetEvent(&g_SentinelGlobals.WakeEvent, IO_NO_INCREMENT, FALSE);
-    return STATUS_SUCCESS;
+
+    if (ConnectionContext == NULL ||
+        SizeOfContext != sizeof(SentinelMfConnectContext)) {
+        return STATUS_ACCESS_DENIED;
+    }
+
+    {
+        const SentinelMfConnectContext* ctx = (const SentinelMfConnectContext*)ConnectionContext;
+        if (ctx->magic != SENTINEL_MF_CONNECT_MAGIC ||
+            ctx->protocol_version != SENTINEL_MF_PROTO_VERSION) {
+            return STATUS_ACCESS_DENIED;
+        }
+    }
+
+    ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0) {
+        status = STATUS_TOO_LATE;
+    } else if (g_SentinelGlobals.ClientPort != NULL) {
+        status = STATUS_CONNECTION_ACTIVE;
+    } else {
+        g_SentinelGlobals.ClientPort = ClientPort;
+    }
+    ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
+
+    if (NT_SUCCESS(status)) {
+        KeSetEvent(&g_SentinelGlobals.WakeEvent, IO_NO_INCREMENT, FALSE);
+    }
+    return status;
 }
 
 VOID SentinelPortDisconnect(_In_opt_ PVOID ConnectionCookie) {
+    PFLT_PORT portToClose = NULL;
+    PFLT_FILTER filterRef = NULL;
+    LARGE_INTEGER waitSlice;
     UNREFERENCED_PARAMETER(ConnectionCookie);
-    if (g_SentinelGlobals.ClientPort != NULL) {
-        FltCloseClientPort(g_SentinelGlobals.Filter, &g_SentinelGlobals.ClientPort);
-        g_SentinelGlobals.ClientPort = NULL;
+
+    ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
+    portToClose = g_SentinelGlobals.ClientPort;
+    filterRef = g_SentinelGlobals.Filter;
+    g_SentinelGlobals.ClientPort = NULL;
+    ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
+
+    waitSlice.QuadPart = -10000LL; /* 1ms */
+    while (InterlockedCompareExchange(&g_SentinelGlobals.ActiveSends, 0, 0) > 0) {
+        KeDelayExecutionThread(KernelMode, FALSE, &waitSlice);
+    }
+
+    if (portToClose != NULL && filterRef != NULL) {
+        FltCloseClientPort(filterRef, &portToClose);
     }
 }
 
 NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
+    PFLT_PORT serverPort = NULL;
     UNREFERENCED_PARAMETER(Flags);
-    if (g_SentinelGlobals.ServerPort != NULL) {
-        FltCloseCommunicationPort(g_SentinelGlobals.ServerPort);
-        g_SentinelGlobals.ServerPort = NULL;
+
+    InterlockedExchange(&g_SentinelGlobals.Stopping, 1);
+
+    ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
+    serverPort = g_SentinelGlobals.ServerPort;
+    g_SentinelGlobals.ServerPort = NULL;
+    ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
+
+    if (serverPort != NULL) {
+        FltCloseCommunicationPort(serverPort);
     }
+
     KeSetEvent(&g_SentinelGlobals.StopEvent, IO_NO_INCREMENT, FALSE);
     if (g_SentinelGlobals.WorkerThread != NULL) {
         KeWaitForSingleObject(
@@ -353,6 +427,7 @@ NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
         ObDereferenceObject(g_SentinelGlobals.WorkerThread);
         g_SentinelGlobals.WorkerThread = NULL;
     }
+
     if (g_SentinelGlobals.Filter != NULL) {
         FltUnregisterFilter(g_SentinelGlobals.Filter);
         g_SentinelGlobals.Filter = NULL;
@@ -397,6 +472,7 @@ NTSTATUS DriverEntry(
     UNREFERENCED_PARAMETER(RegistryPath);
 
     RtlZeroMemory(&g_SentinelGlobals, sizeof(g_SentinelGlobals));
+    ExInitializeFastMutex(&g_SentinelGlobals.PortLock);
     ExInitializeFastMutex(&g_SentinelGlobals.RingLock);
     KeInitializeEvent(&g_SentinelGlobals.WakeEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&g_SentinelGlobals.StopEvent, NotificationEvent, FALSE);

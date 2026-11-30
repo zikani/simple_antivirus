@@ -89,7 +89,11 @@ def test_protocol_schemas_and_kernel_docs_present() -> None:
     assert "fltMgr.lib" in xml_text
     assert "<TreatWarningAsError>true</TreatWarningAsError>" in xml_text
     assert "src\\minifilter.c" in xml_text
+    assert "<ControlFlowGuard>Guard</ControlFlowGuard>" in xml_text
     assert root.tag.endswith("Project")
+
+    for inf_marker in ("PnpLockdown = 1", 'Class       = "AntiVirus"', 'LoadOrderGroup   = "FSFilter Anti-Virus"'):
+        assert inf_marker in inf_template
 
     packages_cfg = ROOT / "native/sentinel_minifilter/packages.config"
     assert packages_cfg.exists()
@@ -101,6 +105,9 @@ def test_protocol_schemas_and_kernel_docs_present() -> None:
     mf_src = (ROOT / "native/sentinel_minifilter/src/minifilter.c").read_text(encoding="utf-8")
     assert "PsCreateSystemThread" in mf_src
     assert "SentinelTelemetryWorkerThread" in mf_src
+    assert "PortLock" in mf_src
+    assert "ActiveSends" in mf_src
+    assert "SentinelMfConnectContext" in mf_src
     # FltSendMessage must run on the dedicated kernel worker thread, never inside IRP metadata capture
     record_fn_section = mf_src.split("SentinelRecordMetadataEvent", 1)[1].split(
         "SentinelTelemetryWorkerThread", 1
@@ -114,6 +121,10 @@ def test_protocol_schemas_and_kernel_docs_present() -> None:
         "ConnectNamedPipe",
         "ImpersonateNamedPipeClient",
         "CheckTokenMembership",
+        "TokenImpersonationLevel",
+        "SENTINEL_MAX_PIPE_INSTANCES",
+        "SERVICE_ACCEPT_PRESHUTDOWN",
+        "SentinelFilterConnectContext",
         "FilterConnectCommunicationPort",
         "FilterGetMessage",
         "sentinel_svc_ingest_driver_record",
@@ -174,6 +185,10 @@ def test_win32_named_pipe_transport_64bit_signatures_and_recovery() -> None:
         def _create_file_w(self, name, access, share, sec, disp, flags, tmpl):
             self.connect_calls += 1
             assert name == r"\\.\pipe\SentinelCoreIPC"
+            assert flags == (
+                Win32NamedPipeTransport._SECURITY_SQOS_PRESENT
+                | Win32NamedPipeTransport._SECURITY_IDENTIFICATION
+            )
             return high_64bit_handle
 
         def _set_pipe_state(self, handle, mode_ptr, max_coll, collect_timeout):
