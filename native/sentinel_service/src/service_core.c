@@ -1,6 +1,7 @@
 #include "sentinel_service.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int encode_utf16le_to_utf8(
@@ -70,6 +71,7 @@ void sentinel_svc_init(SentinelServiceContext* ctx) {
         return;
     }
     memset(ctx, 0, sizeof(*ctx));
+    ctx->queue = (SentinelIpcMessage*)calloc(SENTINEL_SVC_MAX_QUEUE, sizeof(*ctx->queue));
     ctx->health.queue_capacity = SENTINEL_SVC_MAX_QUEUE;
     ctx->health.active_policy_version = 1u;
     ctx->health.policy_mode = SENTINEL_POLICY_TELEMETRY_ONLY;
@@ -87,6 +89,12 @@ SentinelStatusCode sentinel_svc_start(SentinelServiceContext* ctx) {
     if (ctx == NULL) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
+    if (ctx->queue == NULL) {
+        ctx->queue = (SentinelIpcMessage*)calloc(SENTINEL_SVC_MAX_QUEUE, sizeof(*ctx->queue));
+        if (ctx->queue == NULL) {
+            return SENTINEL_STATUS_ENGINE_UNAVAILABLE;
+        }
+    }
     ctx->health.service_running = 1u;
     return SENTINEL_STATUS_OK;
 }
@@ -98,6 +106,12 @@ void sentinel_svc_stop(SentinelServiceContext* ctx) {
     ctx->health.service_running = 0u;
     ctx->health.driver_connected = 0u;
     ctx->health.engine_connected = 0u;
+    free(ctx->queue);
+    ctx->queue = NULL;
+    ctx->head = 0u;
+    ctx->tail = 0u;
+    ctx->count = 0u;
+    ctx->health.queue_depth = 0u;
 }
 
 void sentinel_svc_set_driver_connected(SentinelServiceContext* ctx, uint32_t connected) {
@@ -137,7 +151,7 @@ SentinelStatusCode sentinel_svc_submit_message(
     if (ctx == NULL) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
-    if (!ctx->health.service_running) {
+    if (!ctx->health.service_running || ctx->queue == NULL) {
         return SENTINEL_STATUS_DISCONNECTED;
     }
     if (!client_authorized) {
@@ -263,7 +277,7 @@ SentinelStatusCode sentinel_svc_pop_event(
     if (ctx == NULL || out_msg == NULL) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
-    if (ctx->count == 0u) {
+    if (ctx->queue == NULL || ctx->count == 0u) {
         return SENTINEL_STATUS_DISCONNECTED;
     }
 
