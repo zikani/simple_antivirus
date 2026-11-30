@@ -51,6 +51,8 @@ class DefinitionStore:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._indicator_cache: dict[str, tuple[str, ...]] = {}
+        self._sha_cache: dict[str, Optional[HashDefinition]] = {}
         self._init_schema()
         if json_seed_path is not None and json_seed_path.exists():
             if self.is_empty():
@@ -113,6 +115,12 @@ class DefinitionStore:
             )
             conn.commit()
 
+    def clear_caches(self) -> None:
+        """Invalidate read-through caches after a definition database replacement."""
+        with self._lock:
+            self._indicator_cache.clear()
+            self._sha_cache.clear()
+
     def is_empty(self) -> bool:
         with self._lock, closing(self._connect()) as conn:
             row = conn.execute("SELECT COUNT(*) FROM engine_metadata").fetchone()
@@ -145,6 +153,8 @@ class DefinitionStore:
 
     def add_sha256_definition(self, entry: dict[str, Any]) -> HashDefinition:
         validated = validate_definition_entry(entry)
+        with self._lock:
+            self._sha_cache.pop(validated["sha256"], None)
         added_at = validated["added_at"] or datetime.now(timezone.utc).isoformat()
         enabled = 0 if validated["review_status"] == "disabled" else 1
         with self._lock, closing(self._connect()) as conn:
@@ -194,6 +204,9 @@ class DefinitionStore:
         from sentinel.engine.intelligence.validator import DISALLOWED_TRIVIAL_SHA256
         if normalized in DISALLOWED_TRIVIAL_SHA256:
             return None
+        with self._lock:
+            if normalized in self._sha_cache:
+                return self._sha_cache[normalized]
         with self._lock, closing(self._connect()) as conn:
             row = conn.execute(
                 """
@@ -204,8 +217,10 @@ class DefinitionStore:
                 (normalized,),
             ).fetchone()
         if not row:
+            with self._lock:
+                self._sha_cache[normalized] = None
             return None
-        return HashDefinition(
+        result = HashDefinition(
             sha256=row["sha256"],
             category=row["category"],
             family=row["family"],
@@ -215,6 +230,9 @@ class DefinitionStore:
             added_at=row["added_at"],
             review_status=row["review_status"],
         )
+        with self._lock:
+            self._sha_cache[normalized] = result
+        return result
 
     def get_sha256_definitions(self, only_enabled: bool = True) -> list[HashDefinition]:
         query = (
@@ -317,11 +335,18 @@ class DefinitionStore:
         ]
 
     def get_indicators(self, kind: str) -> list[str]:
+        with self._lock:
+            cached = self._indicator_cache.get(kind)
+            if cached is not None:
+                return list(cached)
         with self._lock, closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT value FROM contextual_indicators WHERE kind = ?", (kind,)
             ).fetchall()
-        return [str(r["value"]) for r in rows]
+        values = tuple(str(r["value"]) for r in rows)
+        with self._lock:
+            self._indicator_cache[kind] = values
+        return list(values)
 
     def import_json_baseline(self, json_path: Path) -> None:
         """Atomically import a validated JSON definition set without partial state."""
@@ -447,6 +472,7 @@ class DefinitionStore:
                             (kind_key, str(val), kind_key),
                         )
                 conn.commit()
+                self.clear_caches()
             except Exception as exc:
                 conn.rollback()
                 if isinstance(exc, ValidationError):
