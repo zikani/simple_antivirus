@@ -128,8 +128,8 @@ def _cleanup() -> None:
 
 def _find_free_display() -> int:
     for num in range(99, 130):
-        lock_file = Path(f"/tmp/.X{num}-lock")
-        sock_file = Path(f"/tmp/.X11-unix/X{num}")
+        lock_file = Path(f"/tmp/.X{num}-lock")  # nosec B108 (Xorg standard display lock)
+        sock_file = Path(f"/tmp/.X11-unix/X{num}")  # nosec B108 (Xorg standard X11 socket)
         if not lock_file.exists() and not sock_file.exists():
             return num
     return 99
@@ -179,7 +179,7 @@ def ensure_display() -> bool:
     )
     _CHILDREN.append(xvfb_proc)
 
-    sock_file = Path(f"/tmp/.X11-unix/X{display_num}")
+    sock_file = Path(f"/tmp/.X11-unix/X{display_num}")  # nosec B108 (Xorg standard X11 socket)
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline and not sock_file.exists():
         if xvfb_proc.poll() is not None:

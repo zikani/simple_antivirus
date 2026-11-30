@@ -226,3 +226,68 @@ def test_status_ring_animations(qapp):
     assert not ring.sweep_timer.isActive()
     assert not ring._idle_timer.isActive()
     ring.close()
+
+
+def test_settings_page_definition_update_and_lkg_restore(settings_page, tmp_path):
+    import hashlib
+    import json
+    from datetime import datetime, timedelta, timezone
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from sentinel.engine.intelligence.manifest import DefinitionManifest
+
+    # Persist feed URL & PEM key via SettingsPage widgets
+    priv = Ed25519PrivateKey.generate()
+    pub_pem = tmp_path / "trusted.pem"
+    pub_pem.write_bytes(
+        priv.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    )
+    settings_page.pubkey_path_edit.setText(str(pub_pem))
+    settings_page._save_definition_sources()
+    assert settings_page.main_window.settings.definition_public_key_path == str(pub_pem)
+
+    # Create a signed v2.5.0 manifest bundle and apply via worker
+    now = datetime.now(timezone.utc)
+    manifest = DefinitionManifest(
+        version="2.5.0",
+        created_at=(now - timedelta(minutes=5)).isoformat(),
+        expires_at=(now + timedelta(days=7)).isoformat(),
+        payload_sha256="",
+        entries=[
+            {
+                "sha256": hashlib.sha256(b"ui-bundle-test-sample").hexdigest(),
+                "category": "trojan",
+                "family": "UIBundleTest",
+                "source": "Sentinel QA",
+                "identifier": "UI-001",
+                "version": "2.5.0",
+                "review_status": "verified",
+            }
+        ],
+    ).sign_ed25519(priv)
+    bundle_path = tmp_path / "ui_bundle.json"
+    bundle_path.write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
+
+    settings_page._start_definition_worker(bundle_path=str(bundle_path))
+    for _ in range(60):
+        if settings_page._def_worker is None:
+            break
+        QTest.qWait(50)
+
+    assert settings_page._def_worker is None
+    assert "2.5.0" in settings_page.definitions_info_lbl.text()
+    assert settings_page.restore_lkg_btn.isEnabled()
+
+    # Restore previous (LKG) snapshot
+    settings_page._start_definition_worker(restore_lkg=True)
+    for _ in range(60):
+        if settings_page._def_worker is None:
+            break
+        QTest.qWait(50)
+
+    assert settings_page._def_worker is None
+    assert settings_page.sig_db.version != "2.5.0"
+

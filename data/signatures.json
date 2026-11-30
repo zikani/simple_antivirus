@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "schema_version": "2.0",
-  "description": "Sentinel verified local definition baseline (no unverified or placeholder malware hashes).",
+  "description": "Sentinel verified local definition baseline (v1.1.0 — zero unverified or placeholder malware hashes).",
   "hash_blacklist": [],
   "verified_definitions": [
     {
@@ -11,8 +11,8 @@
       "source": "EICAR Standard Anti-Virus Test File Specification",
       "identifier": "EICAR-STANDARD-TEST",
       "review_status": "verified",
-      "added_at": "2026-11-29T00:00:00Z",
-      "version": "1.0.0"
+      "added_at": "2026-11-30T00:00:00Z",
+      "version": "1.1.0"
     }
   ],
   "suspicious_extensions": [
@@ -22,13 +22,18 @@
     ".bat.exe",
     ".cmd.exe",
     ".vbs",
+    ".vbe",
     ".js.exe",
+    ".jse",
     ".jar",
     ".msi",
     ".com",
     ".cpl",
     ".hta",
+    ".chm",
+    ".sct",
     ".wsf",
+    ".wsh",
     ".ps1",
     ".ps1xml",
     ".psc1",
@@ -45,6 +50,8 @@
     ".lnk",
     ".inf",
     ".reg",
+    ".vhd",
+    ".vhdx",
     ".docm",
     ".dotm",
     ".xlsm",
@@ -68,7 +75,11 @@
     ".rar.exe",
     ".docx.exe",
     ".xlsx.exe",
-    ".pptx.exe"
+    ".pptx.exe",
+    ".pdf.vbs",
+    ".doc.js",
+    ".xlsx.js",
+    ".png.scr"
   ],
   "heuristic_folders": [
     "Downloads",
@@ -86,15 +97,20 @@
     ".bat",
     ".cmd",
     ".vbs",
+    ".vbe",
     ".js",
+    ".jse",
     ".jar",
     ".msi",
-    ".ps1"
+    ".ps1",
+    ".hta"
   ],
   "yara_rules": [
     "rule EICAR_Test_File {\n    meta:\n        source = \"EICAR Standard\"\n        rationale = \"Detects standard EICAR antivirus verification string\"\n        review_status = \"verified\"\n        severity = \"test_artifact\"\n    strings:\n        $a = \"X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*\"\n    condition:\n        $a\n}",
     "rule Suspicious_Double_Extension {\n    meta:\n        source = \"Sentinel Builtin\"\n        rationale = \"Detects explicit masquerading double-extension marker strings inside artifacts\"\n        review_status = \"verified\"\n        severity = \"suspicious\"\n    strings:\n        $a1 = /.*\\.exe\\.js$/\n        $a2 = /.*\\.pdf\\.exe$/\n        $a3 = /.*\\.doc\\.exe$/\n    condition:\n        any of them\n}",
-    "rule Suspicious_API_Calls {\n    meta:\n        source = \"Sentinel Builtin\"\n        rationale = \"Detects co-occurring classic remote process injection Win32 API symbols\"\n        review_status = \"verified\"\n        severity = \"suspicious\"\n    strings:\n        $a1 = \"CreateRemoteThread\" nocase\n        $a2 = \"WriteProcessMemory\" nocase\n        $a3 = \"VirtualAlloc\" nocase\n    condition:\n        2 of them\n}"
+    "rule Suspicious_API_Calls {\n    meta:\n        source = \"Sentinel Builtin\"\n        rationale = \"Detects co-occurring classic remote process injection Win32 API symbols\"\n        review_status = \"verified\"\n        severity = \"suspicious\"\n    strings:\n        $a1 = \"CreateRemoteThread\" nocase\n        $a2 = \"WriteProcessMemory\" nocase\n        $a3 = \"VirtualAlloc\" nocase\n    condition:\n        2 of them\n}",
+    "rule Suspicious_PowerShell_Encoded_Dropper {\n    meta:\n        source = \"Sentinel Builtin\"\n        rationale = \"Detects obfuscated encoded PowerShell commands combined with network download/execution stagers\"\n        review_status = \"verified\"\n        severity = \"suspicious\"\n    strings:\n        $ps = \"powershell\" nocase\n        $enc1 = \"-EncodedCommand\" nocase\n        $enc2 = \"-enc \" nocase\n        $stager1 = \"DownloadString\" nocase\n        $stager2 = \"Net.WebClient\" nocase\n        $stager3 = \"Invoke-Expression\" nocase\n    condition:\n        $ps and ($enc1 or $enc2) and any of ($stager*)\n}",
+    "rule Suspicious_ShadowCopy_Inhibition {\n    meta:\n        source = \"Sentinel Builtin\"\n        rationale = \"Detects explicit ransomware recovery and shadow copy deletion commands\"\n        review_status = \"verified\"\n        severity = \"malicious\"\n    strings:\n        $vss = \"vssadmin delete shadows\" nocase\n        $wmic = \"shadowcopy delete\" nocase\n        $wbadmin = \"wbadmin delete catalog\" nocase\n        $bcd = \"bcdedit /set {default} recoveryenabled no\" nocase\n    condition:\n        any of them\n}"
   ],
   "file_type_priorities": {
     "high": [
@@ -105,14 +121,19 @@
       ".cmd",
       ".ps1",
       ".vbs",
+      ".vbe",
       ".js",
+      ".jse",
       ".jar",
       ".msi",
       ".scr",
       ".com",
       ".cpl",
       ".hta",
+      ".chm",
+      ".sct",
       ".wsf",
+      ".wsh",
       ".ps1xml",
       ".psc1",
       ".docm",
@@ -140,7 +161,9 @@
       ".gz",
       ".iso",
       ".img",
-      ".dmg"
+      ".dmg",
+      ".vhd",
+      ".vhdx"
     ],
     "low": [
       ".txt",
@@ -169,7 +192,8 @@
       6667,
       4444,
       5555,
-      1337
+      1337,
+      31337
     ]
   }
 }

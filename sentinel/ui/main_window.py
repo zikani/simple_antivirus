@@ -630,6 +630,16 @@ class MainWindow(QMainWindow):
                 except RuntimeError:
                     pass
 
+        settings_page = self.pages.get("settings")
+        if settings_page is not None:
+            def_worker = getattr(settings_page, "_def_worker", None)
+            if def_worker is not None:
+                try:
+                    if def_worker.isRunning():
+                        def_worker.wait(2000)
+                except RuntimeError:
+                    pass
+
     def _quit_application(self):
         """Quit the application completely."""
         self._force_quit = True

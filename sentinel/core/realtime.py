@@ -422,6 +422,15 @@ class RealTimeProtection(QObject):
             return None
         return self._scan_file(file_path)
 
+    def reload_definitions(self) -> str:
+        """Hot-reload core engine detectors, legacy definitions, and scanned-file caches."""
+        self._engine.reload_definitions()
+        self.signature_db.sync_with_definition_store(self._engine.definition_store)
+        self.signature_checker.clear_cache()
+        with self._lock:
+            self._scanned_files.clear()
+        return self._engine.definition_store.version
+
     def get_statistics(self) -> dict:
         return {
             "enabled": self._enabled,

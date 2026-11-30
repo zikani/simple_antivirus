@@ -236,6 +236,8 @@ def test_live_native_c_service_to_python_engine_ipc_transport(tmp_path: Path) ->
     import struct
     import pytest
 
+    if sys.platform == "win32":
+        pytest.skip("POSIX AF_UNIX C service daemon test runs on POSIX hosts")
     gcc = shutil.which("gcc")
     if gcc is None or not hasattr(socket, "AF_UNIX"):
         pytest.skip("Requires gcc and AF_UNIX support")

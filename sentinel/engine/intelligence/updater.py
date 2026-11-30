@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import shutil
@@ -9,10 +10,12 @@ import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
-from urllib.parse import urlparse
+from typing import Any, Optional
+from urllib.parse import urljoin, urlparse
 
+import requests
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from sentinel.engine.errors import (
     RollbackProtectionError,
@@ -23,6 +26,31 @@ from sentinel.engine.errors import (
 from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.manifest import DefinitionManifest
 from sentinel.engine.intelligence.validator import parse_version
+
+MAX_MANIFEST_BYTES = 10 * 1024 * 1024  # 10 MiB hard download cap
+MAX_REDIRECT_HOPS = 3
+_BLOCKED_HOSTNAMES = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "ip6-localhost",
+        "ip6-loopback",
+        "metadata.google.internal",
+        "metadata",
+    }
+)
+
+
+def load_ed25519_public_key(pem_path: Path) -> Ed25519PublicKey:
+    """Load and validate an Ed25519 PEM public key from disk."""
+    try:
+        pem_bytes = Path(pem_path).read_bytes()
+        key = load_pem_public_key(pem_bytes)
+    except Exception as exc:
+        raise ValidationError(f"Invalid Ed25519 public key file {pem_path}: {exc}") from exc
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValidationError(f"Public key {pem_path} is not an Ed25519 key.")
+    return key
 
 
 @dataclass(frozen=True)
@@ -54,10 +82,135 @@ class DefinitionUpdater:
         self.backup_dir.mkdir(parents=True, exist_ok=True)
         self.lkg_path = self.backup_dir / "definitions.lkg.db"
 
-    def validate_remote_url(self, url: str) -> None:
-        parsed = urlparse(url)
+    def validate_remote_url(self, url: str) -> str:
+        raw = str(url or "").strip()
+        if not raw:
+            raise UpdateError("Definition update URL cannot be empty.")
+        parsed = urlparse(raw)
         if parsed.scheme.lower() != "https":
             raise UpdateError(f"Definition updates require HTTPS transport (got {parsed.scheme!r}).")
+        if parsed.username or parsed.password:
+            raise UpdateError("Definition update URL must not contain embedded credentials.")
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            raise UpdateError("Definition update URL must include a valid hostname.")
+        if host in _BLOCKED_HOSTNAMES or host.endswith(".local") or host.endswith(".localhost"):
+            raise UpdateError(f"Blocked internal or loopback update host: {host!r}")
+        try:
+            ip = ipaddress.ip_address(host)
+            if (
+                ip.is_loopback
+                or ip.is_private
+                or ip.is_link_local
+                or ip.is_multicast
+                or ip.is_reserved
+                or ip.is_unspecified
+            ):
+                raise UpdateError(f"Blocked non-public IP address in update URL: {host!r}")
+        except ValueError:
+            # Domain hostname rather than IP literal
+            pass
+        return raw
+
+    def fetch_manifest(
+        self,
+        url: str,
+        *,
+        timeout: float = 15.0,
+        max_bytes: int = MAX_MANIFEST_BYTES,
+        session: Optional[Any] = None,
+    ) -> DefinitionManifest:
+        """Download and schema-parse a manifest over validated HTTPS without unsafe redirects."""
+        current_url = self.validate_remote_url(url)
+        client = session or requests
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "Sentinel-Updater/1.1",
+        }
+
+        response = None
+        for _hop in range(MAX_REDIRECT_HOPS + 1):
+            try:
+                response = client.get(
+                    current_url,
+                    headers=headers,
+                    timeout=float(timeout),
+                    allow_redirects=False,
+                    verify=True,
+                    stream=True,
+                )
+            except UpdateError:
+                raise
+            except Exception as exc:
+                raise UpdateError(f"Failed fetching definition manifest: {exc}") from exc
+
+            status = int(getattr(response, "status_code", 0))
+            if status in (301, 302, 303, 307, 308):
+                location = (getattr(response, "headers", {}) or {}).get("Location", "")
+                if hasattr(response, "close"):
+                    response.close()
+                if not location:
+                    raise UpdateError("Definition server returned redirect without Location header.")
+                current_url = self.validate_remote_url(urljoin(current_url, str(location)))
+                continue
+            break
+        else:
+            raise UpdateError("Exceeded maximum HTTPS redirect hops fetching definition manifest.")
+
+        try:
+            if response is None:
+                raise UpdateError("No HTTP response received from definition server.")
+            status = int(getattr(response, "status_code", 0))
+            if status < 200 or status >= 300:
+                raise UpdateError(f"Definition server returned HTTP {status}.")
+
+            chunks: list[bytes] = []
+            total_read = 0
+            if hasattr(response, "iter_content"):
+                for chunk in response.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    total_read += len(chunk)
+                    if total_read > max_bytes:
+                        raise UpdateError(
+                            f"Definition manifest exceeds maximum allowed size ({max_bytes} bytes)."
+                        )
+                    chunks.append(chunk)
+                raw_bytes = b"".join(chunks)
+            else:
+                raw_bytes = bytes(getattr(response, "content", b""))
+                if len(raw_bytes) > max_bytes:
+                    raise UpdateError(
+                        f"Definition manifest exceeds maximum allowed size ({max_bytes} bytes)."
+                    )
+        finally:
+            if response is not None and hasattr(response, "close"):
+                response.close()
+
+        try:
+            payload = json.loads(raw_bytes.decode("utf-8"))
+        except Exception as exc:
+            raise ValidationError(f"Downloaded definition manifest is not valid UTF-8 JSON: {exc}") from exc
+        return DefinitionManifest.from_dict(payload)
+
+    def fetch_and_apply(
+        self,
+        url: str,
+        *,
+        allow_rollback: bool = False,
+        timeout: float = 15.0,
+        session: Optional[Any] = None,
+        now: Optional[datetime] = None,
+    ) -> UpdateResult:
+        """Fetch an HTTPS manifest, verify signature/schema, and atomically apply it."""
+        safe_url = self.validate_remote_url(url)
+        manifest = self.fetch_manifest(safe_url, timeout=timeout, session=session)
+        return self.apply_manifest(
+            manifest,
+            source=safe_url,
+            allow_rollback=allow_rollback,
+            now=now,
+        )
 
     def apply_manifest(
         self,
@@ -174,11 +327,24 @@ class DefinitionUpdater:
             now=now,
         )
 
+    def has_last_known_good(self) -> bool:
+        return self.lkg_path.exists()
+
     def restore_last_known_good(self) -> bool:
         """Restore the last-known-good snapshot if active store is corrupted or broken."""
         if not self.lkg_path.exists():
             return False
+        previous_version = self.store.version if self.store.db_path.exists() else "unknown"
         tmp_restore = self.store.db_path.with_suffix(".restore")
         shutil.copy2(self.lkg_path, tmp_restore)
         os.replace(tmp_restore, self.store.db_path)
+        restored_version = self.store.version
+        self.store.record_update_event(
+            previous_version,
+            restored_version,
+            "restored_lkg",
+            str(self.lkg_path),
+            f"Restored last-known-good snapshot ({previous_version} -> {restored_version})",
+        )
         return True
+

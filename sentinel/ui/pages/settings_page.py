@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -35,8 +35,102 @@ from sentinel.core.constants import (
 )
 from sentinel.core.signature_db import SignatureDatabase
 from sentinel.core.signatures import SignatureChecker
+from sentinel.engine.api import SentinelEngine
+from sentinel.engine.errors import SentinelEngineError
+from sentinel.engine.intelligence.definitions import DefinitionStore
+from sentinel.engine.intelligence.updater import DefinitionUpdater, load_ed25519_public_key
 from sentinel.ui.widgets.common import hline, make_icon_label
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch
+from sentinel.utils.paths import app_data_dir, signatures_path
+
+
+class _DefinitionUpdateWorker(QThread):
+    finished_update = pyqtSignal(bool, str, str, str)
+
+    def __init__(
+        self,
+        *,
+        feed_url: str = "",
+        bundle_path: str = "",
+        pubkey_path: str = "",
+        restore_lkg: bool = False,
+    ):
+        super().__init__()
+        self.feed_url = feed_url.strip()
+        self.bundle_path = bundle_path.strip()
+        self.pubkey_path = pubkey_path.strip()
+        self.restore_lkg = restore_lkg
+
+    def run(self) -> None:
+        try:
+            engine = SentinelEngine.default()
+            public_key = None
+            if self.pubkey_path:
+                public_key = load_ed25519_public_key(Path(self.pubkey_path))
+
+            if self.restore_lkg:
+                restored = engine.restore_definitions_lkg()
+                if not restored:
+                    self.finished_update.emit(
+                        False,
+                        engine.definition_store.version,
+                        "No last-known-good definition snapshot is available to restore.",
+                        "error",
+                    )
+                    return
+                ver = engine.definition_store.version
+                self.finished_update.emit(
+                    True,
+                    ver,
+                    f"Restored last-known-good definitions snapshot (build {ver}).",
+                    "restored",
+                )
+                return
+
+            if self.bundle_path:
+                res = engine.update_definitions_from_file(
+                    Path(self.bundle_path),
+                    public_key=public_key,
+                )
+                self.finished_update.emit(
+                    True,
+                    res.active_version,
+                    (
+                        f"Verified and applied signed bundle v{res.active_version} "
+                        f"({res.entries_applied} hashes, {res.yara_rules_applied} YARA rules)."
+                    ),
+                    "updated",
+                )
+                return
+
+            if self.feed_url:
+                res = engine.update_definitions_from_url(
+                    self.feed_url,
+                    public_key=public_key,
+                )
+                self.finished_update.emit(
+                    True,
+                    res.active_version,
+                    (
+                        f"Downloaded and verified definitions v{res.active_version} "
+                        f"({res.entries_applied} hashes, {res.yara_rules_applied} YARA rules)."
+                    ),
+                    "updated",
+                )
+                return
+
+            upgraded = engine.sync_baseline_definitions(force=True)
+            ver = engine.definition_store.version
+            msg = (
+                f"Upgraded local verified definitions to build {ver}."
+                if upgraded
+                else f"Local verified definitions verified and reloaded (build {ver})."
+            )
+            self.finished_update.emit(True, ver, msg, "synced")
+        except (SentinelEngineError, OSError, ValueError) as exc:
+            self.finished_update.emit(False, "", str(exc), "error")
+        except Exception as exc:
+            self.finished_update.emit(False, "", f"Unexpected definition update error: {exc}", "error")
 
 
 class SettingsPage(QWidget):
@@ -45,6 +139,7 @@ class SettingsPage(QWidget):
         self.main_window = main_window
         self.sig_db = SignatureDatabase()
         self.toggles: dict[str, ToggleSwitch] = {}
+        self._def_worker: _DefinitionUpdateWorker | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -403,16 +498,83 @@ class SettingsPage(QWidget):
         info_row.addWidget(self.definitions_info_lbl, 1)
         lay.addLayout(info_row)
 
-        self._refresh_definitions_label()
+        lay.addWidget(hline())
 
-        update_btn = QPushButton("Reload & Verify Definitions")
-        update_btn.setStyleSheet(
-            f"background-color: {MINT}; color: #062017; border: none; border-radius: 6px;"
-            " padding: 10px 20px; font-weight: 700; font-size: 13px;"
+        # Optional signed HTTPS feed URL
+        feed_col = QVBoxLayout()
+        feed_col.setSpacing(4)
+        feed_lbl = QLabel("Signed definition HTTPS feed URL (optional)")
+        feed_lbl.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {TEXT};")
+        feed_col.addWidget(feed_lbl)
+        self.feed_url_edit = QLineEdit()
+        self.feed_url_edit.setPlaceholderText(
+            "https://updates.example.com/sentinel/manifest.json (leave blank for local baseline sync)"
         )
-        update_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        update_btn.clicked.connect(self._update_definitions)
-        lay.addWidget(update_btn)
+        self.feed_url_edit.setText(self.main_window.settings.definition_update_url)
+        self.feed_url_edit.editingFinished.connect(self._save_definition_sources)
+        feed_col.addWidget(self.feed_url_edit)
+        lay.addLayout(feed_col)
+
+        # Optional pinned Ed25519 public key (.pem)
+        key_col = QVBoxLayout()
+        key_col.setSpacing(4)
+        key_lbl = QLabel("Trusted Ed25519 public key PEM (required for signed remote/bundle updates)")
+        key_lbl.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {TEXT};")
+        key_col.addWidget(key_lbl)
+        key_row = QHBoxLayout()
+        self.pubkey_path_edit = QLineEdit()
+        self.pubkey_path_edit.setPlaceholderText("Path to Ed25519 .pem public key")
+        self.pubkey_path_edit.setText(self.main_window.settings.definition_public_key_path)
+        self.pubkey_path_edit.editingFinished.connect(self._save_definition_sources)
+        browse_key_btn = QPushButton("Browse Key")
+        browse_key_btn.setProperty("class", "secondaryBtn")
+        browse_key_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        browse_key_btn.clicked.connect(self._browse_public_key)
+        key_row.addWidget(self.pubkey_path_edit, 1)
+        key_row.addWidget(browse_key_btn)
+        key_col.addLayout(key_row)
+        lay.addLayout(key_col)
+
+        # Action buttons
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+
+        self.update_defs_btn = QPushButton("Check & Update Definitions")
+        self.update_defs_btn.setStyleSheet(
+            f"background-color: {MINT}; color: #062017; border: none; border-radius: 6px;"
+            " padding: 10px 18px; font-weight: 700; font-size: 13px;"
+        )
+        self.update_defs_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.update_defs_btn.clicked.connect(self._update_definitions)
+
+        self.install_bundle_btn = QPushButton("Install Signed Bundle...")
+        self.install_bundle_btn.setProperty("class", "secondaryBtn")
+        self.install_bundle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.install_bundle_btn.clicked.connect(self._install_signed_bundle)
+
+        self.restore_lkg_btn = QPushButton("Restore Previous (LKG)")
+        self.restore_lkg_btn.setProperty("class", "secondaryBtn")
+        self.restore_lkg_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.restore_lkg_btn.clicked.connect(self._restore_lkg_definitions)
+
+        btn_row.addWidget(self.update_defs_btn)
+        btn_row.addWidget(self.install_bundle_btn)
+        btn_row.addWidget(self.restore_lkg_btn)
+        btn_row.addStretch()
+        lay.addLayout(btn_row)
+
+        self.def_status_lbl = QLabel("")
+        self.def_status_lbl.setStyleSheet(f"color: {MINT}; font-size: 11.5px;")
+        self.def_status_lbl.setWordWrap(True)
+        self.def_status_lbl.hide()
+        lay.addWidget(self.def_status_lbl)
+
+        self.def_history_lbl = QLabel("")
+        self.def_history_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 11px;")
+        self.def_history_lbl.setWordWrap(True)
+        lay.addWidget(self.def_history_lbl)
+
+        self._refresh_definitions_label()
 
         return card
 
@@ -478,18 +640,50 @@ class SettingsPage(QWidget):
         self.sensitivity_combo.blockSignals(False)
 
         self.extensions_edit.setText(", ".join(self.main_window.settings.excluded_extensions))
+        self.feed_url_edit.setText(self.main_window.settings.definition_update_url)
+        self.pubkey_path_edit.setText(self.main_window.settings.definition_public_key_path)
+
+    def _core_definition_store(self) -> DefinitionStore:
+        seed = signatures_path()
+        return DefinitionStore(
+            app_data_dir() / "core_definitions.db",
+            json_seed_path=seed if seed.exists() else None,
+        )
 
     def _refresh_definitions_label(self):
+        store = self._core_definition_store()
+        core_summary = store.summary()
         summary = self.sig_db.get_summary()
-        last_update = self.main_window.settings.last_definition_update
+        last_update = self.main_window.settings.last_definition_update or core_summary.get("last_updated")
         updated_str = f" | Last verified: {last_update}" if last_update else ""
+        total_sigs = max(
+            int(summary["total"]),
+            int(core_summary["sha256_count"])
+            + int(core_summary["yara_count"])
+            + int(core_summary["contextual_count"]),
+        )
         self.definitions_info_lbl.setText(
-            f"Build: {summary['version']} | Total signatures: {summary['total']} "
-            f"(Hashes: {summary['hashes'] + summary['known_hashes']}, "
-            f"YARA rules: {summary['yara_rules']}, "
+            f"Build: {core_summary['version']} | Total signatures: {total_sigs} "
+            f"(Hashes: {summary['hashes'] + summary['known_hashes'] + int(core_summary['sha256_count'])}, "
+            f"YARA rules: {max(int(summary['yara_rules']), int(core_summary['yara_count']))}, "
             f"Extensions/Behavioral: {summary['extensions'] + summary['double_extensions'] + summary['behavioral']})"
             f"{updated_str}"
         )
+
+        updater = DefinitionUpdater(store, backup_dir=app_data_dir() / "definitions_lkg")
+        self.restore_lkg_btn.setEnabled(updater.has_last_known_good())
+
+        history = store.get_update_history(limit=3)
+        if history:
+            lines = [
+                f"• {h['recorded_at'][:19]} [{h['status']}] {h['from_version']} → {h['to_version']} ({h['details']})"
+                for h in history
+            ]
+            self.def_history_lbl.setText("Recent definition events:\n" + "\n".join(lines))
+            self.def_history_lbl.show()
+        else:
+            self.def_history_lbl.setText("Recent definition events: Local verified baseline active.")
+            self.def_history_lbl.show()
 
     def _on_setting_toggle(self, key: str, checked: bool):
         setattr(self.main_window.settings, key, checked)
@@ -605,14 +799,116 @@ class SettingsPage(QWidget):
         for folder in self.main_window.settings.excluded_folders:
             self.exclusions_list.addItem(QListWidgetItem(folder))
 
-    def _update_definitions(self):
-        version = self.sig_db.reload()
-        self.main_window.settings.mark_definitions_updated()
-        self.main_window.logger.log_definitions_updated(version)
-        self._refresh_definitions_label()
-        status_page = self.main_window.pages.get("status")
-        if status_page and hasattr(status_page, "_refresh_stats"):
-            status_page._refresh_stats()
-        QMessageBox.information(
-            self, "Definitions Verified", f"Virus definitions reloaded (build {version})."
+    def _save_definition_sources(self):
+        self.main_window.settings.definition_update_url = self.feed_url_edit.text().strip()
+        self.main_window.settings.definition_public_key_path = self.pubkey_path_edit.text().strip()
+
+    def _browse_public_key(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Ed25519 Public Key PEM",
+            "",
+            "PEM Key Files (*.pem *.pub);;All Files (*)",
         )
+        if file_path:
+            self.pubkey_path_edit.setText(file_path)
+            self._save_definition_sources()
+
+    def _set_definition_controls_busy(self, busy: bool):
+        self.update_defs_btn.setEnabled(not busy)
+        self.install_bundle_btn.setEnabled(not busy)
+        if busy:
+            self.restore_lkg_btn.setEnabled(False)
+            self.update_defs_btn.setText("Updating...")
+        else:
+            self.update_defs_btn.setText("Check & Update Definitions")
+
+    def _start_definition_worker(
+        self,
+        *,
+        feed_url: str = "",
+        bundle_path: str = "",
+        restore_lkg: bool = False,
+    ):
+        if self._def_worker is not None:
+            return
+        self._save_definition_sources()
+        self._set_definition_controls_busy(True)
+        self.def_status_lbl.setStyleSheet(f"color: {BLUE}; font-size: 11.5px;")
+        self.def_status_lbl.setText("Verifying and updating threat definitions...")
+        self.def_status_lbl.show()
+
+        self._def_worker = _DefinitionUpdateWorker(
+            feed_url=feed_url,
+            bundle_path=bundle_path,
+            pubkey_path=self.pubkey_path_edit.text().strip(),
+            restore_lkg=restore_lkg,
+        )
+        self._def_worker.finished_update.connect(
+            self._on_definition_worker_finished, Qt.ConnectionType.QueuedConnection
+        )
+        self._def_worker.start()
+
+    def _on_definition_worker_finished(
+        self, success: bool, version: str, message: str, status_kind: str
+    ):
+        if self._def_worker is not None:
+            self._def_worker.wait(1000)
+            self._def_worker.deleteLater()
+            self._def_worker = None
+
+        self._set_definition_controls_busy(False)
+
+        if success:
+            store = self._core_definition_store()
+            self.sig_db.sync_with_definition_store(store)
+            if hasattr(self.main_window, "realtime"):
+                self.main_window.realtime.reload_definitions()
+            else:
+                SignatureChecker(self.sig_db).clear_cache()
+
+            self.main_window.settings.mark_definitions_updated()
+            self.main_window.logger.log_definitions_updated(version)
+            self.def_status_lbl.setStyleSheet(f"color: {MINT}; font-size: 11.5px;")
+            self.def_status_lbl.setText(message)
+            self.def_status_lbl.show()
+            self._refresh_definitions_label()
+            status_page = self.main_window.pages.get("status")
+            if status_page and hasattr(status_page, "_refresh_stats"):
+                status_page._refresh_stats()
+            privacy_page = self.main_window.pages.get("privacy")
+            if privacy_page and hasattr(privacy_page, "refresh_data"):
+                privacy_page.refresh_data()
+        else:
+            self.main_window.logger.log("WARNING", f"Definition update failed: {message}")
+            self.def_status_lbl.setStyleSheet(f"color: {CORAL}; font-size: 11.5px;")
+            self.def_status_lbl.setText(f"Update rejected: {message}")
+            self.def_status_lbl.show()
+            self._refresh_definitions_label()
+
+    def _update_definitions(self):
+        self._start_definition_worker(feed_url=self.feed_url_edit.text().strip())
+
+    def _install_signed_bundle(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Signed Definition Manifest Bundle",
+            "",
+            "JSON Manifest (*.json);;All Files (*)",
+        )
+        if not file_path:
+            return
+        self._start_definition_worker(bundle_path=file_path)
+
+    def _restore_lkg_definitions(self):
+        reply = QMessageBox.question(
+            self,
+            "Restore Previous Definitions",
+            "Restore the last-known-good threat definitions snapshot?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._start_definition_worker(restore_lkg=True)
+

@@ -201,6 +201,7 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
                 wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
                 if (wait_res == WAIT_OBJECT_0) {
                     CancelIoEx(port, &ov);
+                    (void)GetOverlappedResult(port, &ov, &bytes_returned, TRUE);
                     break;
                 }
                 if (!GetOverlappedResult(port, &ov, &bytes_returned, FALSE)) {
@@ -246,10 +247,14 @@ static int read_exact_pipe(HANDLE pipe, void* buf, DWORD len) {
                 CloseHandle(ov.hEvent);
                 return 0;
             }
-            HANDLE handles[2] = { g_stop_event, ov.hEvent };
-            DWORD wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+            HANDLE handles[2];
+            DWORD wait_res;
+            handles[0] = g_stop_event;
+            handles[1] = ov.hEvent;
+            wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
             if (wait_res == WAIT_OBJECT_0 || !GetOverlappedResult(pipe, &ov, &chunk, FALSE)) {
                 CancelIoEx(pipe, &ov);
+                (void)GetOverlappedResult(pipe, &ov, &chunk, TRUE);
                 CloseHandle(ov.hEvent);
                 return 0;
             }
@@ -309,13 +314,18 @@ static void run_named_pipe_server_loop(void) {
             if (err == ERROR_PIPE_CONNECTED) {
                 connected = TRUE;
             } else if (err == ERROR_IO_PENDING) {
-                HANDLE handles[2] = { g_stop_event, connect_event };
-                DWORD wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                HANDLE handles[2];
+                DWORD wait_res;
+                handles[0] = g_stop_event;
+                handles[1] = connect_event;
+                wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
                 if (wait_res == WAIT_OBJECT_0 + 1) {
                     DWORD dummy = 0;
                     connected = GetOverlappedResult(pipe, &ov, &dummy, FALSE);
                 } else {
+                    DWORD dummy = 0;
                     CancelIoEx(pipe, &ov);
+                    (void)GetOverlappedResult(pipe, &ov, &dummy, TRUE);
                 }
             }
         }
@@ -356,7 +366,7 @@ static void run_named_pipe_server_loop(void) {
     CloseHandle(connect_event);
 }
 
-static void WINAPI service_main(DWORD argc, LPTSTR* argv) {
+static void WINAPI service_main(DWORD argc, LPSTR* argv) {
     HANDLE port_thread = NULL;
     (void)argc;
     (void)argv;

@@ -17,6 +17,8 @@ except ImportError:
     yara = None
     YARA_AVAILABLE = False
 
+from sentinel.engine.intelligence.definitions import DefinitionStore
+from sentinel.engine.intelligence.validator import parse_version
 from sentinel.utils.paths import app_data_dir, signatures_path
 
 logger = logging.getLogger("sentinel.core.signature_db")
@@ -133,8 +135,17 @@ class SignatureDatabase:
             cursor.execute("SELECT COUNT(*) FROM db_version")
             is_empty = cursor.fetchone()[0] == 0
 
-        if auto_seed and is_empty and signatures_path().exists():
-            self.import_from_json(signatures_path())
+        seed_file = signatures_path()
+        should_upgrade = False
+        if auto_seed and not is_empty and self._is_default_db and seed_file.exists():
+            try:
+                seed_ver = str(json.loads(seed_file.read_text(encoding="utf-8")).get("version", "1.0.0"))
+                should_upgrade = parse_version(seed_ver) > parse_version(self.version)
+            except Exception:
+                should_upgrade = False
+
+        if auto_seed and seed_file.exists() and (is_empty or should_upgrade):
+            self.import_from_json(seed_file)
         else:
             self._load_yara_rules()
 
@@ -432,7 +443,14 @@ class SignatureDatabase:
             self.add_heuristic_extension(ext)
 
         for i, rule_content in enumerate(data.get("yara_rules", [])):
-            self.add_yara_rule(f"rule_{i}", rule_content)
+            rule_text = str(rule_content)
+            rule_name = f"rule_{i}"
+            for line in rule_text.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("rule "):
+                    rule_name = stripped.split()[1].rstrip("{").strip()
+                    break
+            self.add_yara_rule(rule_name, rule_text)
 
         for priority, extensions in data.get("file_type_priorities", {}).items():
             for ext in extensions:
@@ -486,4 +504,55 @@ class SignatureDatabase:
             self.import_from_json(src)
         else:
             self._load_yara_rules()
+        return self.version
+
+    def sync_with_definition_store(self, store: DefinitionStore) -> str:
+        """Synchronize UI/compatibility SQLite tables with the authoritative core DefinitionStore."""
+        target_version = store.version
+        sha_defs = store.get_sha256_definitions(only_enabled=True)
+        yara_defs = store.get_yara_rules(only_enabled=True)
+        now = datetime.now().isoformat()
+
+        with closing(self._get_connection()) as conn:
+            conn.execute(
+                "INSERT INTO db_version (version, updated_at) VALUES (?, ?)",
+                (target_version, now),
+            )
+            for item in sha_defs:
+                if item.category != "test_artifact":
+                    conn.execute(
+                        "INSERT OR REPLACE INTO known_malware_hashes (hash, category, added_at) VALUES (?, ?, ?)",
+                        (item.sha256, item.category, item.added_at or now),
+                    )
+            for rule in yara_defs:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO yara_rules (rule_name, rule_content, enabled, added_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (rule.rule_name, rule.rule_content, 1 if rule.enabled else 0, now),
+                )
+            for ext in store.get_indicators("suspicious_extensions"):
+                conn.execute(
+                    "INSERT OR REPLACE INTO suspicious_extensions (extension, description) VALUES (?, ?)",
+                    (ext, None),
+                )
+            for pat in store.get_indicators("double_extension_patterns"):
+                conn.execute(
+                    "INSERT OR REPLACE INTO double_extension_patterns (pattern) VALUES (?)",
+                    (pat,),
+                )
+            for folder in store.get_indicators("heuristic_folders"):
+                conn.execute(
+                    "INSERT OR REPLACE INTO heuristic_folders (folder_path) VALUES (?)",
+                    (folder,),
+                )
+            for hext in store.get_indicators("heuristic_extensions"):
+                conn.execute(
+                    "INSERT OR REPLACE INTO heuristic_extensions (extension) VALUES (?)",
+                    (hext,),
+                )
+            conn.commit()
+
+        self._load_yara_rules()
         return self.version

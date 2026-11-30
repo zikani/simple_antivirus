@@ -14,6 +14,8 @@
   "excluded_folders": [],
   "excluded_extensions": [],
   "last_definition_update": null,
+  "definition_update_url": "",
+  "definition_public_key_path": "",
   "modules": {
     "file_shield": true,
     "web_shield": true,

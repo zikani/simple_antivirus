@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from sentinel.engine.config import EngineConfig
 from sentinel.engine.detection.base import Detector
 from sentinel.engine.detection.hash_engine import HashDetector
@@ -14,6 +16,7 @@ from sentinel.engine.detection.signature_engine import SignatureIndicatorDetecto
 from sentinel.engine.detection.static_analyzer import PEStaticAnalyzer
 from sentinel.engine.detection.yara_engine import YaraDetector
 from sentinel.engine.intelligence.definitions import DefinitionStore
+from sentinel.engine.intelligence.updater import DefinitionUpdater, UpdateResult
 from sentinel.engine.models import (
     CancellationToken,
     FileScanResult,
@@ -108,6 +111,76 @@ class SentinelEngine:
     def clear_cache(self) -> int:
         """Clear the underlying shared scan cache."""
         return self.cache.clear()
+
+    def reload_definitions(self) -> int:
+        """Reload definition-backed detectors (such as YARA) and invalidate cached clean verdicts."""
+        for detector in self.orchestrator.detectors:
+            reload_fn = getattr(detector, "reload", None)
+            if callable(reload_fn):
+                reload_fn()
+        return self.clear_cache()
+
+    def sync_baseline_definitions(
+        self, json_path: Optional[Path] = None, *, force: bool = False
+    ) -> bool:
+        """Sync core definitions from the local verified JSON baseline and reload detectors."""
+        src = json_path or signatures_path()
+        updated = self.definition_store.sync_from_json_baseline(src, force=force)
+        if updated or force:
+            self.reload_definitions()
+        return updated
+
+    def update_definitions_from_file(
+        self,
+        manifest_path: Path,
+        *,
+        public_key: Optional[Ed25519PublicKey] = None,
+        hmac_secret: Optional[bytes] = None,
+        allow_rollback: bool = False,
+    ) -> UpdateResult:
+        """Verify and apply a signed local manifest file, then hot-reload detectors & clear cache."""
+        updater = DefinitionUpdater(
+            self.definition_store,
+            public_key=public_key,
+            hmac_secret=hmac_secret,
+            backup_dir=app_data_dir() / "definitions_lkg",
+        )
+        result = updater.apply_manifest_file(Path(manifest_path), allow_rollback=allow_rollback)
+        self.reload_definitions()
+        return result
+
+    def update_definitions_from_url(
+        self,
+        url: str,
+        *,
+        public_key: Optional[Ed25519PublicKey] = None,
+        hmac_secret: Optional[bytes] = None,
+        allow_rollback: bool = False,
+        timeout: float = 15.0,
+    ) -> UpdateResult:
+        """Fetch, cryptographically verify, and apply a remote HTTPS manifest, then reload."""
+        updater = DefinitionUpdater(
+            self.definition_store,
+            public_key=public_key,
+            hmac_secret=hmac_secret,
+            backup_dir=app_data_dir() / "definitions_lkg",
+        )
+        result = updater.fetch_and_apply(
+            url, allow_rollback=allow_rollback, timeout=timeout
+        )
+        self.reload_definitions()
+        return result
+
+    def restore_definitions_lkg(self) -> bool:
+        """Restore the last-known-good definition database snapshot and reload detectors."""
+        updater = DefinitionUpdater(
+            self.definition_store,
+            backup_dir=app_data_dir() / "definitions_lkg",
+        )
+        restored = updater.restore_last_known_good()
+        if restored:
+            self.reload_definitions()
+        return restored
 
     def scan(
         self,

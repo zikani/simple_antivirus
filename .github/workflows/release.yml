@@ -72,6 +72,7 @@ jobs:
         run: python asset_generator.py
 
       - name: Package Sentinel Windows x64
+        shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --windowed --onefile `
             --name Sentinel `
@@ -81,8 +82,12 @@ jobs:
             --add-data "assets;assets" `
             --hidden-import yara `
             main.py
+          if (-not (Test-Path dist/Sentinel.exe)) {
+            throw "Expected dist/Sentinel.exe was not built"
+          }
 
       - name: Optional Authenticode Sign (when certificate secrets configured)
+        shell: pwsh
         env:
           CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
           CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -93,10 +98,15 @@ jobs:
           }
           [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:CERT_B64))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) {
+            Remove-Item cert.pfx -Force -ErrorAction SilentlyContinue
+            throw "signtool.exe not found under Windows Kits 10"
+          }
           & $signtool sign /f cert.pfx /p $env:CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist/Sentinel.exe
           Remove-Item cert.pfx -Force
 
       - name: Create Windows Portable Archive
+        shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item dist/Sentinel.exe release-assets/Sentinel-windows-x64.exe
@@ -147,6 +157,7 @@ jobs:
             --add-data "assets:assets" \
             --hidden-import yara \
             main.py
+          test -x dist/sentinel
           mkdir -p release-assets
           tar -czf release-assets/Sentinel-linux-x64.tar.gz -C dist sentinel
 
@@ -177,7 +188,7 @@ jobs:
         run: sha256sum Sentinel-* > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Publish Release
-        uses: softprops/action-github-release@v2
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.version || github.ref_name }}
           name: Sentinel ${{ inputs.version || github.ref_name }}

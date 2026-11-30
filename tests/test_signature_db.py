@@ -11,7 +11,7 @@ class TestSignatureDatabase:
     def test_database_initialization(self, signature_db: SignatureDatabase):
         """Test that database initializes correctly."""
         assert signature_db.db_path.exists()
-        assert signature_db.version == "1.0.0"
+        assert signature_db.version == "1.1.0"
     
     def test_set_version(self, signature_db: SignatureDatabase):
         """Test setting database version."""
@@ -122,3 +122,34 @@ class TestSignatureDatabase:
         assert ".exe" in signature_db.heuristic_extensions
         assert "trojan_hash" in signature_db.known_malware_hashes["trojan"]
         assert "svchost.exe" in signature_db.behavioral_signatures["suspicious_process_names"]
+
+    def test_sync_with_definition_store(self, signature_db: SignatureDatabase, temp_file_dir: Path):
+        """Test syncing SignatureDatabase from DefinitionStore updates hashes, YARA, and version."""
+        import hashlib
+        from sentinel.engine.intelligence.definitions import DefinitionStore
+
+        core_store = DefinitionStore(temp_file_dir / "core_defs.db")
+        sample_digest = hashlib.sha256(b"synced-malware-sample-xyz").hexdigest()
+        core_store.add_sha256_definition(
+            {
+                "sha256": sample_digest,
+                "category": "ransomware",
+                "family": "SyncTest.A",
+                "source": "Sentinel QA Feed",
+                "identifier": "SYNC-001",
+                "version": "1.5.0",
+                "review_status": "verified",
+            }
+        )
+        core_store.add_yara_rule(
+            "Sync_Test_Rule",
+            'rule Sync_Test_Rule { strings: $a = "SYNC_RULE_TOKEN" condition: $a }',
+            version="1.5.0",
+        )
+        core_store.set_version("1.5.0")
+
+        synced_version = signature_db.sync_with_definition_store(core_store)
+        assert synced_version == "1.5.0"
+        assert sample_digest in signature_db.known_malware_hashes.get("ransomware", [])
+        assert signature_db.yara_rules is not None
+

@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 from sentinel.engine.errors import DefinitionError, ValidationError
 from sentinel.engine.intelligence.validator import (
+    parse_version,
     validate_definition_entry,
     validate_sha256,
     validate_yara_rule,
@@ -51,8 +52,11 @@ class DefinitionStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._init_schema()
-        if json_seed_path is not None and json_seed_path.exists() and self.is_empty():
-            self.import_json_baseline(json_seed_path)
+        if json_seed_path is not None and json_seed_path.exists():
+            if self.is_empty():
+                self.import_json_baseline(json_seed_path)
+            else:
+                self.sync_from_json_baseline(json_seed_path, force=False)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
@@ -119,6 +123,12 @@ class DefinitionStore:
         with self._lock, closing(self._connect()) as conn:
             row = conn.execute("SELECT version FROM engine_metadata WHERE id = 1").fetchone()
             return str(row["version"]) if row else "1.0.0"
+
+    @property
+    def last_updated(self) -> Optional[str]:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute("SELECT updated_at FROM engine_metadata WHERE id = 1").fetchone()
+            return str(row["updated_at"]) if row else None
 
     def set_version(self, version: str) -> None:
         now = datetime.now(timezone.utc).isoformat()
@@ -205,6 +215,29 @@ class DefinitionStore:
             added_at=row["added_at"],
             review_status=row["review_status"],
         )
+
+    def get_sha256_definitions(self, only_enabled: bool = True) -> list[HashDefinition]:
+        query = (
+            "SELECT sha256, category, family, source, identifier, version, added_at, review_status "
+            "FROM sha256_definitions"
+        )
+        if only_enabled:
+            query += " WHERE enabled = 1 AND review_status != 'disabled'"
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(query).fetchall()
+        return [
+            HashDefinition(
+                sha256=r["sha256"],
+                category=r["category"],
+                family=r["family"],
+                source=r["source"],
+                identifier=r["identifier"],
+                version=r["version"],
+                added_at=r["added_at"],
+                review_status=r["review_status"],
+            )
+            for r in rows
+        ]
 
     def add_yara_rule(
         self,
@@ -307,21 +340,37 @@ class DefinitionStore:
 
         parsed_yara: list[tuple[str, str, str, str, str, str, str, int]] = []
         for idx, rule_content in enumerate(data.get("yara_rules", [])):
+            rule_text = str(rule_content)
             rule_name = f"builtin_rule_{idx}"
-            # Extract actual rule identifier if defined
-            for line in str(rule_content).splitlines():
+            severity = "suspicious"
+            source = "Sentinel Builtin"
+            rationale = f"Validated builtin rule {rule_name}"
+            for line in rule_text.splitlines():
                 stripped = line.strip()
                 if stripped.startswith("rule "):
                     rule_name = stripped.split()[1].rstrip("{").strip()
-                    break
-            validate_yara_rule(rule_name, str(rule_content))
-            severity = "test_artifact" if "eicar" in rule_name.lower() else "suspicious"
+                    rationale = f"Validated builtin rule {rule_name}"
+                elif stripped.startswith("severity ="):
+                    val = stripped.split("=", 1)[1].strip().strip('"').strip("'").lower()
+                    if val in ("test_artifact", "malicious", "suspicious"):
+                        severity = val
+                elif stripped.startswith("source ="):
+                    val = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                    if val:
+                        source = val
+                elif stripped.startswith("rationale ="):
+                    val = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                    if val:
+                        rationale = val
+            validate_yara_rule(rule_name, rule_text)
+            if "eicar" in rule_name.lower():
+                severity = "test_artifact"
             parsed_yara.append(
                 (
                     rule_name,
-                    str(rule_content),
-                    "Sentinel Builtin",
-                    f"Validated builtin rule {rule_name}",
+                    rule_text,
+                    source,
+                    rationale,
                     version,
                     "verified",
                     severity,
@@ -404,6 +453,34 @@ class DefinitionStore:
                     raise
                 raise DefinitionError(f"Atomic definition import failed: {exc}") from exc
 
+    def sync_from_json_baseline(self, json_path: Path, *, force: bool = False) -> bool:
+        """
+        Upgrade the store from a bundled JSON baseline if its version is newer (or force=True).
+        Returns True if definitions were imported, False if already at or above seed version.
+        """
+        if not json_path.exists():
+            return False
+        try:
+            data = json.loads(json_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+
+        seed_version = str(data.get("version", "1.0.0"))
+        current_version = self.version
+        if not force and not self.is_empty():
+            if parse_version(seed_version) <= parse_version(current_version):
+                return False
+
+        self.import_json_baseline(json_path)
+        self.record_update_event(
+            current_version,
+            seed_version,
+            "baseline_sync",
+            str(json_path),
+            f"Synchronized baseline definitions ({current_version} -> {seed_version})",
+        )
+        return True
+
     def record_update_event(
         self, from_version: str, to_version: str, status: str, source: str, details: str = ""
     ) -> None:
@@ -442,6 +519,7 @@ class DefinitionStore:
             ).fetchone()[0]
         return {
             "version": self.version,
+            "last_updated": self.last_updated,
             "sha256_count": int(sha_count),
             "yara_count": int(yara_count),
             "contextual_count": int(ind_count),

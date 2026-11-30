@@ -223,6 +223,24 @@ class SettingsStore:
         self._data["last_definition_update"] = datetime.now().isoformat()
         self.save()
 
+    @property
+    def definition_update_url(self) -> str:
+        return str(self._data.get("definition_update_url", "") or "").strip()
+
+    @definition_update_url.setter
+    def definition_update_url(self, value: str) -> None:
+        self._data["definition_update_url"] = str(value or "").strip()
+        self.save()
+
+    @property
+    def definition_public_key_path(self) -> str:
+        return str(self._data.get("definition_public_key_path", "") or "").strip()
+
+    @definition_public_key_path.setter
+    def definition_public_key_path(self, value: str) -> None:
+        self._data["definition_public_key_path"] = str(value or "").strip()
+        self.save()
+
     def get_module(self, key: str) -> bool:
         return bool(self._data.get("modules", {}).get(key, False))
 
