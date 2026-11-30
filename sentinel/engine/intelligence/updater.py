@@ -363,6 +363,8 @@ class DefinitionUpdater:
                 f"Applied {len(manifest.entries)} hashes and {len(manifest.yara_rules)} rules",
             )
             os.replace(staged_path, self.store.db_path)
+            # The store may have cached its pre-update version and lookup index.
+            self.store.clear_caches()
         except Exception as exc:
             if staged_path.exists():
                 try:
@@ -416,6 +418,7 @@ class DefinitionUpdater:
         tmp_restore = self.store.db_path.with_suffix(".restore")
         self._snapshot_database(self.lkg_path, tmp_restore)
         os.replace(tmp_restore, self.store.db_path)
+        self.store.clear_caches()
         restored_version = self.store.version
         self.store.record_update_event(
             previous_version,
