@@ -54,6 +54,7 @@ class DefinitionStore:
         self._indicator_cache: dict[str, tuple[str, ...]] = {}
         self._sha_cache: dict[str, Optional[HashDefinition]] = {}
         self._sha_cache_loaded = False
+        self._version_cache: Optional[str] = None
         self._init_schema()
         if json_seed_path is not None and json_seed_path.exists():
             if self.is_empty():
@@ -122,6 +123,7 @@ class DefinitionStore:
             self._indicator_cache.clear()
             self._sha_cache.clear()
             self._sha_cache_loaded = False
+            self._version_cache = None
 
     def is_empty(self) -> bool:
         with self._lock, closing(self._connect()) as conn:
@@ -130,9 +132,16 @@ class DefinitionStore:
 
     @property
     def version(self) -> str:
-        with self._lock, closing(self._connect()) as conn:
-            row = conn.execute("SELECT version FROM engine_metadata WHERE id = 1").fetchone()
-            return str(row["version"]) if row else "1.0.0"
+        # Most scan workers consult the definition version for cache metadata.
+        # Keep it in memory and invalidate it explicitly after database replacement.
+        with self._lock:
+            if self._version_cache is None:
+                with closing(self._connect()) as conn:
+                    row = conn.execute(
+                        "SELECT version FROM engine_metadata WHERE id = 1"
+                    ).fetchone()
+                self._version_cache = str(row["version"]) if row else "1.0.0"
+            return self._version_cache
 
     @property
     def last_updated(self) -> Optional[str]:
@@ -152,6 +161,8 @@ class DefinitionStore:
                 (version, now),
             )
             conn.commit()
+        with self._lock:
+            self._version_cache = version
 
     def add_sha256_definition(self, entry: dict[str, Any]) -> HashDefinition:
         validated = validate_definition_entry(entry)
