@@ -2,10 +2,34 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Optional
 
 SCRIPT_EXTENSIONS = frozenset({".ps1", ".bat", ".cmd", ".vbs", ".js", ".py", ".sh", ".hta", ".wsf"})
+
+_SQLITE_INT64_MIN = -(1 << 63)
+_SQLITE_INT64_MAX = (1 << 63) - 1
+_UINT64_SPAN = 1 << 64
+
+
+def normalize_sqlite_int64(value: int) -> int:
+    """
+    Normalize an arbitrary filesystem integer (such as Windows uint64/128-bit NTFS/ReFS
+    st_ino or st_dev) into a deterministic signed 64-bit integer accepted by SQLite INTEGER.
+
+    - Values already within [-2^63, 2^63 - 1] are returned unchanged.
+    - Unsigned 64-bit values in [2^63, 2^64 - 1] map via two's-complement bijection.
+    - Values outside 64 bits (>= 2^64 or < -2^63) are deterministically folded via
+      an 8-byte keyed BLAKE2b digest interpreted as a signed 64-bit integer.
+    """
+    raw = int(value)
+    if _SQLITE_INT64_MIN <= raw <= _SQLITE_INT64_MAX:
+        return raw
+    if 0 <= raw < _UINT64_SPAN:
+        return raw - _UINT64_SPAN
+    digest = hashlib.blake2b(f"sqlite_int64:{raw}".encode("ascii"), digest_size=8).digest()
+    return int.from_bytes(digest, "little", signed=True)
 
 
 def identify_file_type(header: bytes, file_path: Optional[Path] = None) -> str:

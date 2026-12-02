@@ -269,3 +269,37 @@ def test_engine_update_from_file_reloads_detectors_and_invalidates_cache(tmp_pat
     assert second_res.status == FileOutcome.MALICIOUS
     assert any(e.identifier == "Signed_Sample_Rule" for e in second_res.evidence)
 
+
+def test_updater_recovers_from_permission_error_during_replace(tmp_path: Path, monkeypatch):
+    import os
+    from sentinel.engine.intelligence.definitions import DefinitionStore
+    from sentinel.engine.intelligence.updater import DefinitionUpdater
+
+    secret = b"test-hmac-secret-permission-retry"
+    store = DefinitionStore(tmp_path / "defs.db")
+    store.set_version("1.0.0")
+    updater = DefinitionUpdater(store, hmac_secret=secret, backup_dir=tmp_path / "lkg")
+
+    # Simulate persistent Windows PermissionError on os.replace(staged -> store.db_path)
+    # so SQLite online backup fallback cleanly transfers the new definitions DB.
+    real_replace = os.replace
+
+    def flaky_replace(src, dst):
+        if Path(dst) == store.db_path:
+            raise PermissionError("Simulated Windows concurrent reader lock")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+
+    manifest = _make_manifest("3.1.0").sign_hmac(secret)
+    res = updater.apply_manifest(manifest)
+    assert res.success is True
+    assert res.active_version == "3.1.0"
+    assert store.version == "3.1.0"
+    assert updater.has_last_known_good() is True
+
+    # LKG restore also succeeds when os.replace raises PermissionError on store.db_path
+    assert updater.restore_last_known_good() is True
+    assert store.version == "1.0.0"
+
+

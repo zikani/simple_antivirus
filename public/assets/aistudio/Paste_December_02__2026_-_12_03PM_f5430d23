@@ -1,0 +1,1012 @@
+Run python -m pytest -v --junitxml=test-results-Windows-py3.12.xml --cov=sentinel --cov-report=xml:coverage-Windows-py3.12.xml --cov-report=term-missing
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe
+cachedir: .pytest_cache
+rootdir: D:\a\simple_antivirus\simple_antivirus
+configfile: pytest.ini
+testpaths: tests
+plugins: platformdirs-4.14.8, cov-7.1.0
+collecting ... collected 179 items
+
+tests/detection/test_corpus_and_credibility.py::test_independent_synthetic_malware_corpus_detection PASSED [  0%]
+tests/detection/test_corpus_and_credibility.py::test_false_positive_regression_suite_across_benign_artifacts PASSED [  1%]
+tests/detection/test_corpus_and_credibility.py::test_yara_ruleset_precision_recall_and_latency PASSED [  1%]
+tests/detection/test_corpus_and_credibility.py::test_500_file_batch_performance_benchmark FAILED [  2%]
+tests/detection/test_hash_and_yara.py::test_verified_sha256_match_with_provenance FAILED [  2%]
+tests/detection/test_hash_and_yara.py::test_rejects_malformed_and_trivial_hashes PASSED [  3%]
+tests/detection/test_hash_and_yara.py::test_eicar_classified_strictly_as_test_artifact FAILED [  3%]
+tests/detection/test_hash_and_yara.py::test_streaming_large_file_hash FAILED [  4%]
+tests/detection/test_hash_and_yara.py::test_unreadable_file_reported_as_inaccessible SKIPPED [  5%]
+tests/detection/test_hash_and_yara.py::test_yara_detector_isolates_invalid_and_disabled_rules PASSED [  5%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_valid_unsigned_vs_signed FAILED [  6%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_handles_malformed_and_truncated_gracefully PASSED [  6%]
+tests/detection/test_heuristic_and_static.py::test_double_extension_masquerade_pe_is_suspicious_not_malicious FAILED [  7%]
+tests/detection/test_heuristic_and_static.py::test_script_analyzer_ordinary_vs_obfuscated_cradle FAILED [  7%]
+tests/engine/test_engine_api.py::test_engine_imports_and_scans_without_pyqt6 FAILED [  8%]
+tests/engine/test_engine_api.py::test_request_enforces_hard_safety_ceilings PASSED [  8%]
+tests/engine/test_engine_api.py::test_pluggable_detector_registration_without_modifying_orchestrator PASSED [  9%]
+tests/engine/test_engine_api.py::test_benign_corpus_zero_false_positives FAILED [ 10%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_debouncing_queue_overflow_and_clean_shutdown PASSED [ 10%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_skips_deleted_file_and_detects_eicar PASSED [ 11%]
+tests/integration/test_realtime_and_benchmarks.py::test_streaming_scan_throughput_benchmark FAILED [ 11%]
+tests/integration/test_windows_kernel_pipeline.py::test_integrations_package_has_zero_pyqt6_or_ui_imports PASSED [ 12%]
+tests/integration/test_windows_kernel_pipeline.py::test_mock_event_pipeline_clean_eicar_and_known_malicious_audit_vs_enforce FAILED [ 12%]
+tests/integration/test_windows_kernel_pipeline.py::test_event_coalescing_toctou_replacement_and_reparse_handling FAILED [ 13%]
+tests/integration/test_windows_kernel_pipeline.py::test_deadline_timeout_fallback_and_queue_overload_visibility FAILED [ 13%]
+tests/integration/test_windows_kernel_pipeline.py::test_live_native_c_service_to_python_engine_ipc_transport SKIPPED [ 14%]
+tests/intelligence/test_definitions_and_updater.py::test_signed_ed25519_manifest_applies_and_updates_store PASSED [ 15%]
+tests/intelligence/test_definitions_and_updater.py::test_tampered_and_unsigned_manifests_rejected PASSED [ 15%]
+tests/intelligence/test_definitions_and_updater.py::test_expired_rollback_and_lkg_recovery PASSED [ 16%]
+tests/intelligence/test_definitions_and_updater.py::test_updater_enforces_https_transport PASSED [ 16%]
+tests/intelligence/test_definitions_and_updater.py::test_fetch_and_apply_https_manifest_and_rejects_unsafe_redirect PASSED [ 17%]
+tests/intelligence/test_definitions_and_updater.py::test_definition_store_auto_upgrades_newer_json_baseline PASSED [ 17%]
+tests/intelligence/test_definitions_and_updater.py::test_engine_update_from_file_reloads_detectors_and_invalidates_cache FAILED [ 18%]
+tests/intelligence/test_transport_hardening.py::test_assert_public_ip_rejects_private_loopback_and_link_local PASSED [ 18%]
+tests/intelligence/test_transport_hardening.py::test_pinned_https_connection_connects_to_pinned_ip_not_hostname PASSED [ 19%]
+tests/intelligence/test_transport_hardening.py::test_transport_rejects_bad_scheme_ports_and_private_redirects PASSED [ 20%]
+tests/intelligence/test_transport_hardening.py::test_transport_enforces_response_size_and_redirect_loop_limits PASSED [ 20%]
+tests/response/test_quarantine_recovery.py::test_isolate_encrypts_defangs_and_restores_exact_bytes FAILED [ 21%]
+tests/response/test_quarantine_recovery.py::test_restore_blocks_silent_collision_unless_overwrite FAILED [ 21%]
+tests/response/test_quarantine_recovery.py::test_integrity_mismatch_and_confirmed_delete FAILED [ 22%]
+tests/response/test_quarantine_recovery.py::test_startup_recovery_reconciles_interrupted_operations FAILED [ 22%]
+tests/response/test_quarantine_recovery.py::test_quarantine_manager_facade_compatibility FAILED [ 23%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_windows_dacl_and_owner_verification_mocked PASSED [ 24%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_posix_weak_permissions_fail_closed SKIPPED [ 24%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_metadata_hmac_verification_and_unverified_restore FAILED [ 25%]
+tests/response/test_quarantine_security_and_integrity.py::test_legacy_quarantine_manager_refuses_unverified_restore_by_default PASSED [ 25%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_normal_nested_and_eicar_detection FAILED [ 26%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_blocks_zip_slip_and_symlinks PASSED [ 26%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_enforces_ratio_entry_and_corrupt_limits FAILED [ 27%]
+tests/scanning/test_archive_and_pipeline.py::test_encrypted_zip_reported_unsupported_never_clean FAILED [ 27%]
+tests/scanning/test_archive_and_pipeline.py::test_pipeline_cancellation_worker_isolation_and_summary PASSED [ 28%]
+tests/scanning/test_archive_and_pipeline.py::test_scan_cache_invalidation_and_error_exclusion FAILED [ 29%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_shared_snapshot_and_post_scan_mutation_fail_closed FAILED [ 29%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_evidence_hash_mismatch_rejected PASSED [ 30%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_rejects_tampered_row_hmac FAILED [ 30%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_eocd_preflight_blocks_header_flood_and_propagates_partial PASSED [ 31%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_live_ratio_bomb_propagates_partial_result PASSED [ 31%]
+tests/security/test_hardening_phases.py::test_windows_vault_sddl_builder_grants_strict_principals_only PASSED [ 32%]
+tests/security/test_hardening_phases.py::test_quarantine_identity_swap_aborts_source_deletion FAILED [ 32%]
+tests/security/test_hardening_phases.py::test_legacy_quarantine_restore_rejects_vault_escape_and_symlinks PASSED [ 33%]
+tests/security/test_hardening_phases.py::test_updater_blocks_dns_ssrf_non_443_ports_and_redirect_rebinding PASSED [ 34%]
+tests/security/test_hardening_phases.py::test_detector_error_fails_closed_and_is_never_cached_clean FAILED [ 34%]
+tests/security/test_hardening_phases.py::test_archive_metadata_cap_size_mismatch_and_member_error_propagation PASSED [ 35%]
+tests/security/test_hardening_phases.py::test_pe_malformed_headers_and_overlapping_sections_detected PASSED [ 35%]
+tests/security/test_hardening_phases.py::test_traversal_streaming_and_cyclic_symlink_safety PASSED [ 36%]
+tests/security/test_hardening_phases.py::test_cache_invalidates_on_ttl_and_definition_counts FAILED [ 36%]
+tests/security/test_hardening_phases.py::test_realtime_health_states_dirty_recovery_and_startup_reconcile PASSED [ 37%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_persistent_recovery_large_dir_bounded_batches_and_restart PASSED [ 37%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_generation_invalidation_fences_stale_jobs PASSED [ 38%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_coverage_failed_roots_startup_reconcile_and_honest_ui PASSED [ 39%]
+tests/test_realtime.py::TestRealTimeProtection::test_realtime_initialization PASSED [ 39%]
+tests/test_realtime.py::TestRealTimeProtection::test_enable_disable PASSED [ 40%]
+tests/test_realtime.py::TestRealTimeProtection::test_add_watch_path PASSED [ 40%]
+tests/test_realtime.py::TestRealTimeProtection::test_remove_watch_path PASSED [ 41%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_watched_paths PASSED [ 41%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_clean PASSED [ 42%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_eicar PASSED [ 43%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file PASSED [ 43%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file_large PASSED [ 44%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_statistics PASSED [ 44%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_engine_initialization PASSED [ 45%]
+tests/test_scan_engine.py::TestScanEngine::test_collect_files_with_priority PASSED [ 45%]
+tests/test_scan_engine.py::TestScanEngine::test_priority_value PASSED    [ 46%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_clean PASSED   [ 46%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_eicar PASSED   [ 47%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_size_limit PASSED [ 48%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_quick PASSED [ 48%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_custom PASSED [ 49%]
+tests/test_scan_engine.py::TestScanEngine::test_stop_scan PASSED         [ 49%]
+tests/test_scheduler.py::TestScheduledScan::test_scheduled_scan_initialization PASSED [ 50%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_daily PASSED [ 50%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_hourly PASSED [ 51%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_once PASSED [ 51%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run PASSED       [ 52%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run_disabled PASSED [ 53%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_once PASSED [ 53%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_recurring PASSED [ 54%]
+tests/test_scheduler.py::TestScheduledScan::test_to_dict PASSED          [ 54%]
+tests/test_scheduler.py::TestScheduledScan::test_from_dict PASSED        [ 55%]
+tests/test_scheduler.py::TestScanScheduler::test_scheduler_initialization PASSED [ 55%]
+tests/test_scheduler.py::TestScanScheduler::test_add_schedule PASSED     [ 56%]
+tests/test_scheduler.py::TestScanScheduler::test_remove_schedule PASSED  [ 56%]
+tests/test_scheduler.py::TestScanScheduler::test_enable_disable_schedule PASSED [ 57%]
+tests/test_scheduler.py::TestScanScheduler::test_get_schedule PASSED     [ 58%]
+tests/test_scheduler.py::TestScanScheduler::test_get_all_schedules PASSED [ 58%]
+tests/test_scheduler.py::TestScanScheduler::test_get_upcoming_scans PASSED [ 59%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar PASSED [ 59%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar_clean_file PASSED [ 60%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_suspicious_extension PASSED [ 60%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_double_extension PASSED [ 61%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_hash PASSED [ 62%]
+tests/test_signature_checker.py::TestSignatureChecker::test_get_file_priority PASSED [ 62%]
+tests/test_signature_checker.py::TestSignatureChecker::test_cache_functionality PASSED [ 63%]
+tests/test_signature_checker.py::TestSignatureChecker::test_clear_cache PASSED [ 63%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_eicar PASSED [ 64%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_clean PASSED [ 64%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_with_cache_disabled PASSED [ 65%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_behavioral_signature PASSED [ 65%]
+tests/test_signature_db.py::TestSignatureDatabase::test_database_initialization PASSED [ 66%]
+tests/test_signature_db.py::TestSignatureDatabase::test_set_version PASSED [ 67%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_hash PASSED  [ 67%]
+tests/test_signature_db.py::TestSignatureDatabase::test_remove_hash PASSED [ 68%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_suspicious_extension PASSED [ 68%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_double_extension_pattern PASSED [ 69%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_folder PASSED [ 69%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_extension PASSED [ 70%]
+tests/test_signature_db.py::TestSignatureDatabase::test_file_type_priorities PASSED [ 70%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_known_malware_hash PASSED [ 71%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_behavioral_signature PASSED [ 72%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_yara_rule PASSED [ 72%]
+tests/test_signature_db.py::TestSignatureDatabase::test_import_from_json PASSED [ 73%]
+tests/test_signature_db.py::TestSignatureDatabase::test_sync_with_definition_store PASSED [ 73%]
+tests/test_turn4_features.py::test_main_window_has_no_os_titlebar_and_is_not_frameless PASSED [ 74%]
+tests/test_turn4_features.py::test_sidebar_animated_collapse_and_expand PASSED [ 74%]
+tests/test_turn4_features.py::test_enlarged_icons_across_ui PASSED       [ 75%]
+tests/test_turn4_features.py::test_general_and_advanced_settings_ui_and_persistence PASSED [ 75%]
+tests/test_turn4_features.py::test_heuristic_sensitivity_and_yara_flags PASSED [ 76%]
+tests/test_turn4_features.py::test_performance_monitor_non_blocking_health PASSED [ 77%]
+tests/test_turn4_features.py::test_status_page_log_list_bounded PASSED   [ 77%]
+tests/test_turn4_features.py::test_privacy_page_async_trace_scan PASSED  [ 78%]
+tests/test_turn4_features.py::test_toggle_switch_click_and_animation PASSED [ 78%]
+tests/test_turn4_features.py::test_status_ring_animations PASSED         [ 79%]
+tests/test_turn4_features.py::test_settings_page_definition_update_and_lkg_restore FAILED [ 79%]
+tests/test_ui_scans.py::TestScansPageUI::test_scans_page_initialization SKIPPEDenvironment) [ 80%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_buttons_exist SKIPPEDenvironment) [ 81%]
+tests/test_ui_scans.py::TestScansPageUI::test_progress_section_exists SKIPPEDenvironment) [ 81%]
+tests/test_ui_scans.py::TestScansPageUI::test_results_table_exists SKIPPEDenvironment) [ 82%]
+tests/test_ui_scans.py::TestScansPageUI::test_history_table_exists SKIPPEDenvironment) [ 82%]
+tests/test_ui_scans.py::TestScansPageUI::test_start_quick_scan SKIPPED
+environment)                                                             [ 83%]
+tests/test_ui_scans.py::TestScansPageUI::test_stop_scan SKIPPED (UI
+tests require full Qt application context and are unstable in test
+environment)                                                             [ 83%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_progress_updates SKIPPEDenvironment) [ 84%]
+tests/test_ui_scans.py::TestScansPageUI::test_results_table_updates_on_threat SKIPPEDenvironment) [ 84%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_finished_updates_ui SKIPPEDenvironment) [ 85%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_initialization SKIPPEDenvironment) [ 86%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_topbar SKIPPEDenvironment) [ 86%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_general_section SKIPPEDenvironment) [ 87%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_excluded_folders_section SKIPPEDenvironment) [ 87%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_virus_definitions_section SKIPPEDenvironment) [ 88%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_about_section SKIPPEDenvironment) [ 88%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_checkboxes SKIPPEDenvironment) [ 89%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_buttons SKIPPEDenvironment) [ 89%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_text_inputs SKIPPEDenvironment) [ 90%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_initialization SKIPPEDenvironment) [ 91%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_topbar SKIPPEDenvironment) [ 91%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_hero_section SKIPPEDenvironment) [ 92%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_quick_cards SKIPPEDenvironment) [ 92%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_displays_protection_status SKIPPEDenvironment) [ 93%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_module_grid SKIPPEDenvironment) [ 93%]
+tests/windows/test_ipc_and_enforcement.py::test_win32_pipe_busy_retry_fail_closed_set_state_and_correlation PASSED [ 94%]
+tests/windows/test_ipc_and_enforcement.py::test_audit_log_hash_chain_detects_tamper_and_deletion PASSED [ 94%]
+tests/windows/test_ipc_and_enforcement.py::test_tamper_guard_detects_and_repairs_corrupted_definitions_lkg PASSED [ 95%]
+tests/windows/test_protocol_and_policy.py::test_protocol_schemas_and_kernel_docs_present PASSED [ 96%]
+tests/windows/test_protocol_and_policy.py::test_binary_protocol_codec_roundtrip PASSED [ 96%]
+tests/windows/test_protocol_and_policy.py::test_win32_named_pipe_transport_64bit_signatures_and_recovery PASSED [ 97%]
+tests/windows/test_protocol_and_policy.py::test_protocol_validator_rejects_malformed_and_oversized_messages PASSED [ 97%]
+tests/windows/test_protocol_and_policy.py::test_frame_roundtrip_and_truncation_rejection PASSED [ 98%]
+tests/windows/test_protocol_and_policy.py::test_service_bridge_auth_overflow_disconnect_and_restart PASSED [ 98%]
+tests/windows/test_protocol_and_policy.py::test_policy_snapshot_anti_rollback_bounds_and_modes PASSED [ 99%]
+tests/windows/test_protocol_and_policy.py::test_native_c_service_and_minifilter_contract_suite_compiles_and_passes PASSED [100%]
+
+================================== FAILURES ===================================
+__________________ test_500_file_batch_performance_benchmark __________________
+tests\detection\test_corpus_and_credibility.py:193: in test_500_file_batch_performance_benchmark
+    cold = engine.scan(ScanRequest(target=bench_dir, max_workers=4, use_cache=True))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_________________ test_verified_sha256_match_with_provenance __________________
+tests\detection\test_hash_and_yara.py:42: in test_verified_sha256_match_with_provenance
+    res = engine.scan_file(sample)
+          ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_______________ test_eicar_classified_strictly_as_test_artifact _______________
+tests\detection\test_hash_and_yara.py:89: in test_eicar_classified_strictly_as_test_artifact
+    res = engine.scan_file(eicar)
+          ^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_______________________ test_streaming_large_file_hash ________________________
+tests\detection\test_hash_and_yara.py:103: in test_streaming_large_file_hash
+    res = engine.scan_file(big)
+          ^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+___________________ test_pe_parser_valid_unsigned_vs_signed ___________________
+tests\detection\test_heuristic_and_static.py:50: in test_pe_parser_valid_unsigned_vs_signed
+    res_unsigned = engine.scan_file(unsigned_pe)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_______ test_double_extension_masquerade_pe_is_suspicious_not_malicious _______
+tests\detection\test_heuristic_and_static.py:90: in test_double_extension_masquerade_pe_is_suspicious_not_malicious
+    res = engine.scan_file(fake_doc)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_____________ test_script_analyzer_ordinary_vs_obfuscated_cradle ______________
+tests\detection\test_heuristic_and_static.py:122: in test_script_analyzer_ordinary_vs_obfuscated_cradle
+    assert engine.scan_file(clean_ps1).status == FileOutcome.CLEAN
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_________________ test_engine_imports_and_scans_without_pyqt6 _________________
+tests\engine\test_engine_api.py:80: in test_engine_imports_and_scans_without_pyqt6
+    assert proc.returncode == 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}"
+E   AssertionError: stderr: Traceback (most recent call last):
+E       File "<string>", line 14, in <module>
+E       File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\api.py", line 195, in scan
+E         return self.orchestrator.scan(request, progress_callback=progress_callback)
+E                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 462, in scan
+E         for file_res in run_bounded_pipeline(
+E                         ^^^^^^^^^^^^^^^^^^^^^
+E       File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\scanning\workers.py", line 88, in run_bounded_pipeline
+E         yield fut.result()
+E               ^^^^^^^^^^^^
+E       File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py", line 449, in result
+E         return self.__get_result()
+E                ^^^^^^^^^^^^^^^^^^^
+E       File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py", line 401, in __get_result
+E         raise self._exception
+E       File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py", line 59, in run
+E         result = self.fn(*self.args, **self.kwargs)
+E                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 464, in <lambda>
+E         lambda disc: self.inspect_discovered_item(
+E                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 240, in inspect_discovered_item
+E         cached = self.cache.lookup(
+E                  ^^^^^^^^^^^^^^^^^^
+E       File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\scanning\cache.py", line 265, in lookup
+E         row = self._batch_connection.execute(query, params).fetchone()
+E               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E     OverflowError: Python int too large to convert to SQLite INTEGER
+E     
+E     stdout: 
+E   assert 1 == 0
+E    +  where 1 = CompletedProcess(args=['C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe', '-c', '\nimport sys\nfrom pathlib import Path\nfrom sentinel.engine.api import SentinelEngine, ScanRequest\nfrom sentinel.engine.scanning.cache import ScanCache\n\nassert "PyQt6" not in sys.modules\nassert "sentinel.ui" not in sys.modules\n\nengine = SentinelEngine.default(\n    definitions_db_path=Path(\'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_engine_imports_and_scans_0\\\\defs.db\'),\n    cache=ScanCache(Path(\'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_engine_imports_and_scans_0\\\\cache.db\')),\n)\nresult = engine.scan(ScanRequest(target=Path(\'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_engine_imports_and_scans_0\\\\eicar.txt\')))\nassert "PyQt6" not in sys.modules\nassert "sentinel.ui" not in sys.modules\nassert result.summary.test_artifact == 1\nassert result.files[0].verdict.value == "test_artifact"\n'], returncode=1, stdout='', stderr='Traceback (most recent call last):\n  File "<string>", line 14, in <module>\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\api.py", line 195, in scan\n    return self.orchestrator.scan(request, progress_callback=progress_callback)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\orchestrator.py", line 462, in scan\n    for file_res in run_bounded_pipeline(\n                    ^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\scanning\\workers.py", line 88, in run_bounded_pipeline\n    yield fut.result()\n          ^^^^^^^^^^^^\n  File "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Lib\\concurrent\\futures\\_base.py", line 449, in result\n    return self.__get_result()\n           ^^^^^^^^^^^^^^^^^^^\n  File "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Lib\\concurrent\\futures\\_base.py", line 401, in __get_result\n    raise self._exception\n  File "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Lib\\concurrent\\futures\\thread.py", line 59, in run\n    result = self.fn(*self.args, **self.kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\orchestrator.py", line 464, in <lambda>\n    lambda disc: self.inspect_discovered_item(\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\orchestrator.py", line 240, in inspect_discovered_item\n    cached = self.cache.lookup(\n             ^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\scanning\\cache.py", line 265, in lookup\n    row = self._batch_connection.execute(query, params).fetchone()\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nOverflowError: Python int too large to convert to SQLite INTEGER\n').returncode
+___________________ test_benign_corpus_zero_false_positives ___________________
+tests\engine\test_engine_api.py:135: in test_benign_corpus_zero_false_positives
+    result = engine.scan(ScanRequest(target=tmp_path, max_workers=2))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+__________________ test_streaming_scan_throughput_benchmark ___________________
+tests\integration\test_realtime_and_benchmarks.py:74: in test_streaming_scan_throughput_benchmark
+    cold_res = engine.scan(ScanRequest(target=tmp_path, max_workers=4, use_cache=True))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+__ test_mock_event_pipeline_clean_eicar_and_known_malicious_audit_vs_enforce __
+tests\integration\test_windows_kernel_pipeline.py:109: in test_mock_event_pipeline_clean_eicar_and_known_malicious_audit_vs_enforce
+    assert records[0].outcome == FileOutcome.CLEAN
+E   AssertionError: assert <FileOutcome.ERROR: 'error'> == <FileOutcome.CLEAN: 'clean'>
+E     
+E     - clean
+E     + error
+________ test_event_coalescing_toctou_replacement_and_reparse_handling ________
+tests\integration\test_windows_kernel_pipeline.py:159: in test_event_coalescing_toctou_replacement_and_reparse_handling
+    assert first_batch[0].outcome == FileOutcome.CLEAN
+E   AssertionError: assert <FileOutcome.ERROR: 'error'> == <FileOutcome.CLEAN: 'clean'>
+E     
+E     - clean
+E     + error
+________ test_deadline_timeout_fallback_and_queue_overload_visibility _________
+tests\integration\test_windows_kernel_pipeline.py:225: in test_deadline_timeout_fallback_and_queue_overload_visibility
+    assert records[0].timed_out is True
+E   AssertionError: assert False is True
+E    +  where False = EventProcessingRecord(request_id='mock-req-1', correlation_id='mock-corr-1', path='C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_deadline_timeout_fallback0\\slow.bin', outcome=<FileOutcome.ERROR: 'error'>, verdict=<Verdict.UNKNOWN: 'unknown'>, policy_action=<EventAction.AUDIT_LOG: 'audit_log'>, policy_mode=<PolicyMode.CONTROLLED_ENFORCE: 'controlled_enforce'>, timed_out=False, toctou_revalidated=True, identity_changed=False, reason='Engine error: Python int too large to convert to SQLite INTEGER', status_code=<StatusCode.ENGINE_UNAVAILABLE: 'engine_unavailable'>, scan_result=None).timed_out
+____ test_engine_update_from_file_reloads_detectors_and_invalidates_cache _____
+tests\intelligence\test_definitions_and_updater.py:257: in test_engine_update_from_file_reloads_detectors_and_invalidates_cache
+    first_res = engine.scan_file(target, use_cache=True)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+___________ test_isolate_encrypts_defangs_and_restores_exact_bytes ____________
+sentinel\engine\response\quarantine.py:892: in isolate
+    conn.execute(
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+
+The above exception was the direct cause of the following exception:
+tests\response\test_quarantine_recovery.py:34: in test_isolate_encrypts_defangs_and_restores_exact_bytes
+    entry = service.isolate(original, verdict="malicious", reason="Verified QA hash")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\response\quarantine.py:969: in isolate
+    raise QuarantineError(f"Failed isolating {source}: {exc}") from exc
+E   sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_isolate_encrypts_defangs_0\payload.exe: Python int too large to convert to SQLite INTEGER
+____________ test_restore_blocks_silent_collision_unless_overwrite ____________
+sentinel\engine\response\quarantine.py:892: in isolate
+    conn.execute(
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+
+The above exception was the direct cause of the following exception:
+tests\response\test_quarantine_recovery.py:56: in test_restore_blocks_silent_collision_unless_overwrite
+    entry = service.isolate(target, verdict="malicious", reason="Test")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\response\quarantine.py:969: in isolate
+    raise QuarantineError(f"Failed isolating {source}: {exc}") from exc
+E   sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_restore_blocks_silent_col0\doc.bin: Python int too large to convert to SQLite INTEGER
+________________ test_integrity_mismatch_and_confirmed_delete _________________
+sentinel\engine\response\quarantine.py:892: in isolate
+    conn.execute(
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+
+The above exception was the direct cause of the following exception:
+tests\response\test_quarantine_recovery.py:72: in test_integrity_mismatch_and_confirmed_delete
+    entry = service.isolate(target, verdict="malicious", reason="Test")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\response\quarantine.py:969: in isolate
+    raise QuarantineError(f"Failed isolating {source}: {exc}") from exc
+E   sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_integrity_mismatch_and_co0\tamper.exe: Python int too large to convert to SQLite INTEGER
+___________ test_startup_recovery_reconciles_interrupted_operations ___________
+sentinel\engine\response\quarantine.py:892: in isolate
+    conn.execute(
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+
+The above exception was the direct cause of the following exception:
+tests\response\test_quarantine_recovery.py:95: in test_startup_recovery_reconciles_interrupted_operations
+    entry = service.isolate(sample, verdict="malicious", reason="Crash sim")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\response\quarantine.py:969: in isolate
+    raise QuarantineError(f"Failed isolating {source}: {exc}") from exc
+E   sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_startup_recovery_reconcil0\interrupted.exe: Python int too large to convert to SQLite INTEGER
+________________ test_quarantine_manager_facade_compatibility _________________
+tests\response\test_quarantine_recovery.py:122: in test_quarantine_manager_facade_compatibility
+    assert rec is not None
+E   assert None is not None
+------------------------------ Captured log call ------------------------------
+WARNING  sentinel.core.quarantine:quarantine.py:71 Quarantine failed for C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_quarantine_manager_facade0\compat_threat.exe: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_quarantine_manager_facade0\compat_threat.exe: Python int too large to convert to SQLite INTEGER
+______ test_quarantine_metadata_hmac_verification_and_unverified_restore ______
+sentinel\engine\response\quarantine.py:892: in isolate
+    conn.execute(
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+
+The above exception was the direct cause of the following exception:
+tests\response\test_quarantine_security_and_integrity.py:163: in test_quarantine_metadata_hmac_verification_and_unverified_restore
+    entry = svc.isolate(sample, verdict="suspicious", reason="heuristic match")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\response\quarantine.py:969: in isolate
+    raise QuarantineError(f"Failed isolating {source}: {exc}") from exc
+E   sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_quarantine_metadata_hmac_0\artifact.bin: Python int too large to convert to SQLite INTEGER
+_______________ test_archive_normal_nested_and_eicar_detection ________________
+tests\scanning\test_archive_and_pipeline.py:46: in test_archive_normal_nested_and_eicar_detection
+    res = engine.scan_file(outer_zip)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+____________ test_archive_enforces_ratio_entry_and_corrupt_limits _____________
+tests\scanning\test_archive_and_pipeline.py:92: in test_archive_enforces_ratio_entry_and_corrupt_limits
+    corrupt_res = engine.scan_file(corrupt_zip)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_____________ test_encrypted_zip_reported_unsupported_never_clean _____________
+tests\scanning\test_archive_and_pipeline.py:114: in test_encrypted_zip_reported_unsupported_never_clean
+    res = engine.scan_file(enc_zip)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+______________ test_scan_cache_invalidation_and_error_exclusion _______________
+tests\scanning\test_archive_and_pipeline.py:161: in test_scan_cache_invalidation_and_error_exclusion
+    r1 = engine.scan_file(target, use_cache=True)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+___________ test_shared_snapshot_and_post_scan_mutation_fail_closed ___________
+tests\scanning\test_snapshot_and_archive_hardening.py:69: in test_shared_snapshot_and_post_scan_mutation_fail_closed
+    res = orch.scan(ScanRequest(target=target, use_cache=True))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+__________________ test_scan_cache_rejects_tampered_row_hmac __________________
+tests\scanning\test_snapshot_and_archive_hardening.py:111: in test_scan_cache_rejects_tampered_row_hmac
+    res1 = orch.scan(ScanRequest(target=target, use_cache=True))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+____________ test_quarantine_identity_swap_aborts_source_deletion _____________
+tests\security\test_hardening_phases.py:73: in test_quarantine_identity_swap_aborts_source_deletion
+    assert target.read_bytes() == b"REPLACEMENT-USER-DATA-2222222222"
+E   AssertionError: assert b'ORIGINAL-CONTENT-111' == b'REPLACEMENT-USER-DATA-2222222222'
+E     
+E     At index 0 diff: b'O' != b'R'
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E     - (b'REPLACEMENT-USER-DATA-2222222222')
+E     + (b'ORIGINAL-CONTENT-111')
+_________ test_detector_error_fails_closed_and_is_never_cached_clean __________
+tests\security\test_hardening_phases.py:176: in test_detector_error_fails_closed_and_is_never_cached_clean
+    res = engine.scan_file(sample, use_cache=True)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:214: in scan_file
+    res = self.scan(req)
+          ^^^^^^^^^^^^^^
+sentinel\engine\api.py:195: in scan
+    return self.orchestrator.scan(request, progress_callback=progress_callback)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:462: in scan
+    for file_res in run_bounded_pipeline(
+sentinel\engine\scanning\workers.py:88: in run_bounded_pipeline
+    yield fut.result()
+          ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:449: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py:401: in __get_result
+    raise self._exception
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\orchestrator.py:464: in <lambda>
+    lambda disc: self.inspect_discovered_item(
+sentinel\engine\orchestrator.py:240: in inspect_discovered_item
+    cached = self.cache.lookup(
+sentinel\engine\scanning\cache.py:265: in lookup
+    row = self._batch_connection.execute(query, params).fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+_____________ test_cache_invalidates_on_ttl_and_definition_counts _____________
+tests\security\test_hardening_phases.py:274: in test_cache_invalidates_on_ttl_and_definition_counts
+    cache.store(
+sentinel\engine\scanning\cache.py:413: in store
+    self.flush()
+sentinel\engine\scanning\cache.py:157: in flush
+    self._write_pending(standalone, pending)
+sentinel\engine\scanning\cache.py:165: in _write_pending
+    conn.executemany(
+E   OverflowError: Python int too large to convert to SQLite INTEGER
+____________ test_settings_page_definition_update_and_lkg_restore _____________
+tests\test_turn4_features.py:281: in test_settings_page_definition_update_and_lkg_restore
+    assert "2.5.0" in settings_page.definitions_info_lbl.text()
+E   AssertionError: assert '2.5.0' in 'Build: 1.1.0 | Total signatures: 88 (Hashes: 1, YARA rules: 5, Extensions/Behavioral: 70) | Last verified: 2026-12-02T09:47:49.019070+00:00'
+E    +  where 'Build: 1.1.0 | Total signatures: 88 (Hashes: 1, YARA rules: 5, Extensions/Behavioral: 70) | Last verified: 2026-12-02T09:47:49.019070+00:00' = <built-in method text of QLabel object at 0x0000022E9E6A2B70>()
+E    +    where <built-in method text of QLabel object at 0x0000022E9E6A2B70> = <PyQt6.QtWidgets.QLabel object at 0x0000022E9E6A2B70>.text
+E    +      where <PyQt6.QtWidgets.QLabel object at 0x0000022E9E6A2B70> = <sentinel.ui.pages.settings_page.SettingsPage object at 0x0000022E9E69C9B0>.definitions_info_lbl
+- generated xml file: D:\a\simple_antivirus\simple_antivirus\test-results-Windows-py3.12.xml -
+=============================== tests coverage ================================
+______________ coverage: platform win32, python 3.12.10-final-0 _______________
+
+Name                                              Stmts   Miss  Cover   Missing
+-------------------------------------------------------------------------------
+sentinel\__init__.py                                  1      0   100%
+sentinel\app.py                                      33     33     0%   3-46
+sentinel\core\__init__.py                            14      0   100%
+sentinel\core\constants.py                           22      0   100%
+sentinel\core\database.py                           143     37    74%   76, 123-140, 166-170, 229, 247-255, 271-274, 306-311, 325-327, 355-371, 375-380, 384-386, 390, 395, 397
+sentinel\core\logger.py                              45     16    64%   21-22, 33-34, 42, 45-50, 53, 56, 59, 62, 65-66
+sentinel\core\models.py                              56      0   100%
+sentinel\core\modules.py                             45     20    56%   17, 20-21, 27-32, 41, 44-47, 51-59, 62-65
+sentinel\core\performance.py                        349    246    30%   58-59, 96, 98, 100, 104-107, 111-139, 143-181, 185-210, 214-256, 260-293, 297-319, 323-345, 349-364, 402-434, 445, 450, 456-537, 545
+sentinel\core\quarantine.py                         169     78    54%   37-38, 42-43, 51, 61-69, 73-76, 85, 88, 92-101, 114, 116-117, 119, 130-150, 162, 165, 169-180, 186-188, 190, 192, 194, 198, 203-204, 208, 211, 215-221, 229-235, 244
+sentinel\core\realtime.py                           824    196    76%   197-201, 219, 286-287, 371-375, 394, 402-404, 407, 415, 428, 436, 462-470, 492, 498-503, 506-520, 563-565, 570, 572-574, 581-583, 590-597, 604, 626-627, 640, 659-671, 676-680, 703-707, 716-718, 725-727, 735-739, 751-753, 757, 771-775, 794-795, 806, 812, 821-822, 837-838, 854, 860, 869, 883-894, 897, 915, 928, 936-945, 954, 959, 962-972, 982, 992, 1042-1043, 1045, 1049-1050, 1069, 1075-1076, 1094-1097, 1109, 1113-1116, 1125-1126, 1134, 1141, 1145, 1178, 1185, 1192-1195, 1200, 1208-1214, 1217, 1222-1227, 1236-1240
+sentinel\core\scanner.py                            140     62    56%   37-61, 101-169, 172-190, 196, 199, 215, 219, 254, 261-262, 264-267
+sentinel\core\scheduler.py                          170     42    75%   65, 77, 81-88, 91-106, 113, 179-182, 194-195, 243, 251, 263-271, 275-277, 281-282
+sentinel\core\settings.py                           194     33    83%   30, 59, 78-79, 87-88, 105-106, 114-115, 125-126, 154-155, 163-164, 172-173, 181-182, 189-192, 195-198, 210, 223-224, 248-249
+sentinel\core\signature_db.py                       297     37    88%   16-18, 144-145, 156, 166-167, 176-179, 184-189, 194-195, 309, 316-319, 416, 431, 497-498, 502-507, 536, 541, 546, 551
+sentinel\core\signatures.py                         180     43    76%   35-36, 60-65, 104, 108-109, 126, 132-133, 146, 154-155, 164-168, 175-176, 190, 201-204, 211, 217-220, 224-227, 231-234, 242
+sentinel\engine\__init__.py                           5      0   100%
+sentinel\engine\api.py                               94     18    81%   130-134, 145-153, 165-175, 179-186
+sentinel\engine\config.py                            37      0   100%
+sentinel\engine\detection\__init__.py                 8      0   100%
+sentinel\engine\detection\base.py                    60      7    88%   50, 52, 54, 56, 66, 71-72
+sentinel\engine\detection\hash_engine.py             21      0   100%
+sentinel\engine\detection\heuristic_engine.py        28      3    89%   31, 43, 68
+sentinel\engine\detection\script_analyzer.py         36      4    89%   49, 54, 64, 85
+sentinel\engine\detection\signature_engine.py        31      1    97%   34
+sentinel\engine\detection\static_analyzer.py        102      7    93%   38, 58, 61, 70, 98, 110, 125
+sentinel\engine\detection\yara_engine.py             89     11    88%   43, 52-53, 58-60, 70, 86, 92, 106-107
+sentinel\engine\errors.py                            14      0   100%
+sentinel\engine\integrations\__init__.py              3      0   100%
+sentinel\engine\integrations\windows_events.py      308     91    70%   98, 107-108, 122-131, 148-150, 157, 163-169, 200, 243-253, 259, 264-271, 288-289, 325, 338, 342-347, 350, 352, 378-381, 402-405, 422-425, 460-461, 475-481, 516-557
+sentinel\engine\integrations\windows_service.py     852    248    71%   271-273, 283, 288, 294, 301, 319, 325, 332, 350, 356, 363, 409, 420, 424-425, 431, 438, 476, 481, 486, 492, 511-512, 528, 533, 546, 555, 561, 591, 599, 604, 614-615, 660-661, 664, 666, 854, 904, 919, 924, 934-952, 957, 963, 967, 973, 979, 985, 992-993, 1002-1003, 1016, 1022-1025, 1041-1048, 1080, 1083, 1086, 1100-1128, 1131-1142, 1145-1179, 1244-1245, 1279-1281, 1286, 1289, 1315, 1318, 1337, 1341, 1382-1385, 1388-1401, 1404-1410, 1413-1434, 1443-1447, 1460, 1478-1482, 1488, 1511-1512, 1515-1516, 1531-1532, 1543-1555, 1575-1577, 1580-1596, 1601, 1611-1621, 1625-1639, 1650-1656
+sentinel\engine\intelligence\__init__.py              5      0   100%
+sentinel\engine\intelligence\definitions.py         226     12    95%   171, 230, 380-381, 501-505, 513, 516-517
+sentinel\engine\intelligence\manifest.py            100     14    86%   65, 69-70, 73, 80, 87, 118-119, 124, 133, 136, 139, 157, 161
+sentinel\engine\intelligence\transport.py           246     77    69%   46, 48, 50, 72-80, 131, 135, 178, 180, 188, 191-192, 198, 204, 208, 226, 233, 253-254, 256, 267, 276-294, 303-334, 348, 350, 387-391, 402, 410, 422-423, 428-429, 431-436
+sentinel\engine\intelligence\updater.py             141     24    83%   40, 52-53, 55, 129-130, 199, 235-246, 265-270, 283
+sentinel\engine\intelligence\validator.py            56      9    84%   34, 46, 48, 52-53, 59, 62, 72, 86
+sentinel\engine\models.py                           209     17    92%   86, 133-134, 173, 241, 260, 262, 267-268, 272, 288-294
+sentinel\engine\orchestrator.py                     206     46    78%   103, 119, 121, 140-142, 156, 167-172, 208, 222, 251-253, 291, 295, 297, 299, 301, 303, 316-320, 355, 359-369, 371-373, 378-383, 385, 416, 505-506
+sentinel\engine\response\__init__.py                  5      0   100%
+sentinel\engine\response\audit.py                    76      6    92%   75, 174, 189, 194-198
+sentinel\engine\response\quarantine.py              581    227    61%   170, 175, 193, 224, 230, 238, 249, 271, 294, 300, 312, 318, 327, 329, 335, 337, 360-361, 364, 366, 368, 371-378, 394, 422, 434, 438, 465, 487-488, 490, 494, 504-508, 520-524, 539-544, 565, 573, 597, 604-609, 657, 688-714, 719-720, 742, 755, 762-773, 794, 799-800, 805, 807, 819, 831, 837-838, 842-855, 920-946, 952-953, 965-966, 968, 972-987, 1003-1045, 1049-1086, 1108-1131, 1142-1161, 1164-1168
+sentinel\engine\response\recovery.py                 63     44    30%   35-108
+sentinel\engine\response\tamper.py                   99     22    78%   62, 69, 87, 91, 114-115, 130-138, 151-165, 173, 179, 185, 193
+sentinel\engine\scanning\__init__.py                  6      0   100%
+sentinel\engine\scanning\archive_scanner.py         241     76    68%   56, 59, 68-69, 84-85, 87, 95, 99, 147-160, 187-190, 193-198, 202-217, 220, 242-245, 264-271, 298-313, 339-344, 351-356, 358-364, 369-375, 434, 438, 440, 442-455, 469
+sentinel\engine\scanning\cache.py                   167     40    76%   67-69, 76-77, 159, 176-187, 228, 230, 232, 249, 252, 267-320, 354, 425-427
+sentinel\engine\scanning\file_identity.py            43     11    74%   23, 26, 35, 41, 44, 47, 50, 53, 56, 78-79
+sentinel\engine\scanning\file_reader.py             107     45    58%   54, 57, 80-81, 92, 98, 136-137, 152-181, 191-202, 207-208, 213
+sentinel\engine\scanning\traversal.py               116     34    71%   32-33, 78-84, 90-95, 98-103, 107-116, 127-132, 142, 145-150, 155, 162, 166-171, 179-182, 186, 188-193, 196-205, 213-225
+sentinel\engine\scanning\workers.py                  66     11    83%   37, 40, 54-56, 75-78, 92, 99
+sentinel\engine\verdict.py                           47      1    98%   117
+sentinel\ui\__init__.py                               0      0   100%
+sentinel\ui\main_window.py                          511    113    78%   51-54, 119-128, 131-138, 141-142, 145-149, 217, 241-242, 368, 401, 462, 469, 518-521, 524-527, 531-534, 538-539, 543-547, 551-567, 571-579, 588-592, 606-610, 616-620, 626-631, 637-641, 645-654, 664-665, 669
+sentinel\ui\pages\__init__.py                         0      0   100%
+sentinel\ui\pages\firewall_page.py                  301    106    65%   32-36, 43-92, 95-98, 101-102, 254-294, 309-319, 322-323, 326-327, 348-349, 361-362, 366-367, 395-396, 401-402, 404-405, 416
+sentinel\ui\pages\performance_page.py               446    155    65%   33-37, 44-46, 49-50, 124-125, 128, 154-157, 324-337, 340-383, 386-391, 394-415, 418-426, 429-435, 446-447, 455-458, 493-499, 579, 582-597, 605-650, 653-655
+sentinel\ui\pages\privacy_page.py                   284     33    88%   44-49, 216-218, 303, 308, 313, 318, 321, 329, 347-349, 392-415
+sentinel\ui\pages\quarantine_page.py                148     34    77%   116, 127-128, 171-176, 179-183, 186-203, 208-225
+sentinel\ui\pages\scans_page.py                     316    132    58%   37-40, 237-242, 249-257, 262-263, 266, 269, 272-274, 277-301, 304-305, 308-310, 313-347, 350-369, 372-391, 394-432, 440-452
+sentinel\ui\pages\settings_page.py                  588    119    80%   69-137, 656, 706-721, 738-747, 750-765, 768-786, 789-792, 795-801, 806, 813-821, 840, 870-888, 897, 900-908, 911-920
+sentinel\ui\pages\status_page.py                    515    164    68%   50-53, 389-400, 403-416, 452, 458, 512-539, 600-605, 608-610, 613-653, 656-703, 706-730, 733-736, 739, 742-777
+sentinel\ui\pages\vpn_page.py                       236     44    81%   38, 196-204, 208-244, 279, 293-298, 316
+sentinel\ui\styles.py                                 4      0   100%
+sentinel\ui\widgets\__init__.py                       0      0   100%
+sentinel\ui\widgets\common.py                       122      9    93%   35-38, 136-138, 145-147
+sentinel\ui\widgets\placeholder_page.py              30     30     0%   3-40
+sentinel\ui\widgets\schedule_dialog.py              180    164     9%   33-155, 158-160, 163-166, 169-172, 175-195, 198-246, 249-255, 258-261
+sentinel\ui\widgets\status_ring.py                  193      9    95%   18-21, 126-127, 190-193
+sentinel\ui\widgets\toggle_switch.py                 59      0   100%
+sentinel\utils\__init__.py                            2      0   100%
+sentinel\utils\headless_display.py                   99     99     0%   3-258
+sentinel\utils\paths.py                              38      6    84%   59-64
+sentinel\version.py                                   1      0   100%
+-------------------------------------------------------------------------------
+TOTAL                                             11249   3166    72%
+Coverage XML written to file coverage-Windows-py3.12.xml
+=========================== short test summary info ===========================
+FAILED tests/detection/test_corpus_and_credibility.py::test_500_file_batch_performance_benchmark - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/detection/test_hash_and_yara.py::test_verified_sha256_match_with_provenance - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/detection/test_hash_and_yara.py::test_eicar_classified_strictly_as_test_artifact - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/detection/test_hash_and_yara.py::test_streaming_large_file_hash - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/detection/test_heuristic_and_static.py::test_pe_parser_valid_unsigned_vs_signed - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/detection/test_heuristic_and_static.py::test_double_extension_masquerade_pe_is_suspicious_not_malicious - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/detection/test_heuristic_and_static.py::test_script_analyzer_ordinary_vs_obfuscated_cradle - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/engine/test_engine_api.py::test_engine_imports_and_scans_without_pyqt6 - AssertionError: stderr: Traceback (most recent call last):
+    File "<string>", line 14, in <module>
+    File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\api.py", line 195, in scan
+      return self.orchestrator.scan(request, progress_callback=progress_callback)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 462, in scan
+      for file_res in run_bounded_pipeline(
+                      ^^^^^^^^^^^^^^^^^^^^^
+    File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\scanning\workers.py", line 88, in run_bounded_pipeline
+      yield fut.result()
+            ^^^^^^^^^^^^
+    File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py", line 449, in result
+      return self.__get_result()
+             ^^^^^^^^^^^^^^^^^^^
+    File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py", line 401, in __get_result
+      raise self._exception
+    File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\thread.py", line 59, in run
+      result = self.fn(*self.args, **self.kwargs)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 464, in <lambda>
+      lambda disc: self.inspect_discovered_item(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 240, in inspect_discovered_item
+      cached = self.cache.lookup(
+               ^^^^^^^^^^^^^^^^^^
+    File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\scanning\cache.py", line 265, in lookup
+      row = self._batch_connection.execute(query, params).fetchone()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  OverflowError: Python int too large to convert to SQLite INTEGER
+  
+  stdout: 
+assert 1 == 0
+ +  where 1 = CompletedProcess(args=['C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe', '-c', '\nimport sys\nfrom pathlib import Path\nfrom sentinel.engine.api import SentinelEngine, ScanRequest\nfrom sentinel.engine.scanning.cache import ScanCache\n\nassert "PyQt6" not in sys.modules\nassert "sentinel.ui" not in sys.modules\n\nengine = SentinelEngine.default(\n    definitions_db_path=Path(\'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_engine_imports_and_scans_0\\\\defs.db\'),\n    cache=ScanCache(Path(\'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_engine_imports_and_scans_0\\\\cache.db\')),\n)\nresult = engine.scan(ScanRequest(target=Path(\'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_engine_imports_and_scans_0\\\\eicar.txt\')))\nassert "PyQt6" not in sys.modules\nassert "sentinel.ui" not in sys.modules\nassert result.summary.test_artifact == 1\nassert result.files[0].verdict.value == "test_artifact"\n'], returncode=1, stdout='', stderr='Traceback (most recent call last):\n  File "<string>", line 14, in <module>\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\api.py", line 195, in scan\n    return self.orchestrator.scan(request, progress_callback=progress_callback)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\orchestrator.py", line 462, in scan\n    for file_res in run_bounded_pipeline(\n                    ^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\scanning\\workers.py", line 88, in run_bounded_pipeline\n    yield fut.result()\n          ^^^^^^^^^^^^\n  File "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Lib\\concurrent\\futures\\_base.py", line 449, in result\n    return self.__get_result()\n           ^^^^^^^^^^^^^^^^^^^\n  File "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Lib\\concurrent\\futures\\_base.py", line 401, in __get_result\n    raise self._exception\n  File "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\Lib\\concurrent\\futures\\thread.py", line 59, in run\n    result = self.fn(*self.args, **self.kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\orchestrator.py", line 464, in <lambda>\n    lambda disc: self.inspect_discovered_item(\n                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\orchestrator.py", line 240, in inspect_discovered_item\n    cached = self.cache.lookup(\n             ^^^^^^^^^^^^^^^^^^\n  File "D:\\a\\simple_antivirus\\simple_antivirus\\sentinel\\engine\\scanning\\cache.py", line 265, in lookup\n    row = self._batch_connection.execute(query, params).fetchone()\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nOverflowError: Python int too large to convert to SQLite INTEGER\n').returncode
+FAILED tests/engine/test_engine_api.py::test_benign_corpus_zero_false_positives - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/integration/test_realtime_and_benchmarks.py::test_streaming_scan_throughput_benchmark - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/integration/test_windows_kernel_pipeline.py::test_mock_event_pipeline_clean_eicar_and_known_malicious_audit_vs_enforce - AssertionError: assert <FileOutcome.ERROR: 'error'> == <FileOutcome.CLEAN: 'clean'>
+  
+  - clean
+  + error
+FAILED tests/integration/test_windows_kernel_pipeline.py::test_event_coalescing_toctou_replacement_and_reparse_handling - AssertionError: assert <FileOutcome.ERROR: 'error'> == <FileOutcome.CLEAN: 'clean'>
+  
+  - clean
+  + error
+FAILED tests/integration/test_windows_kernel_pipeline.py::test_deadline_timeout_fallback_and_queue_overload_visibility - AssertionError: assert False is True
+ +  where False = EventProcessingRecord(request_id='mock-req-1', correlation_id='mock-corr-1', path='C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_deadline_timeout_fallback0\\slow.bin', outcome=<FileOutcome.ERROR: 'error'>, verdict=<Verdict.UNKNOWN: 'unknown'>, policy_action=<EventAction.AUDIT_LOG: 'audit_log'>, policy_mode=<PolicyMode.CONTROLLED_ENFORCE: 'controlled_enforce'>, timed_out=False, toctou_revalidated=True, identity_changed=False, reason='Engine error: Python int too large to convert to SQLite INTEGER', status_code=<StatusCode.ENGINE_UNAVAILABLE: 'engine_unavailable'>, scan_result=None).timed_out
+FAILED tests/intelligence/test_definitions_and_updater.py::test_engine_update_from_file_reloads_detectors_and_invalidates_cache - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/response/test_quarantine_recovery.py::test_isolate_encrypts_defangs_and_restores_exact_bytes - sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_isolate_encrypts_defangs_0\payload.exe: Python int too large to convert to SQLite INTEGER
+FAILED tests/response/test_quarantine_recovery.py::test_restore_blocks_silent_collision_unless_overwrite - sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_restore_blocks_silent_col0\doc.bin: Python int too large to convert to SQLite INTEGER
+FAILED tests/response/test_quarantine_recovery.py::test_integrity_mismatch_and_confirmed_delete - sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_integrity_mismatch_and_co0\tamper.exe: Python int too large to convert to SQLite INTEGER
+FAILED tests/response/test_quarantine_recovery.py::test_startup_recovery_reconciles_interrupted_operations - sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_startup_recovery_reconcil0\interrupted.exe: Python int too large to convert to SQLite INTEGER
+FAILED tests/response/test_quarantine_recovery.py::test_quarantine_manager_facade_compatibility - assert None is not None
+FAILED tests/response/test_quarantine_security_and_integrity.py::test_quarantine_metadata_hmac_verification_and_unverified_restore - sentinel.engine.errors.QuarantineError: Failed isolating C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_quarantine_metadata_hmac_0\artifact.bin: Python int too large to convert to SQLite INTEGER
+FAILED tests/scanning/test_archive_and_pipeline.py::test_archive_normal_nested_and_eicar_detection - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/scanning/test_archive_and_pipeline.py::test_archive_enforces_ratio_entry_and_corrupt_limits - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/scanning/test_archive_and_pipeline.py::test_encrypted_zip_reported_unsupported_never_clean - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/scanning/test_archive_and_pipeline.py::test_scan_cache_invalidation_and_error_exclusion - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/scanning/test_snapshot_and_archive_hardening.py::test_shared_snapshot_and_post_scan_mutation_fail_closed - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_rejects_tampered_row_hmac - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/security/test_hardening_phases.py::test_quarantine_identity_swap_aborts_source_deletion - AssertionError: assert b'ORIGINAL-CONTENT-111' == b'REPLACEMENT-USER-DATA-2222222222'
+  
+  At index 0 diff: b'O' != b'R'
+  
+  Full diff: (-: missing in left side, +: extra in left side)
+  - (b'REPLACEMENT-USER-DATA-2222222222')
+  + (b'ORIGINAL-CONTENT-111')
+FAILED tests/security/test_hardening_phases.py::test_detector_error_fails_closed_and_is_never_cached_clean - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/security/test_hardening_phases.py::test_cache_invalidates_on_ttl_and_definition_counts - OverflowError: Python int too large to convert to SQLite INTEGER
+FAILED tests/test_turn4_features.py::test_settings_page_definition_update_and_lkg_restore - AssertionError: assert '2.5.0' in 'Build: 1.1.0 | Total signatures: 88 (Hashes: 1, YARA rules: 5, Extensions/Behavioral: 70) | Last verified: 2026-12-02T09:47:49.019070+00:00'
+ +  where 'Build: 1.1.0 | Total signatures: 88 (Hashes: 1, YARA rules: 5, Extensions/Behavioral: 70) | Last verified: 2026-12-02T09:47:49.019070+00:00' = <built-in method text of QLabel object at 0x0000022E9E6A2B70>()
+ +    where <built-in method text of QLabel object at 0x0000022E9E6A2B70> = <PyQt6.QtWidgets.QLabel object at 0x0000022E9E6A2B70>.text
+ +      where <PyQt6.QtWidgets.QLabel object at 0x0000022E9E6A2B70> = <sentinel.ui.pages.settings_page.SettingsPage object at 0x0000022E9E69C9B0>.definitions_info_lbl
+=========== 30 failed, 121 passed, 28 skipped in 173.65s (0:02:53) ============
+Error: Process completed with exit code 1.

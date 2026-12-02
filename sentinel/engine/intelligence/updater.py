@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -96,13 +97,45 @@ class DefinitionUpdater:
         """Create a consistent SQLite snapshot and close both handles before returning."""
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists():
-            destination.unlink()
+            try:
+                if destination.stat().st_size > 0:
+                    destination.unlink()
+            except PermissionError:
+                pass
         # sqlite3.Connection's context manager commits/rolls back; it does NOT close.
         # Explicit closing is required on Windows before replacing or renaming files.
         with closing(sqlite3.connect(str(source), timeout=30.0)) as src:
             with closing(sqlite3.connect(str(destination), timeout=30.0)) as dst:
                 src.backup(dst)
                 dst.commit()
+
+    def _replace_database(self, source: Path, destination: Path) -> None:
+        """
+        Atomically replace a SQLite database file, tolerating transient Windows locks
+        and falling back to SQLite online backup when concurrent readers hold handles.
+        """
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        last_exc: Optional[OSError] = None
+        for attempt in range(10):
+            try:
+                os.replace(source, destination)
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.02 * (attempt + 1))
+
+        try:
+            with closing(sqlite3.connect(str(source), timeout=30.0)) as src:
+                with closing(sqlite3.connect(str(destination), timeout=30.0)) as dst:
+                    src.backup(dst)
+                    dst.commit()
+        except Exception as backup_exc:
+            raise last_exc or backup_exc
+
+        try:
+            source.unlink()
+        except OSError:
+            pass
 
     def validate_remote_url(self, url: str, *, strict_dns: bool = False) -> str:
         return self._transport.validate_and_resolve(url, strict_dns=strict_dns).url
@@ -193,10 +226,13 @@ class DefinitionUpdater:
             tmp_lkg = Path(tmp_name)
             try:
                 self._snapshot_database(self.store.db_path, tmp_lkg)
-                os.replace(tmp_lkg, self.lkg_path)
+                self._replace_database(tmp_lkg, self.lkg_path)
             finally:
                 if tmp_lkg.exists():
-                    tmp_lkg.unlink()
+                    try:
+                        tmp_lkg.unlink()
+                    except OSError:
+                        pass
 
         # 4. Stage into a temporary DB, validate, then atomically swap into place
         fd, staged_name = tempfile.mkstemp(
@@ -229,7 +265,7 @@ class DefinitionUpdater:
                 source,
                 f"Applied {len(manifest.entries)} hashes and {len(manifest.yara_rules)} rules",
             )
-            os.replace(staged_path, self.store.db_path)
+            self._replace_database(staged_path, self.store.db_path)
             # The store may have cached its pre-update version and lookup index.
             self.store.clear_caches()
         except Exception as exc:
@@ -284,7 +320,7 @@ class DefinitionUpdater:
         previous_version = self.store.version if self.store.db_path.exists() else "unknown"
         tmp_restore = self.store.db_path.with_suffix(".restore")
         self._snapshot_database(self.lkg_path, tmp_restore)
-        os.replace(tmp_restore, self.store.db_path)
+        self._replace_database(tmp_restore, self.store.db_path)
         self.store.clear_caches()
         restored_version = self.store.version
         self.store.record_update_event(

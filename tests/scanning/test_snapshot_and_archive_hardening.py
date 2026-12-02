@@ -180,3 +180,71 @@ def test_archive_live_ratio_bomb_propagates_partial_result(tmp_path: Path) -> No
     assert outcome.limit_exceeded is not None
     assert outcome.uninspected_reasons
     assert any(ev.identifier == "archive_compression_ratio" for ev in outcome.evidence)
+
+
+def test_scan_cache_handles_unsigned_64bit_and_128bit_file_ids(tmp_path: Path) -> None:
+    import hashlib
+    from sentinel.engine.models import FileOutcome, FileScanResult
+
+    cache = ScanCache(tmp_path / "cache.db")
+    target = tmp_path / "win_id.bin"
+    target.write_bytes(b"windows-ntfs-file-id-test")
+    sha = hashlib.sha256(b"windows-ntfs-file-id-test").hexdigest()
+
+    # Unsigned uint64 (>= 2^63) and 128-bit ReFS (> 2^64) identifiers
+    for dev_id, ino_id, mtime_ns in (
+        ((1 << 63) + 17, (1 << 64) - 42, (1 << 63) + 999),
+        ((1 << 64) + 123456789, (1 << 127) + 987654321, (1 << 64) + 55),
+    ):
+        result = FileScanResult(
+            path=target,
+            status=FileOutcome.CLEAN,
+            verdict=Verdict.CLEAN,
+            file_type="binary",
+            size_bytes=25,
+            sha256=sha,
+            evidence=[],
+            reason="clean",
+            inspection_complete=True,
+            file_identity_verified=True,
+            snapshot_consistent=True,
+            device_id=dev_id,
+            inode=ino_id,
+        )
+        cache.store(
+            result,
+            mtime_ns=mtime_ns,
+            engine_version="1.0.0",
+            definition_version="1.1.0",
+            policy_sig="pol-win",
+            device_id=dev_id,
+            inode=ino_id,
+        )
+        hit = cache.lookup(
+            path=target,
+            size_bytes=25,
+            mtime_ns=mtime_ns,
+            sha256=sha,
+            engine_version="1.0.0",
+            definition_version="1.1.0",
+            policy_sig="pol-win",
+            device_id=dev_id,
+            inode=ino_id,
+        )
+        assert hit is not None
+        assert hit.cached is True
+        assert hit.verdict == Verdict.CLEAN
+        assert hit.device_id == dev_id
+        assert hit.inode == ino_id
+        assert cache.lookup(
+            path=target,
+            size_bytes=25,
+            mtime_ns=mtime_ns,
+            sha256=sha,
+            engine_version="1.0.0",
+            definition_version="1.1.0",
+            policy_sig="pol-win",
+            device_id=dev_id,
+            inode=ino_id + 1,
+        ) is None
+

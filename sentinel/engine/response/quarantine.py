@@ -30,6 +30,7 @@ from sentinel.engine.errors import (
     QuarantineSecurityError,
 )
 from sentinel.engine.response.audit import ResponseAuditLog
+from sentinel.engine.scanning.file_identity import normalize_sqlite_int64
 
 ENVELOPE_MAGIC = b"SENTQUAR1"
 DPAPI_KEY_MAGIC = b"SENTDPAPI1"
@@ -903,7 +904,7 @@ class RecoverableQuarantineService:
                         str(storage_path),
                         source.name,
                         sha256_hex,
-                        size_bytes,
+                        normalize_sqlite_int64(size_bytes),
                         verdict,
                         reason,
                         evidence_json,
@@ -911,9 +912,9 @@ class RecoverableQuarantineService:
                         1 if self.encrypt else 0,
                         now,
                         now,
-                        int(captured_stat.st_dev),
-                        int(captured_stat.st_ino),
-                        int(captured_stat.st_mtime_ns),
+                        normalize_sqlite_int64(captured_stat.st_dev),
+                        normalize_sqlite_int64(captured_stat.st_ino),
+                        normalize_sqlite_int64(captured_stat.st_mtime_ns),
                         metadata_hmac,
                     ),
                 )

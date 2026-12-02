@@ -126,3 +126,43 @@ def test_quarantine_manager_facade_compatibility(tmp_path: Path):
     assert mgr.restore(rec.id) is True
     assert target.read_bytes() == b"compat-bytes"
     assert mgr.get_record(rec.id) is None
+
+
+def test_quarantine_and_recovery_handle_large_unsigned_file_ids(tmp_path: Path, monkeypatch):
+    service = RecoverableQuarantineService(tmp_path / "vault")
+    sample = tmp_path / "large_inode_threat.exe"
+    payload = b"MZ-large-ntfs-file-id-payload"
+    sample.write_bytes(payload)
+
+    real_fstat = os.fstat
+    real_lstat = os.lstat
+
+    class _LargeIdStat:
+        def __init__(self, inner: os.stat_result) -> None:
+            self._inner = inner
+            self.st_mode = inner.st_mode
+            self.st_size = inner.st_size
+            self.st_dev = (1 << 63) + 77
+            self.st_ino = (1 << 64) + 123456789012345
+            self.st_mtime_ns = (1 << 63) + 8888
+
+        def __getattr__(self, item: str):
+            return getattr(self._inner, item)
+
+    monkeypatch.setattr(os, "fstat", lambda fd: _LargeIdStat(real_fstat(fd)))
+    monkeypatch.setattr(
+        os,
+        "lstat",
+        lambda path, *args, **kwargs: _LargeIdStat(real_lstat(path, *args, **kwargs)),
+    )
+
+    entry = service.isolate(sample, verdict="malicious", reason="Large inode test", remove_source=False)
+    assert entry.state == QuarantineState.VERIFIED
+    assert entry.inode is not None
+
+    # Also verify startup crash recovery matches normalized large stat IDs and unlinks source
+    service._set_state(entry.entry_id, QuarantineState.STORED)
+    report = reconcile_incomplete(service)
+    assert report.promoted_verified == 1
+    assert not sample.exists()
+

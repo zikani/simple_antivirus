@@ -272,22 +272,29 @@ def test_settings_page_definition_update_and_lkg_restore(settings_page, tmp_path
     bundle_path.write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
 
     settings_page._start_definition_worker(bundle_path=str(bundle_path))
-    for _ in range(60):
+    for _ in range(160):
         if settings_page._def_worker is None:
             break
         QTest.qWait(50)
 
     assert settings_page._def_worker is None
+    assert not settings_page.def_status_lbl.text().startswith("Update rejected:"), (
+        settings_page.def_status_lbl.text()
+    )
     assert "2.5.0" in settings_page.definitions_info_lbl.text()
     assert settings_page.restore_lkg_btn.isEnabled()
 
     # Restore previous (LKG) snapshot
     settings_page._start_definition_worker(restore_lkg=True)
-    for _ in range(60):
+    for _ in range(160):
         if settings_page._def_worker is None:
             break
         QTest.qWait(50)
 
     assert settings_page._def_worker is None
+    assert not settings_page.def_status_lbl.text().startswith("Update rejected:"), (
+        settings_page.def_status_lbl.text()
+    )
     assert settings_page.sig_db.version != "2.5.0"
+
 

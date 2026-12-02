@@ -21,6 +21,7 @@ from sentinel.engine.models import (
     FileScanResult,
     Verdict,
 )
+from sentinel.engine.scanning.file_identity import normalize_sqlite_int64
 from sentinel.utils.paths import app_data_dir
 
 CACHEABLE_OUTCOMES = frozenset(
@@ -100,10 +101,10 @@ class ScanCache:
             [
                 "v1",
                 path,
-                str(int(size_bytes)),
-                str(int(mtime_ns)),
-                str(int(device_id)),
-                str(int(inode)),
+                str(normalize_sqlite_int64(size_bytes)),
+                str(normalize_sqlite_int64(mtime_ns)),
+                str(normalize_sqlite_int64(device_id)),
+                str(normalize_sqlite_int64(inode)),
                 sha256.lower(),
                 engine_version,
                 definition_version,
@@ -250,8 +251,12 @@ class ScanCache:
         with self._lock:
             if self._batch_depth == 0 and self._pending_writes:
                 self.flush()
+        norm_size = normalize_sqlite_int64(size_bytes)
+        norm_mtime = normalize_sqlite_int64(mtime_ns)
+        norm_dev = normalize_sqlite_int64(device_id)
+        norm_ino = normalize_sqlite_int64(inode)
         params = (
-            str(path), size_bytes, mtime_ns, int(device_id), int(inode), sha256.lower(),
+            str(path), norm_size, norm_mtime, norm_dev, norm_ino, sha256.lower(),
             engine_version, definition_version, policy_sig,
         )
         query = """
@@ -272,10 +277,10 @@ class ScanCache:
         row_hmac = str(row["row_hmac"] or "")
         expected_hmac = self._compute_row_hmac(
             path=str(path),
-            size_bytes=size_bytes,
-            mtime_ns=mtime_ns,
-            device_id=device_id,
-            inode=inode,
+            size_bytes=norm_size,
+            mtime_ns=norm_mtime,
+            device_id=norm_dev,
+            inode=norm_ino,
             sha256=sha256.lower(),
             engine_version=engine_version,
             definition_version=definition_version,
@@ -371,12 +376,16 @@ class ScanCache:
             ]
         )
         now = datetime.now(timezone.utc).isoformat()
+        norm_size = normalize_sqlite_int64(result.size_bytes)
+        norm_mtime = normalize_sqlite_int64(mtime_ns)
+        norm_dev = normalize_sqlite_int64(device_id)
+        norm_ino = normalize_sqlite_int64(inode)
         row_hmac = self._compute_row_hmac(
             path=str(result.path),
-            size_bytes=result.size_bytes,
-            mtime_ns=mtime_ns,
-            device_id=device_id,
-            inode=inode,
+            size_bytes=norm_size,
+            mtime_ns=norm_mtime,
+            device_id=norm_dev,
+            inode=norm_ino,
             sha256=result.sha256.lower(),
             engine_version=engine_version,
             definition_version=definition_version,
@@ -390,10 +399,10 @@ class ScanCache:
         )
         row = (
             str(result.path),
-            result.size_bytes,
-            mtime_ns,
-            int(device_id),
-            int(inode),
+            norm_size,
+            norm_mtime,
+            norm_dev,
+            norm_ino,
             result.sha256.lower(),
             engine_version,
             definition_version,
@@ -413,13 +422,15 @@ class ScanCache:
             self.flush()
 
     def clear(self) -> int:
-        self.flush()
-        with self._lock, closing(self._connect()) as conn:
-            row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
-            count = int(row[0]) if row else 0
-            conn.execute("DELETE FROM scan_cache")
-            conn.commit()
-            return count
+        with self._lock:
+            pending_count = len(self._pending_writes)
+            self._pending_writes.clear()
+            with closing(self._connect()) as conn:
+                row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
+                count = (int(row[0]) if row else 0) + pending_count
+                conn.execute("DELETE FROM scan_cache")
+                conn.commit()
+                return count
 
     def count(self) -> int:
         with self._lock, closing(self._connect()) as conn:

@@ -107,6 +107,9 @@ static VOID SentinelRecordMetadataEvent(
     if (KeGetCurrentIrql() > APC_LEVEL) {
         return;
     }
+    if (FltObjects == NULL || FltObjects->FileObject == NULL) {
+        return;
+    }
     if (FsRtlIsPagingFile(FltObjects->FileObject)) {
         return;
     }
@@ -262,7 +265,9 @@ VOID SentinelTelemetryWorkerThread(_In_ PVOID StartContext) {
 }
 
 static uint32_t SentinelGetTickMs32(void) {
-    ULONGLONG ticks = KeQueryInterruptTimePrecise(NULL);
+    ULONG64 qpcTime = 0;
+    ULONGLONG ticks = KeQueryInterruptTimePrecise(&qpcTime);
+    UNREFERENCED_PARAMETER(qpcTime);
     return (uint32_t)(ticks / 10000ULL);
 }
 
@@ -277,6 +282,7 @@ FLT_PREOP_CALLBACK_STATUS SentinelPreCreate(
     uint32_t portConnected;
     uint64_t pathHash = 0u;
     SentinelMfVerdictAction action;
+    UNREFERENCED_PARAMETER(FltObjects);
     *CompletionContext = NULL;
 
     if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0) {
@@ -459,7 +465,8 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCleanup(
     UNREFERENCED_PARAMETER(CompletionContext);
     UNREFERENCED_PARAMETER(Flags);
 
-    if (FlagOn(FltObjects->FileObject->Flags, FO_FILE_MODIFIED)) {
+    if (FltObjects != NULL && FltObjects->FileObject != NULL &&
+        FlagOn(FltObjects->FileObject->Flags, FO_FILE_MODIFIED)) {
         SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_CLEANUP_MODIFIED, 0x02u);
     }
     return FLT_POSTOP_FINISHED_PROCESSING;

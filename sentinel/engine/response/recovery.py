@@ -10,6 +10,7 @@ from sentinel.engine.response.quarantine import (
     QuarantineState,
     RecoverableQuarantineService,
 )
+from sentinel.engine.scanning.file_identity import normalize_sqlite_int64
 from sentinel.engine.scanning.file_reader import compute_sha256_streaming
 
 
@@ -44,9 +45,9 @@ def reconcile_incomplete(service: RecoverableQuarantineService) -> RecoveryRepor
                         if (
                             entry.inode is None
                             or (
-                                st.st_dev == entry.device_id
-                                and st.st_ino == entry.inode
-                                and st.st_size == entry.size_bytes
+                                normalize_sqlite_int64(st.st_dev) == entry.device_id
+                                and normalize_sqlite_int64(st.st_ino) == entry.inode
+                                and normalize_sqlite_int64(st.st_size) == entry.size_bytes
                             )
                         ):
                             os.unlink(original)
