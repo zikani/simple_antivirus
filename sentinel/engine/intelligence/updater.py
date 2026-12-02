@@ -256,6 +256,7 @@ class DefinitionUpdater:
                     review_status=str(rule.get("review_status", "verified")),
                     severity=str(rule.get("severity", "suspicious")),
                     enabled=bool(rule.get("enabled", True)),
+                    family=str(rule.get("family")) if rule.get("family") else None,
                 )
             staged_store.set_version(manifest.version)
             staged_store.record_update_event(

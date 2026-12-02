@@ -303,3 +303,153 @@ def test_updater_recovers_from_permission_error_during_replace(tmp_path: Path, m
     assert store.version == "1.0.0"
 
 
+def test_provenance_validation_and_yara_metadata_parsing():
+    from sentinel.engine.intelligence.validator import (
+        parse_yara_metadata,
+        validate_definition_entry,
+        validate_yara_rule,
+    )
+
+    good_rule = """rule Test_Family_Rule {
+    meta:
+        source = "Sentinel Test Lab"
+        family = "Trojan.TestFamily"
+        rationale = "Verifies metadata parsing and provenance gate"
+        severity = "malicious"
+    strings:
+        $a = "SAFE_TEST_SIGNATURE_PATTERN"
+    condition:
+        $a
+}"""
+    meta = parse_yara_metadata(good_rule)
+    assert meta["family"] == "Trojan.TestFamily"
+    assert meta["source"] == "Sentinel Test Lab"
+    validate_yara_rule("Test_Family_Rule", good_rule, require_provenance=True)
+
+    missing_rationale = """rule Missing_Rationale {
+    meta:
+        source = "Sentinel Test Lab"
+    strings:
+        $a = "SAFE_TEST_SIGNATURE_PATTERN"
+    condition:
+        $a
+}"""
+    with pytest.raises(ValidationError):
+        validate_yara_rule("Missing_Rationale", missing_rationale, require_provenance=True)
+
+    entry = validate_definition_entry(
+        {
+            "sha256": hashlib.sha256(b"telemetry-controlled-payload").hexdigest(),
+            "category": "trojan",
+            "family": "Trojan.TestFamily",
+            "source": "Sentinel Lab",
+            "confidence": "high",
+            "reference": "https://example.invalid/advisory/1",
+        }
+    )
+    assert entry["confidence"] == "high"
+    assert entry["family"] == "Trojan.TestFamily"
+
+
+def test_automated_definition_updater_local_sync_and_lkg_rollback_on_reload_failure(
+    tmp_path: Path,
+):
+    import json
+    from sentinel.engine.errors import UpdateError
+    from sentinel.engine.intelligence.auto_updater import AutomatedDefinitionUpdater
+
+    priv = Ed25519PrivateKey.generate()
+    pub = priv.public_key()
+    store = DefinitionStore(tmp_path / "defs.db")
+    store.set_version("1.0.0")
+    feed_dir = tmp_path / "feed"
+    feed_dir.mkdir()
+
+    m1 = _make_manifest("1.2.0").sign_ed25519(priv)
+    (feed_dir / "bundle-1.2.0.json").write_text(json.dumps(m1.to_dict()), encoding="utf-8")
+
+    applied_versions: list[str] = []
+    auto = AutomatedDefinitionUpdater(
+        store,
+        public_key=pub,
+        local_manifest_dir=feed_dir,
+        on_updated=lambda res: applied_versions.append(res.active_version),
+        updater=DefinitionUpdater(store, public_key=pub, backup_dir=tmp_path / "lkg"),
+    )
+
+    res1 = auto.check_now()
+    assert res1 is not None
+    assert res1.active_version == "1.2.0"
+    assert applied_versions == ["1.2.0"]
+    assert auto.get_status().updates_applied == 1
+
+    # Strictly older manifest in feed raises RollbackProtectionError internally -> clean no-op
+    (feed_dir / "bundle-1.2.0.json").unlink()
+    m_old = _make_manifest("1.1.0").sign_ed25519(priv)
+    (feed_dir / "bundle-1.1.0.json").write_text(json.dumps(m_old.to_dict()), encoding="utf-8")
+    assert auto.check_now() is None
+    assert auto.get_status().consecutive_failures == 0
+
+    # If on_updated reload fails for 1.3.0, auto-updater rolls back cleanly to LKG 1.2.0
+    m2 = _make_manifest("1.3.0").sign_ed25519(priv)
+    (feed_dir / "bundle-1.3.0.json").write_text(json.dumps(m2.to_dict()), encoding="utf-8")
+
+    def _failing_reload(_res):
+        raise RuntimeError("Simulated detector compilation failure")
+
+    auto_fail = AutomatedDefinitionUpdater(
+        store,
+        public_key=pub,
+        local_manifest_dir=feed_dir,
+        on_updated=_failing_reload,
+        updater=auto.updater,
+    )
+    with pytest.raises(UpdateError):
+        auto_fail.check_now()
+    assert store.version == "1.2.0"
+    assert auto_fail.get_status().consecutive_failures == 1
+
+
+def test_classify_evidence_family_prefers_definitive_and_yara_family():
+    from sentinel.engine.intelligence.family_classifier import classify_evidence_family
+    from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+
+    weak_ev = DetectionEvidence(
+        engine="heuristic",
+        engine_version="1.0",
+        identifier="HEUR_PATH",
+        category="heuristic",
+        strength=EvidenceStrength.MODERATE,
+        description="Suspicious folder",
+    )
+    yara_ev = DetectionEvidence(
+        engine="yara_engine",
+        engine_version="1.0",
+        identifier="Loader_Process_Hollowing_Chain",
+        category="yara_malware",
+        strength=EvidenceStrength.STRONG,
+        description="YARA rule matched",
+        metadata={"family": "Trojan.Loader.ProcessHollowing"},
+    )
+    hash_ev = DetectionEvidence(
+        engine="hash_engine",
+        engine_version="1.0",
+        identifier="FEED-123",
+        category="ransomware",
+        strength=EvidenceStrength.DEFINITIVE,
+        description="Exact hash match",
+        metadata={"family": "Ransom.LockVariant"},
+    )
+
+    cls_yara = classify_evidence_family([weak_ev, yara_ev])
+    assert cls_yara is not None
+    assert cls_yara.family == "Trojan.Loader.ProcessHollowing"
+    assert cls_yara.confidence == "high"
+
+    cls_hash = classify_evidence_family([weak_ev, yara_ev, hash_ev])
+    assert cls_hash is not None
+    assert cls_hash.family == "Ransom.LockVariant"
+    assert cls_hash.source_engine == "hash_engine"
+
+
+

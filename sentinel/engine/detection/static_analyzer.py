@@ -1,4 +1,4 @@
-"""Safe pure-Python static PE parser and anomaly inspector."""
+"""Safe pure-Python static PE parser, IAT/section analyzer, and anomaly inspector."""
 
 from __future__ import annotations
 
@@ -20,6 +20,40 @@ SUSPICIOUS_API_IMPORTS = (
     b"IsDebuggerPresent",
 )
 
+HIGH_RISK_INJECTION_APIS = frozenset(
+    {
+        "CreateRemoteThread",
+        "CreateRemoteThreadEx",
+        "WriteProcessMemory",
+        "VirtualAllocEx",
+        "NtUnmapViewOfSection",
+        "ZwUnmapViewOfSection",
+        "SetThreadContext",
+        "QueueUserAPC",
+        "NtCreateThreadEx",
+        "RtlCreateUserThread",
+    }
+)
+
+PACKER_SECTION_PREFIXES = (
+    "upx",
+    ".upx",
+    ".aspack",
+    ".adata",
+    ".nsp",
+    ".themida",
+    ".vmp",
+    ".enigma",
+    ".petite",
+    ".mpress",
+)
+
+_IMAGE_SCN_MEM_EXECUTE = 0x20000000
+_IMAGE_SCN_MEM_WRITE = 0x80000000
+_MAX_IMPORT_DLLS = 96
+_MAX_IMPORT_THUNKS_PER_DLL = 512
+_MAX_TOTAL_IMPORT_SYMBOLS = 2048
+
 
 @dataclass
 class PEInfo:
@@ -31,6 +65,14 @@ class PEInfo:
     section_names: list[str] = field(default_factory=list)
     max_section_entropy: float = 0.0
     malformed_reason: Optional[str] = None
+    entry_point_rva: int = 0
+    entry_point_section: Optional[str] = None
+    rwx_sections: list[str] = field(default_factory=list)
+    virtual_expansion_sections: list[str] = field(default_factory=list)
+    imported_dlls: list[str] = field(default_factory=list)
+    imported_apis: list[str] = field(default_factory=list)
+    has_tls_callbacks: bool = False
+    suspicious_section_names: list[str] = field(default_factory=list)
 
 
 def shannon_entropy(data: bytes) -> float:
@@ -48,8 +90,94 @@ def shannon_entropy(data: bytes) -> float:
     return entropy
 
 
+def _read_cstr(data: bytes, offset: int, max_len: int = 256) -> str:
+    if offset < 0 or offset >= len(data):
+        return ""
+    end = data.find(b"\x00", offset, min(len(data), offset + max_len))
+    if end == -1:
+        end = min(len(data), offset + max_len)
+    return data[offset:end].decode("ascii", errors="replace")
+
+
+def _rva_to_offset(
+    rva: int,
+    section_layout: list[tuple[str, int, int, int, int, int]],
+    size_of_headers: int,
+) -> Optional[int]:
+    if rva == 0:
+        return None
+    if rva < size_of_headers:
+        return rva
+    for _name, vaddr, vsize, ptr_raw, size_raw, _chars in section_layout:
+        span = max(vsize, size_raw)
+        if span > 0 and vaddr <= rva < vaddr + span:
+            delta = rva - vaddr
+            if ptr_raw > 0 and delta < max(size_raw, vsize):
+                return ptr_raw + delta
+    return None
+
+
+def _parse_imports(
+    data: bytes,
+    import_rva: int,
+    is_64bit: bool,
+    section_layout: list[tuple[str, int, int, int, int, int]],
+    size_of_headers: int,
+) -> tuple[list[str], list[str]]:
+    imp_off = _rva_to_offset(import_rva, section_layout, size_of_headers)
+    if imp_off is None:
+        return [], []
+
+    dlls: list[str] = []
+    apis: list[str] = []
+    seen_apis: set[str] = set()
+    ordinal_flag = 1 << 63 if is_64bit else 1 << 31
+    thunk_size = 8 if is_64bit else 4
+    thunk_fmt = "<Q" if is_64bit else "<I"
+
+    for idx in range(_MAX_IMPORT_DLLS):
+        desc_off = imp_off + idx * 20
+        if desc_off + 20 > len(data):
+            break
+        orig_first_thunk, _ts, _fwd, name_rva, first_thunk = struct.unpack_from(
+            "<IIIII", data, desc_off
+        )
+        if orig_first_thunk == 0 and name_rva == 0 and first_thunk == 0:
+            break
+
+        name_off = _rva_to_offset(name_rva, section_layout, size_of_headers)
+        if name_off is not None:
+            dll_name = _read_cstr(data, name_off, 128).strip()
+            if dll_name:
+                dlls.append(dll_name)
+
+        thunk_rva = orig_first_thunk or first_thunk
+        thunk_off = _rva_to_offset(thunk_rva, section_layout, size_of_headers)
+        if thunk_off is None:
+            continue
+
+        for t_idx in range(_MAX_IMPORT_THUNKS_PER_DLL):
+            cur = thunk_off + t_idx * thunk_size
+            if cur + thunk_size > len(data) or len(apis) >= _MAX_TOTAL_IMPORT_SYMBOLS:
+                break
+            val = struct.unpack_from(thunk_fmt, data, cur)[0]
+            if val == 0:
+                break
+            if val & ordinal_flag:
+                continue
+            hint_off = _rva_to_offset(val & 0x7FFFFFFF, section_layout, size_of_headers)
+            if hint_off is None or hint_off + 2 >= len(data):
+                continue
+            sym = _read_cstr(data, hint_off + 2, 160).strip()
+            if sym and sym not in seen_apis:
+                seen_apis.add(sym)
+                apis.append(sym)
+
+    return dlls, apis
+
+
 def parse_pe_bytes(data: bytes) -> PEInfo:
-    """Safely parse essential DOS/COFF/Optional/Section PE headers with full bounds checks."""
+    """Safely parse essential DOS/COFF/Optional/Section/Import PE headers with full bounds checks."""
     if len(data) < 64 or data[:2] != b"MZ":
         return PEInfo(valid=False, malformed_reason="Missing DOS MZ header or truncated stub.")
 
@@ -84,12 +212,36 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
         )
     is_64bit = magic == 0x20B
 
+    entry_rva = 0
+    if opt_size >= 20:
+        entry_rva = struct.unpack_from("<I", data, opt_offset + 16)[0]
+
+    size_of_headers = 0x200
+    if opt_size >= 64:
+        size_of_headers = struct.unpack_from("<I", data, opt_offset + 60)[0] or 0x200
+
+    dd_base = opt_offset + (112 if is_64bit else 96)
+    num_rvas = 0
+    if opt_size >= (112 if is_64bit else 96):
+        raw_rvas = struct.unpack_from("<I", data, opt_offset + (108 if is_64bit else 92))[0]
+        num_rvas = min(16, raw_rvas) if raw_rvas else 0
+
+    import_rva = 0
+    if (num_rvas == 0 or num_rvas > 1) and opt_size >= (dd_base - opt_offset) + 16:
+        import_rva, import_sz = struct.unpack_from("<II", data, dd_base + 8)
+        if import_sz == 0:
+            import_rva = 0
+
     has_sec_dir = False
-    # Security DataDirectory is index 4 (offset 128 in PE32, 144 in PE32+)
-    sec_dir_rel = 144 if is_64bit else 128
-    if opt_size >= sec_dir_rel + 8:
-        sec_va, sec_size = struct.unpack_from("<II", data, opt_offset + sec_dir_rel)
+    if (num_rvas == 0 or num_rvas > 4) and opt_size >= (dd_base - opt_offset) + 40:
+        sec_va, sec_size = struct.unpack_from("<II", data, dd_base + 32)
         has_sec_dir = sec_va > 0 and sec_size >= 8
+
+    tls_rva = 0
+    if (num_rvas == 0 or num_rvas > 9) and opt_size >= (dd_base - opt_offset) + 80:
+        tls_va, tls_sz = struct.unpack_from("<II", data, dd_base + 72)
+        if tls_va > 0 and tls_sz > 0:
+            tls_rva = tls_va
 
     sections_offset = opt_offset + opt_size
     max_entropy = 0.0
@@ -104,6 +256,12 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
         )
 
     raw_ranges: list[tuple[int, int]] = []
+    section_layout: list[tuple[str, int, int, int, int, int]] = []
+    rwx_sections: list[str] = []
+    virtual_expansion_sections: list[str] = []
+    suspicious_section_names: list[str] = []
+    entry_point_section: Optional[str] = None
+
     for idx in range(section_count):
         entry_off = sections_offset + idx * 40
         if entry_off + 40 > len(data):
@@ -120,7 +278,8 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
         sec_name = raw_name.decode("ascii", errors="replace")
         names.append(sec_name)
 
-        size_raw, ptr_raw = struct.unpack_from("<II", data, entry_off + 16)
+        vsize, vaddr, size_raw, ptr_raw = struct.unpack_from("<IIII", data, entry_off + 8)
+        chars = struct.unpack_from("<I", data, entry_off + 36)[0]
         if size_raw > 0x7FFF0000 or ptr_raw > 0x7FFF0000:
             return PEInfo(
                 valid=False,
@@ -150,6 +309,34 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
             if ent > max_entropy:
                 max_entropy = ent
 
+        section_layout.append((sec_name, vaddr, vsize, ptr_raw, size_raw, chars))
+        if (chars & _IMAGE_SCN_MEM_WRITE) and (chars & _IMAGE_SCN_MEM_EXECUTE):
+            rwx_sections.append(sec_name or f"sec_{idx}")
+        if (size_raw == 0 and vsize > 65536) or (size_raw > 0 and vsize > max(size_raw * 6, 262144)):
+            virtual_expansion_sections.append(sec_name or f"sec_{idx}")
+        low_sec = sec_name.lower().strip()
+        if low_sec and any(low_sec.startswith(p) for p in PACKER_SECTION_PREFIXES):
+            suspicious_section_names.append(sec_name)
+        if entry_rva and vaddr <= entry_rva < vaddr + max(vsize, size_raw, 1):
+            entry_point_section = sec_name
+
+    imported_dlls: list[str] = []
+    imported_apis: list[str] = []
+    if import_rva > 0:
+        imported_dlls, imported_apis = _parse_imports(
+            data, import_rva, is_64bit, section_layout, size_of_headers
+        )
+
+    has_tls_callbacks = False
+    if tls_rva > 0:
+        tls_off = _rva_to_offset(tls_rva, section_layout, size_of_headers)
+        cb_field_offset = 24 if is_64bit else 12
+        cb_fmt = "<Q" if is_64bit else "<I"
+        cb_size = 8 if is_64bit else 4
+        if tls_off is not None and tls_off + cb_field_offset + cb_size <= len(data):
+            cb_va = struct.unpack_from(cb_fmt, data, tls_off + cb_field_offset)[0]
+            has_tls_callbacks = cb_va != 0
+
     return PEInfo(
         valid=True,
         machine=machine,
@@ -158,17 +345,25 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
         has_security_directory=has_sec_dir,
         section_names=names,
         max_section_entropy=round(max_entropy, 2),
+        entry_point_rva=entry_rva,
+        entry_point_section=entry_point_section,
+        rwx_sections=rwx_sections,
+        virtual_expansion_sections=virtual_expansion_sections,
+        imported_dlls=imported_dlls,
+        imported_apis=imported_apis,
+        has_tls_callbacks=has_tls_callbacks,
+        suspicious_section_names=suspicious_section_names,
     )
 
 
 class PEStaticAnalyzer(BaseDetector):
     """
-    Inspects Windows PE structure, section entropy, Authenticode signature presence, and API symbols.
-    Characteristics are emitted strictly as contextual static evidence.
+    Inspects Windows PE structure, section permissions/entropy, true IAT imports,
+    TLS callbacks, Authenticode signature presence, and packer anomalies.
     """
 
     name = "pe_static_analyzer"
-    version = "1.1.0"
+    version = "1.2.0"
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
         if context.file_type not in ("pe_executable", "mz_binary") and not (
@@ -208,6 +403,58 @@ class PEStaticAnalyzer(BaseDetector):
                 )
             )
 
+        if info.rwx_sections:
+            evidence.append(
+                DetectionEvidence(
+                    engine=self.name,
+                    engine_version=self.version,
+                    identifier="pe_rwx_section",
+                    category="pe_structure",
+                    strength=EvidenceStrength.WEAK_CONTEXT,
+                    description=(
+                        "PE contains writable+executable (RWX) section(s): "
+                        + ", ".join(info.rwx_sections[:4])
+                    ),
+                    file_hash=context.sha256,
+                    metadata={"rwx_sections": info.rwx_sections},
+                )
+            )
+
+        if info.suspicious_section_names or info.virtual_expansion_sections:
+            detail_parts = []
+            if info.suspicious_section_names:
+                detail_parts.append("packer sections=" + ",".join(info.suspicious_section_names))
+            if info.virtual_expansion_sections:
+                detail_parts.append("virtual expansion=" + ",".join(info.virtual_expansion_sections))
+            evidence.append(
+                DetectionEvidence(
+                    engine=self.name,
+                    engine_version=self.version,
+                    identifier="pe_packer_layout",
+                    category="pe_packer",
+                    strength=EvidenceStrength.WEAK_CONTEXT,
+                    description=f"PE section layout suggests packing ({'; '.join(detail_parts)}).",
+                    file_hash=context.sha256,
+                    metadata={
+                        "packer_sections": info.suspicious_section_names,
+                        "virtual_expansion": info.virtual_expansion_sections,
+                    },
+                )
+            )
+
+        if info.has_tls_callbacks:
+            evidence.append(
+                DetectionEvidence(
+                    engine=self.name,
+                    engine_version=self.version,
+                    identifier="pe_tls_callbacks",
+                    category="pe_structure",
+                    strength=EvidenceStrength.WEAK_CONTEXT,
+                    description="PE defines TLS callbacks executed before entry point.",
+                    file_hash=context.sha256,
+                )
+            )
+
         if info.max_section_entropy >= 7.3:
             evidence.append(
                 DetectionEvidence(
@@ -225,13 +472,25 @@ class PEStaticAnalyzer(BaseDetector):
                 )
             )
 
-        matched_apis = [
+        iat_high_risk = [api for api in info.imported_apis if api in HIGH_RISK_INJECTION_APIS]
+        raw_matched = [
             api.decode("ascii") for api in SUSPICIOUS_API_IMPORTS if api in data
         ]
-        if len(matched_apis) >= 3:
+        combined_apis = list(dict.fromkeys([*iat_high_risk, *raw_matched]))
+
+        anomaly_signals = sum(
+            [
+                bool(info.rwx_sections),
+                bool(info.suspicious_section_names or info.virtual_expansion_sections),
+                bool(info.has_tls_callbacks),
+                info.max_section_entropy >= 7.3,
+            ]
+        )
+
+        if len(iat_high_risk) >= 3 or (len(combined_apis) >= 3 and anomaly_signals >= 1):
             strength = (
                 EvidenceStrength.MODERATE
-                if (not info.has_security_directory and info.max_section_entropy >= 7.3)
+                if (not info.has_security_directory and (len(iat_high_risk) >= 3 or anomaly_signals >= 1))
                 else EvidenceStrength.WEAK_CONTEXT
             )
             evidence.append(
@@ -241,9 +500,35 @@ class PEStaticAnalyzer(BaseDetector):
                     identifier="pe_injection_api_cluster",
                     category="pe_imports",
                     strength=strength,
-                    description=f"PE references multiple memory/thread APIs: {', '.join(matched_apis[:4])}",
+                    description=(
+                        f"PE imports/references process manipulation APIs: {', '.join(combined_apis[:5])}"
+                    ),
                     file_hash=context.sha256,
-                    metadata={"apis": matched_apis},
+                    metadata={
+                        "apis": combined_apis,
+                        "iat_dlls": info.imported_dlls[:16],
+                        "iat_high_risk": iat_high_risk,
+                    },
+                )
+            )
+        elif not info.has_security_directory and anomaly_signals >= 3:
+            evidence.append(
+                DetectionEvidence(
+                    engine=self.name,
+                    engine_version=self.version,
+                    identifier="pe_packed_anomalous_cluster",
+                    category="pe_packer",
+                    strength=EvidenceStrength.MODERATE,
+                    description=(
+                        "Unsigned PE combines multiple loader evasion traits "
+                        "(RWX/packer sections, high entropy, and TLS/layout anomalies)."
+                    ),
+                    file_hash=context.sha256,
+                    metadata={
+                        "rwx_sections": info.rwx_sections,
+                        "max_entropy": info.max_section_entropy,
+                        "tls": info.has_tls_callbacks,
+                    },
                 )
             )
 

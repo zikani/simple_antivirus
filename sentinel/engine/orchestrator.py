@@ -275,9 +275,10 @@ class ScanOrchestrator:
         archive_reason = ""
         archive_partial = False
 
-        if request.scan_archives and file_type == "zip_archive":
-            arc_outcome = self.archive_scanner.scan_zip(
+        if request.scan_archives and file_type in ("zip_archive", "7z_archive", "rar_archive"):
+            arc_outcome = self.archive_scanner.scan_archive(
                 item.path,
+                file_type,
                 lambda p: self._inspect_archive_member(p, request),
                 max_depth=request.max_archive_depth,
                 max_expanded_bytes=request.max_archive_expanded_bytes,
@@ -286,21 +287,22 @@ class ScanOrchestrator:
                 timeout_seconds=request.archive_timeout_seconds,
                 cancellation_token=token,
             )
-            evidence.extend(arc_outcome.evidence)
-            if arc_outcome.member_errors:
-                detector_errors.extend(arc_outcome.member_errors)
-            archive_partial = bool(arc_outcome.partial_scan or arc_outcome.skipped_entries > 0)
-            non_clean_archive_outcome = ArchiveScanner.map_non_clean_outcome(arc_outcome)
-            if arc_outcome.corrupt_error:
-                archive_reason = arc_outcome.corrupt_error
-            elif arc_outcome.member_errors:
-                archive_reason = "; ".join(arc_outcome.member_errors)
-            elif arc_outcome.unsupported_reason:
-                archive_reason = arc_outcome.unsupported_reason
-            elif arc_outcome.limit_exceeded:
-                archive_reason = arc_outcome.limit_exceeded
-            elif arc_outcome.uninspected_reasons:
-                archive_reason = "; ".join(arc_outcome.uninspected_reasons)
+            if arc_outcome is not None:
+                evidence.extend(arc_outcome.evidence)
+                if arc_outcome.member_errors:
+                    detector_errors.extend(arc_outcome.member_errors)
+                archive_partial = bool(arc_outcome.partial_scan or arc_outcome.skipped_entries > 0)
+                non_clean_archive_outcome = ArchiveScanner.map_non_clean_outcome(arc_outcome)
+                if arc_outcome.corrupt_error:
+                    archive_reason = arc_outcome.corrupt_error
+                elif arc_outcome.member_errors:
+                    archive_reason = "; ".join(arc_outcome.member_errors)
+                elif arc_outcome.unsupported_reason:
+                    archive_reason = arc_outcome.unsupported_reason
+                elif arc_outcome.limit_exceeded:
+                    archive_reason = arc_outcome.limit_exceeded
+                elif arc_outcome.uninspected_reasons:
+                    archive_reason = "; ".join(arc_outcome.uninspected_reasons)
 
         # Revalidate file identity and detector hash consistency after detectors finish
         identity_verified = snap.identity_verified

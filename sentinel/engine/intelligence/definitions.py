@@ -14,6 +14,7 @@ from typing import Any, Optional
 from sentinel.engine.errors import DefinitionError, ValidationError
 from sentinel.engine.intelligence.validator import (
     parse_version,
+    parse_yara_metadata,
     validate_definition_entry,
     validate_sha256,
     validate_yara_rule,
@@ -42,6 +43,7 @@ class YaraRuleDefinition:
     review_status: str
     severity: str
     enabled: bool = True
+    family: str = "generic"
 
 
 class DefinitionStore:
@@ -96,7 +98,8 @@ class DefinitionStore:
                     review_status TEXT NOT NULL DEFAULT 'verified',
                     severity TEXT NOT NULL DEFAULT 'suspicious',
                     enabled INTEGER NOT NULL DEFAULT 1,
-                    added_at TEXT NOT NULL
+                    added_at TEXT NOT NULL,
+                    family TEXT NOT NULL DEFAULT 'generic'
                 );
                 CREATE TABLE IF NOT EXISTS contextual_indicators (
                     kind TEXT NOT NULL,
@@ -115,6 +118,14 @@ class DefinitionStore:
                 );
                 """
             )
+            yara_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(yara_definitions)").fetchall()
+            }
+            if "family" not in yara_cols:
+                conn.execute(
+                    "ALTER TABLE yara_definitions ADD COLUMN family TEXT NOT NULL DEFAULT 'generic'"
+                )
             conn.commit()
 
     def clear_caches(self) -> None:
@@ -293,16 +304,19 @@ class DefinitionStore:
         review_status: str = "verified",
         severity: str = "suspicious",
         enabled: bool = True,
+        family: Optional[str] = None,
     ) -> YaraRuleDefinition:
         validate_yara_rule(rule_name, rule_content)
+        parsed_meta = parse_yara_metadata(rule_content)
+        resolved_family = (family or parsed_meta.get("family") or rule_name).strip() or "generic"
         now = datetime.now(timezone.utc).isoformat()
         is_enabled = enabled and review_status != "disabled"
         with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 """
                 INSERT INTO yara_definitions
-                (rule_name, rule_content, source, rationale, version, review_status, severity, enabled, added_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (rule_name, rule_content, source, rationale, version, review_status, severity, enabled, added_at, family)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(rule_name) DO UPDATE SET
                     rule_content = excluded.rule_content,
                     source = excluded.source,
@@ -310,7 +324,8 @@ class DefinitionStore:
                     version = excluded.version,
                     review_status = excluded.review_status,
                     severity = excluded.severity,
-                    enabled = excluded.enabled
+                    enabled = excluded.enabled,
+                    family = excluded.family
                 """,
                 (
                     rule_name,
@@ -322,6 +337,7 @@ class DefinitionStore:
                     severity,
                     1 if is_enabled else 0,
                     now,
+                    resolved_family,
                 ),
             )
             conn.commit()
@@ -334,11 +350,12 @@ class DefinitionStore:
             review_status=review_status,
             severity=severity,
             enabled=is_enabled,
+            family=resolved_family,
         )
 
     def get_yara_rules(self, only_enabled: bool = True) -> list[YaraRuleDefinition]:
         query = (
-            "SELECT rule_name, rule_content, source, rationale, version, review_status, severity, enabled "
+            "SELECT rule_name, rule_content, source, rationale, version, review_status, severity, enabled, family "
             "FROM yara_definitions"
         )
         if only_enabled:
@@ -355,6 +372,7 @@ class DefinitionStore:
                 review_status=r["review_status"],
                 severity=r["severity"],
                 enabled=bool(r["enabled"]),
+                family=str(r["family"] or "generic"),
             )
             for r in rows
         ]
@@ -388,31 +406,23 @@ class DefinitionStore:
             for entry in data.get("verified_definitions", [])
         ]
 
-        parsed_yara: list[tuple[str, str, str, str, str, str, str, int]] = []
+        parsed_yara: list[tuple[str, str, str, str, str, str, str, int, str]] = []
         for idx, rule_content in enumerate(data.get("yara_rules", [])):
             rule_text = str(rule_content)
             rule_name = f"builtin_rule_{idx}"
-            severity = "suspicious"
-            source = "Sentinel Builtin"
-            rationale = f"Validated builtin rule {rule_name}"
+            meta = parse_yara_metadata(rule_text)
             for line in rule_text.splitlines():
                 stripped = line.strip()
                 if stripped.startswith("rule "):
                     rule_name = stripped.split()[1].rstrip("{").strip()
-                    rationale = f"Validated builtin rule {rule_name}"
-                elif stripped.startswith("severity ="):
-                    val = stripped.split("=", 1)[1].strip().strip('"').strip("'").lower()
-                    if val in ("test_artifact", "malicious", "suspicious"):
-                        severity = val
-                elif stripped.startswith("source ="):
-                    val = stripped.split("=", 1)[1].strip().strip('"').strip("'")
-                    if val:
-                        source = val
-                elif stripped.startswith("rationale ="):
-                    val = stripped.split("=", 1)[1].strip().strip('"').strip("'")
-                    if val:
-                        rationale = val
-            validate_yara_rule(rule_name, rule_text)
+                    break
+            severity = meta.get("severity", "suspicious").lower()
+            if severity not in ("test_artifact", "malicious", "high", "suspicious"):
+                severity = "suspicious"
+            source = meta.get("source") or "Sentinel Builtin"
+            rationale = meta.get("rationale") or f"Validated builtin rule {rule_name}"
+            family = meta.get("family") or rule_name
+            validate_yara_rule(rule_name, rule_text, require_provenance=bool(meta.get("source") and meta.get("rationale")))
             if "eicar" in rule_name.lower():
                 severity = "test_artifact"
             parsed_yara.append(
@@ -425,6 +435,7 @@ class DefinitionStore:
                     "verified",
                     severity,
                     1,
+                    family,
                 )
             )
 
@@ -471,8 +482,8 @@ class DefinitionStore:
                     conn.execute(
                         """
                         INSERT INTO yara_definitions
-                        (rule_name, rule_content, source, rationale, version, review_status, severity, enabled, added_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (rule_name, rule_content, source, rationale, version, review_status, severity, enabled, family, added_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(rule_name) DO UPDATE SET
                             rule_content = excluded.rule_content,
                             source = excluded.source,
@@ -480,7 +491,8 @@ class DefinitionStore:
                             version = excluded.version,
                             review_status = excluded.review_status,
                             severity = excluded.severity,
-                            enabled = excluded.enabled
+                            enabled = excluded.enabled,
+                            family = excluded.family
                         """,
                         (*y, now),
                     )

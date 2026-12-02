@@ -9,6 +9,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from sentinel.engine.config import EngineConfig
 from sentinel.engine.detection.base import Detector
+from sentinel.engine.detection.document_analyzer import DocumentStaticAnalyzer
+from sentinel.engine.detection.elf_analyzer import ELFStaticAnalyzer
 from sentinel.engine.detection.hash_engine import HashDetector
 from sentinel.engine.detection.heuristic_engine import HeuristicDetector
 from sentinel.engine.detection.script_analyzer import ScriptStaticAnalyzer
@@ -63,6 +65,8 @@ class SentinelEngine:
                 SignatureIndicatorDetector(self.definition_store),
                 HeuristicDetector(self.definition_store),
                 PEStaticAnalyzer(),
+                ELFStaticAnalyzer(),
+                DocumentStaticAnalyzer(),
                 ScriptStaticAnalyzer(),
             ]
 
@@ -241,6 +245,27 @@ class SentinelEngine:
         if report.repaired_components and "definitions_store" in report.repaired_components:
             self.reload_definitions()
         return report
+
+    def create_behavioral_monitor(
+        self,
+        *,
+        watched_startup_dirs: Optional[list[Path]] = None,
+        poll_interval_seconds: float = 3.0,
+    ):
+        """Construct a standalone BehavioralMonitorEngine seeded with definition network ports."""
+        from sentinel.engine.behavioral.engine import BehavioralMonitorEngine
+
+        ports: list[int] = []
+        for raw_port in self.definition_store.get_indicators("suspicious_network_ports"):
+            try:
+                ports.append(int(raw_port))
+            except ValueError:
+                continue
+        return BehavioralMonitorEngine(
+            suspicious_ports=ports or None,
+            watched_startup_dirs=watched_startup_dirs,
+            poll_interval_seconds=poll_interval_seconds,
+        )
 
 
 __all__ = [

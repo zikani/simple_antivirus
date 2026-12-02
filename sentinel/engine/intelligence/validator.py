@@ -16,6 +16,8 @@ from sentinel.engine.errors import ValidationError
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SEMVER_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
+_META_ASSIGN_RE = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"\s*$')
+_SHORT_LITERAL_RE = re.compile(r'^\s*\$[A-Za-z0-9_]*\s*=\s*"([^"]{1,3})"\s*(?:nocase|ascii|wide|\s)*$')
 
 # Known trivial / empty digests that must never be shipped as malware indicators
 DISALLOWED_TRIVIAL_SHA256 = frozenset(
@@ -26,6 +28,27 @@ DISALLOWED_TRIVIAL_SHA256 = frozenset(
         "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",  # "test"
     }
 )
+
+
+def parse_yara_metadata(rule_content: str) -> dict[str, str]:
+    """Extract normalized key/value string pairs from a YARA rule's meta section."""
+    meta: dict[str, str] = {}
+    in_meta = False
+    for line in rule_content.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        if stripped.startswith("meta:"):
+            in_meta = True
+            continue
+        if stripped.startswith(("strings:", "condition:")):
+            in_meta = False
+            continue
+        if in_meta:
+            m = _META_ASSIGN_RE.match(stripped)
+            if m:
+                meta[m.group(1).strip().lower()] = m.group(2).strip()
+    return meta
 
 
 def validate_sha256(hash_value: str) -> str:
@@ -40,12 +63,33 @@ def validate_sha256(hash_value: str) -> str:
     return normalized
 
 
-def validate_yara_rule(rule_name: str, rule_content: str) -> None:
-    """Validate YARA rule syntax by compiling it in isolation."""
+def validate_yara_rule(
+    rule_name: str,
+    rule_content: str,
+    *,
+    require_provenance: bool = False,
+) -> None:
+    """Validate YARA rule syntax, optional provenance metadata, and broad-pattern safety."""
     if not isinstance(rule_name, str) or not rule_name.strip():
         raise ValidationError("YARA rule name must be a non-empty string.")
     if not isinstance(rule_content, str) or not rule_content.strip():
         raise ValidationError(f"YARA rule {rule_name!r} content cannot be empty.")
+
+    if require_provenance:
+        meta = parse_yara_metadata(rule_content)
+        if not meta.get("source"):
+            raise ValidationError(f"YARA rule {rule_name!r} is missing provenance 'source'.")
+        if not meta.get("rationale"):
+            raise ValidationError(f"YARA rule {rule_name!r} is missing provenance 'rationale'.")
+        severity = meta.get("severity", "suspicious").lower()
+        if severity not in ("test_artifact", "malicious", "high", "suspicious"):
+            raise ValidationError(f"YARA rule {rule_name!r} has unsupported severity {severity!r}.")
+        for line in rule_content.splitlines():
+            if _SHORT_LITERAL_RE.match(line):
+                raise ValidationError(
+                    f"YARA rule {rule_name!r} uses an overly short (<4 byte) string literal."
+                )
+
     if YARA_AVAILABLE and yara is not None:
         try:
             yara.compile(sources={rule_name: rule_content})
@@ -67,7 +111,7 @@ def parse_version(version_str: str) -> tuple[int, int, int]:
 
 
 def validate_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
-    """Validate a single SHA-256 definition entry with provenance fields."""
+    """Validate a single SHA-256 definition entry with provenance & family fields."""
     if not isinstance(entry, dict):
         raise ValidationError("Definition entry must be a JSON object.")
 
@@ -79,11 +123,15 @@ def validate_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
     version = str(entry.get("version", "1.0.0")).strip()
     added_at = str(entry.get("added_at", "")).strip()
     review_status = str(entry.get("review_status", "verified")).strip().lower()
+    confidence = str(entry.get("confidence", "high")).strip().lower()
+    reference = str(entry.get("reference", "")).strip()
 
     if not source:
         raise ValidationError(f"Definition {sha256[:12]} is missing provenance 'source'.")
     if review_status not in ("verified", "experimental", "disabled"):
         raise ValidationError(f"Invalid review_status {review_status!r} for {sha256[:12]}.")
+    if confidence not in ("high", "medium", "low"):
+        raise ValidationError(f"Invalid confidence {confidence!r} for {sha256[:12]}.")
 
     parse_version(version)
     return {
@@ -95,4 +143,6 @@ def validate_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
         "version": version,
         "added_at": added_at,
         "review_status": review_status,
+        "confidence": confidence,
+        "reference": reference,
     }

@@ -1,0 +1,203 @@
+"""Tests for bounded 7z and RAR4/RAR5 archive scanning, traversal rejection, and limits."""
+
+from __future__ import annotations
+
+import lzma
+import struct
+import zlib
+from pathlib import Path
+
+from sentinel.engine.api import SentinelEngine
+from sentinel.engine.models import FileOutcome
+from sentinel.engine.scanning.archive_scanner import ArchiveScanner
+
+EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+
+
+def _encode_7z_uint64(val: int) -> bytes:
+    if val < 0x80:
+        return bytes([val])
+    return bytes([0xFF]) + struct.pack("<Q", val)
+
+
+def _build_minimal_7z(member_name: str, payload: bytes, *, use_lzma2: bool = True) -> bytes:
+    """Construct a spec-compliant single-file 7z archive using Copy or LZMA2."""
+    if use_lzma2:
+        dict_prop = bytes([12])  # 4096-byte dictionary prop encoding
+        packed_stream = lzma.compress(
+            payload,
+            format=lzma.FORMAT_RAW,
+            filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 4096}],
+        )
+        codec_id = b"\x21"
+        coder_byte = 0x20 | len(codec_id)
+        coder_desc = bytes([coder_byte]) + codec_id + _encode_7z_uint64(len(dict_prop)) + dict_prop
+    else:
+        packed_stream = payload
+        codec_id = b"\x00"
+        coder_byte = len(codec_id)
+        coder_desc = bytes([coder_byte]) + codec_id
+
+    # Build raw kHeader
+    pack_info = (
+        b"\x06"
+        + _encode_7z_uint64(0)  # pack_pos = 0
+        + _encode_7z_uint64(1)  # num_pack = 1
+        + b"\x09"
+        + _encode_7z_uint64(len(packed_stream))
+        + b"\x00"
+    )
+    unpack_info = (
+        b"\x07\x0b"
+        + _encode_7z_uint64(1)  # num_folders = 1
+        + b"\x00"  # external = 0
+        + _encode_7z_uint64(1)  # num_coders = 1
+        + coder_desc
+        + b"\x0c"
+        + _encode_7z_uint64(len(payload))
+        + b"\x00"
+    )
+    main_streams = b"\x04" + pack_info + unpack_info + b"\x00"
+
+    utf16_names = member_name.encode("utf-16-le") + b"\x00\x00"
+    kname_prop = b"\x00" + utf16_names  # external=0 + UTF-16LE name
+    files_info = (
+        b"\x05"
+        + _encode_7z_uint64(1)
+        + b"\x11"
+        + _encode_7z_uint64(len(kname_prop))
+        + kname_prop
+        + b"\x00"
+    )
+    next_header = b"\x01" + main_streams + files_info + b"\x00"
+    next_header_offset = len(packed_stream)
+    next_header_crc = zlib.crc32(next_header) & 0xFFFFFFFF
+
+    start_hdr_body = struct.pack("<QQI", next_header_offset, len(next_header), next_header_crc)
+    start_hdr_crc = zlib.crc32(start_hdr_body) & 0xFFFFFFFF
+    sig_hdr = b"7z\xbc\xaf\x27\x1c" + b"\x00\x04" + struct.pack("<I", start_hdr_crc) + start_hdr_body
+    return sig_hdr + packed_stream + next_header
+
+
+def _build_rar4(member_name: str, payload: bytes, *, method: int = 0x30, flags: int = 0x8000) -> bytes:
+    """Construct a minimal valid RAR4 archive with one stored (0x30) or compressed entry."""
+    magic = b"Rar!\x1a\x07\x00"
+    # MAIN_HEAD (13 bytes)
+    main_hdr = struct.pack("<HBHHHI", 0, 0x73, 0, 13, 0, 0)[:13]
+    name_bytes = member_name.encode("utf-8")
+    file_hdr_body = (
+        struct.pack(
+            "<IIBIIBBHI",
+            len(payload),
+            len(payload),
+            2,
+            zlib.crc32(payload) & 0xFFFFFFFF,
+            0,
+            29,
+            method,
+            len(name_bytes),
+            0x20,
+        )
+        + name_bytes
+    )
+    head_size = 7 + len(file_hdr_body)
+    file_hdr = struct.pack("<HBHH", 0, 0x74, flags | 0x8000, head_size) + file_hdr_body
+    end_hdr = struct.pack("<HBHH", 0, 0x7B, 0x4000, 7)
+    return magic + main_hdr + file_hdr + payload + end_hdr
+
+
+def _encode_vint(v: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+
+def _build_rar5(member_name: str, payload: bytes, *, method: int = 0) -> bytes:
+    """Construct a minimal valid RAR5 archive with stored or compressed entry."""
+    magic = b"Rar!\x1a\x07\x01\x00"
+    # MAIN header (type=1, flags=0)
+    main_body = _encode_vint(1) + _encode_vint(0) + _encode_vint(0)
+    main_blk = struct.pack("<I", 0) + _encode_vint(len(main_body)) + main_body
+
+    name_bytes = member_name.encode("utf-8")
+    # comp_info: method shifted by 7
+    comp_info = (method & 0x07) << 7
+    file_body = (
+        _encode_vint(2)  # HEAD_FILE
+        + _encode_vint(0x0002)  # data present flag
+        + _encode_vint(len(payload))  # data_size
+        + _encode_vint(0)  # file_flags
+        + _encode_vint(len(payload))  # unpacked_size
+        + _encode_vint(0x20)  # attrs
+        + _encode_vint(comp_info)
+        + _encode_vint(0)  # host_os
+        + _encode_vint(len(name_bytes))
+        + name_bytes
+    )
+    file_blk = struct.pack("<I", 0) + _encode_vint(len(file_body)) + file_body + payload
+    end_body = _encode_vint(5) + _encode_vint(0)
+    end_blk = struct.pack("<I", 0) + _encode_vint(len(end_body)) + end_body
+    return magic + main_blk + file_blk + end_blk
+
+
+def test_7z_lzma2_archive_detects_eicar_end_to_end(tmp_path: Path):
+    arc = tmp_path / "payload.7z"
+    arc.write_bytes(_build_minimal_7z("nested/eicar.com", EICAR, use_lzma2=True))
+
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+    res = engine.scan_file(arc, use_cache=False)
+    assert res.status == FileOutcome.TEST_ARTIFACT
+    assert any(e.metadata.get("archive_member") == "nested/eicar.com" for e in res.evidence)
+
+
+def test_7z_rejects_path_traversal_and_enforces_size_limit(tmp_path: Path):
+    scanner = ArchiveScanner()
+
+    trav = tmp_path / "trav.7z"
+    trav.write_bytes(_build_minimal_7z("../../evil.txt", b"safe-payload", use_lzma2=False))
+    out = scanner.scan_7z(trav, lambda _p: [])
+    assert out.partial_scan is True
+    assert any(e.identifier == "archive_path_traversal" for e in out.evidence)
+    assert ArchiveScanner.map_non_clean_outcome(out) == FileOutcome.UNSUPPORTED
+
+    big = tmp_path / "big.7z"
+    big.write_bytes(_build_minimal_7z("bomb.bin", b"A" * 4096, use_lzma2=True))
+    bomb_out = scanner.scan_7z(big, lambda _p: [], max_expanded_bytes=1024, max_compression_ratio=2.0)
+    assert bomb_out.limit_exceeded is not None
+    assert ArchiveScanner.map_non_clean_outcome(bomb_out) == FileOutcome.UNSUPPORTED
+
+
+def test_rar4_and_rar5_stored_detection_and_compressed_unsupported(tmp_path: Path):
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+
+    rar4_eicar = tmp_path / "stored4.rar"
+    rar4_eicar.write_bytes(_build_rar4("doc/eicar.txt", EICAR, method=0x30))
+    res4 = engine.scan_file(rar4_eicar, use_cache=False)
+    assert res4.status == FileOutcome.TEST_ARTIFACT
+
+    rar5_eicar = tmp_path / "stored5.rar"
+    rar5_eicar.write_bytes(_build_rar5("doc/eicar5.txt", EICAR, method=0))
+    res5 = engine.scan_file(rar5_eicar, use_cache=False)
+    assert res5.status == FileOutcome.TEST_ARTIFACT
+
+    # Proprietary compressed RAR must report UNSUPPORTED truthfully (not silently CLEAN)
+    rar5_comp = tmp_path / "compressed5.rar"
+    rar5_comp.write_bytes(_build_rar5("doc/secret.exe", b"COMPRESSED_PROPRIETARY_STREAM", method=3))
+    res_comp = engine.scan_file(rar5_comp, use_cache=False)
+    assert res_comp.status == FileOutcome.UNSUPPORTED
+    assert res_comp.inspection_complete is False
+
+    # RAR path traversal rejected safely
+    scanner = ArchiveScanner()
+    rar_trav = tmp_path / "trav.rar"
+    rar_trav.write_bytes(_build_rar4("../escape.exe", b"hello", method=0x30))
+    trav_out = scanner.scan_rar(rar_trav, lambda _p: [])
+    assert trav_out.partial_scan is True
+    assert any(e.identifier == "archive_path_traversal" for e in trav_out.evidence)

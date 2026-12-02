@@ -28,6 +28,12 @@ from sentinel.core.settings import SettingsStore
 from sentinel.core.signature_db import SignatureDatabase
 from sentinel.core.signatures import SignatureChecker
 from sentinel.engine.api import SentinelEngine
+from sentinel.engine.behavioral import (
+    BehavioralAlert,
+    BehavioralMonitorEngine,
+    BehaviorSeverity,
+    FileActivityEvent,
+)
 from sentinel.engine.models import FileOutcome, Verdict
 from sentinel.engine.scanning.traversal import is_path_excluded, normalize_path
 from sentinel.engine.verdict import VerdictPolicy
@@ -310,6 +316,7 @@ class RealTimeProtection(QObject):
         watchdog_interval: float = 1.0,
         startup_reconcile: bool = True,
         recovery_db_path: Optional[Path] = None,
+        behavioral_monitoring: bool = True,
     ):
         super().__init__()
         self.settings = settings or SettingsStore()
@@ -319,6 +326,9 @@ class RealTimeProtection(QObject):
         self.signature_db = SignatureDatabase()
         self.signature_checker = SignatureChecker(self.signature_db)
         self._engine = SentinelEngine.default()
+        self._behavioral_enabled = bool(behavioral_monitoring)
+        self.behavioral_monitor: BehavioralMonitorEngine = self._engine.create_behavioral_monitor()
+        self.behavioral_monitor._on_alert = self._on_behavioral_alert
 
         default_rec_db = app_data_dir() / "realtime_recovery.db"
         self._recovery_store = PersistentRecoveryStore(recovery_db_path or default_rec_db)
@@ -361,6 +371,19 @@ class RealTimeProtection(QObject):
         self._monitoring_errors = 0
         self._last_error: Optional[str] = None
         self._restarts_attempted = 0
+
+    def _on_behavioral_alert(self, alert: BehavioralAlert) -> None:
+        """Surface high/critical behavioral alerts through standard protection event pipeline."""
+        if alert.severity in (BehaviorSeverity.HIGH, BehaviorSeverity.CRITICAL):
+            threat = ThreatItem(
+                path=alert.target or alert.process_name or alert.rule_id,
+                threat_type=ThreatType.HEURISTIC,
+                reason=f"[{alert.rule_id}] {alert.description}",
+                severity="high" if alert.severity == BehaviorSeverity.CRITICAL else "medium",
+            )
+            self.threat_detected.emit(threat)
+            if self.logger and self.logger.db:
+                self.logger.log_threat_found(threat.path, threat.threat_type.value)
 
     @property
     def recovery_generation(self) -> int:
@@ -644,6 +667,8 @@ class RealTimeProtection(QObject):
 
             self._enabled = True
             self._start_watchdog()
+            if self._behavioral_enabled:
+                self.behavioral_monitor.start()
             self._update_health()
 
             if self._startup_reconcile_enabled and self._watched_paths:
@@ -685,6 +710,8 @@ class RealTimeProtection(QObject):
             return True
 
         try:
+            if self._behavioral_enabled:
+                self.behavioral_monitor.stop()
             self._stop_watchdog()
             self._stop_worker()
             if self._startup_thread and self._startup_thread.is_alive():
@@ -810,6 +837,15 @@ class RealTimeProtection(QObject):
         """Fast lock-protected debounce & enqueue with persistent overflow recovery fallback."""
         if self._is_internal_sentinel_artifact(file_path):
             return
+
+        if self._behavioral_enabled:
+            op = "renamed" if event_type == "moved" else event_type
+            try:
+                self.behavioral_monitor.record_file_activity(
+                    FileActivityEvent(path=str(file_path), operation=op)
+                )
+            except Exception:
+                pass
 
         now = time.monotonic()
         with self._lock:
@@ -1267,6 +1303,8 @@ class RealTimeProtection(QObject):
             "monitoring_errors": self._monitoring_errors,
             "restarts_attempted": self._restarts_attempted,
             "tamper_issues": list(self._tamper_issues),
+            "behavioral_alerts": self.behavioral_monitor.summary().total_alerts,
+            "behavioral_active": self.behavioral_monitor.summary().monitoring_active,
             "last_error": self._last_error,
             "reasons": reasons,
         }
