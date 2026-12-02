@@ -100,6 +100,14 @@ class StatusPage(QWidget):
         self._refresh_log()
 
         self.main_window.logger.add_callback(self._on_log_added)
+        rt = getattr(self.main_window, "realtime", None)
+        if rt is not None and hasattr(rt, "health_changed"):
+            rt.health_changed.connect(
+                self._on_realtime_health_changed, Qt.ConnectionType.QueuedConnection
+            )
+
+    def _on_realtime_health_changed(self, _state: str) -> None:
+        self._update_protection_state()
 
     def _build_topbar(self):
         row = QHBoxLayout()
@@ -415,37 +423,92 @@ class StatusPage(QWidget):
         rt = getattr(self.main_window, "realtime", None)
         rt_health = rt.get_health() if rt is not None and hasattr(rt, "get_health") else {}
         rt_stats = rt.get_statistics() if rt is not None else {}
-        realtime_on = bool(rt_stats.get("enabled", False))
-        rt_errors = int(rt_stats.get("monitoring_errors", 0))
-        rt_dropped = int(rt_stats.get("dropped_events", 0))
+        realtime_on = bool(rt_health.get("enabled", rt_stats.get("enabled", False)))
+        rt_errors = int(rt_health.get("monitoring_errors", rt_stats.get("monitoring_errors", 0)))
+        rt_unrecovered = int(rt_health.get("unrecovered_drops", 0))
+        pending_jobs = int(rt_health.get("pending_recovery_jobs", 0))
+        failed_roots = dict(rt_health.get("failed_roots", {}) or {})
+        tamper_issues = list(rt_health.get("tamper_issues", []) or [])
+        startup_status = str(rt_health.get("startup_reconcile_status", "not_run"))
+        coverage_pct = int(round(float(rt_health.get("coverage_ratio", 1.0)) * 100.0))
         rt_state = str(rt_health.get("state", "active" if realtime_on else "stopped"))
-        degraded = rt_state in ("degraded", "error") or rt_errors > 0 or rt_dropped > 0
+
+        degraded = (
+            rt_state in ("degraded", "error")
+            or rt_errors > 0
+            or rt_unrecovered > 0
+            or pending_jobs > 0
+            or len(failed_roots) > 0
+            or len(tamper_issues) > 0
+            or startup_status in ("pending", "in_progress", "partial", "failed")
+        )
 
         if active == total and total > 0:
             if degraded:
+                details: list[str] = []
+                if failed_roots:
+                    details.append(f"{len(failed_roots)} failed root(s), {coverage_pct}% coverage")
+                if pending_jobs > 0 or rt_unrecovered > 0:
+                    details.append(f"{max(pending_jobs, rt_unrecovered)} recovery pending")
+                if startup_status in ("pending", "in_progress", "partial", "failed"):
+                    details.append(f"startup check {startup_status}")
+                if tamper_issues:
+                    details.append(f"{len(tamper_issues)} integrity alert(s)")
+                if rt_errors > 0 and not details:
+                    details.append(f"{rt_errors} monitor error(s)")
+                summary_txt = ", ".join(details) if details else "reduced coverage"
                 self.hero_eyebrow.setText(
-                    f"●  REAL-TIME {rt_state.upper()} ({rt_errors} errors, {rt_dropped} dropped)"
+                    f"●  REAL-TIME {rt_state.upper()} ({summary_txt})"
                 )
                 self.hero_eyebrow.setStyleSheet(f"color: {CORAL if rt_state == 'error' else AMBER};")
             else:
                 self.hero_eyebrow.setText(
-                    "●  REAL-TIME SHIELD ACTIVE" if realtime_on else "●  MODULES ACTIVE"
+                    f"●  REAL-TIME SHIELD ACTIVE ({coverage_pct}% coverage)"
+                    if realtime_on
+                    else "●  MODULES ACTIVE"
                 )
                 self.hero_eyebrow.setStyleSheet(f"color: {MINT};")
             self.hero_title.setText("Your device is protected" if not degraded else "Protection health degraded")
-            self.hero_desc.setText(
-                f"All {total} protection modules are enabled. Sentinel monitors local files "
-                "and scan targets without feature restrictions."
-                if not degraded
-                else "Real-time monitor reported degraded health or dropped events; automatic recovery is active."
-            )
+            if not degraded:
+                self.hero_desc.setText(
+                    f"All {total} protection modules are enabled. Sentinel monitors watched folders "
+                    f"({coverage_pct}% configured root coverage) with full integrity verification."
+                )
+            else:
+                self.hero_desc.setText(
+                    "Protection coverage or health is degraded: "
+                    + (
+                        f"failed roots: {', '.join(list(failed_roots.keys())[:3])}. "
+                        if failed_roots
+                        else ""
+                    )
+                    + (
+                        f"Integrity alerts: {', '.join(tamper_issues[:2])}. "
+                        if tamper_issues
+                        else ""
+                    )
+                    + (
+                        f"Startup reconciliation: {startup_status}. "
+                        if startup_status in ("pending", "in_progress", "partial", "failed")
+                        else ""
+                    )
+                    + (
+                        f"Pending directory recovery jobs: {pending_jobs}."
+                        if pending_jobs > 0
+                        else "Review health diagnostics before relying on real-time enforcement."
+                    )
+                )
             if not self.scanning:
                 ring_color = CORAL if rt_state == "error" else (AMBER if degraded else MINT)
                 self.ring.set_color(ring_color)
-                self.ring.set_progress(100.0)
+                self.ring.set_progress(100.0 if not failed_roots else float(coverage_pct))
                 self.ring.set_idle_pulse(True)
                 self.ring.status_lbl.setText("Degraded" if degraded else "Protected")
-                self.ring.sub_lbl.setText(f"{active}/{total} modules active")
+                self.ring.sub_lbl.setText(
+                    f"{active}/{total} modules · {coverage_pct}% coverage"
+                    if realtime_on or degraded
+                    else f"{active}/{total} modules active"
+                )
         elif active > 0:
             self.hero_eyebrow.setText("●  PARTIAL PROTECTION")
             self.hero_eyebrow.setStyleSheet(f"color: {AMBER};")

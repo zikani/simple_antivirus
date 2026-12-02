@@ -107,10 +107,95 @@ static void test_connect_context_validation_and_wraparound_stress(void) {
     TEST_CHECK(ring.metrics.overflow_drops == 0u);
 }
 
+static void test_pre_create_verdict_cache_enforcement_and_fail_open(void) {
+    SentinelMfRingBuffer ring;
+    SentinelMfVerdictCache cache;
+    SentinelMfPolicyConfigUpdate cfg;
+    SentinelMfVerdictUpdate upd;
+    const uint16_t path_upper[10] = { 'C', ':', '\\', 'E', 'V', 'I', 'L', '.', 'E', 'X' };
+    const uint16_t path_lower[10] = { 'c', ':', '\\', 'e', 'v', 'i', 'l', '.', 'e', 'x' };
+    uint64_t h_upper;
+    uint64_t h_lower;
+
+    sentinel_mf_ring_init(&ring);
+    sentinel_mf_verdict_cache_init(&cache);
+
+    h_upper = sentinel_mf_hash_utf16_ci(path_upper, 10u);
+    h_lower = sentinel_mf_hash_utf16_ci(path_lower, 10u);
+    TEST_CHECK(h_upper != 0u);
+    TEST_CHECK(h_upper == h_lower);
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.magic = SENTINEL_MF_POLICY_CFG_MAGIC;
+    cfg.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    cfg.policy_version = 2u;
+    cfg.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
+    cfg.decision_deadline_ms = 75u;
+    cfg.enforce_known_malicious_only = 1u;
+    TEST_CHECK(sentinel_mf_apply_policy_config(&ring, &cache, &cfg) == 1);
+
+    /* Reject policy rollback */
+    cfg.policy_version = 1u;
+    TEST_CHECK(sentinel_mf_apply_policy_config(&ring, &cache, &cfg) == 0);
+
+    memset(&upd, 0, sizeof(upd));
+    upd.magic = SENTINEL_MF_VERDICT_MAGIC;
+    upd.path_hash = h_upper;
+    upd.decision.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    upd.decision.policy_version = 2u;
+    upd.decision.volume_serial = 0x100u;
+    upd.decision.file_size_bytes = 68u;
+    upd.decision.mtime_ns = 9999u;
+    upd.decision.action = SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS;
+    upd.decision.expires_at_tick_ms = 5000u;
+    TEST_CHECK(sentinel_mf_verdict_cache_upsert(&cache, &upd) == 1);
+
+    /* ControlledEnforce denies matching cached known-malicious verdict within TTL */
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, h_lower, 1u, 0x100u, 68u, 9999u, 0u, 1u, 1000u)
+        == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS
+    );
+    TEST_CHECK(cache.pre_create_denies == 1u);
+
+    /* Identity mismatch fails open to AUDIT_LOG rather than blocking updated file */
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, h_lower, 1u, 0x100u, 128u, 9999u, 0u, 1u, 1000u)
+        == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+
+    /* Disconnected port fails open without deadlock */
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, h_lower, 0u, 0u, 0u, 0u, 0u, 0u, 1000u)
+        == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+
+    /* Reparse points never blocked in pre-create */
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, h_lower, 0u, 0u, 0u, 0u, 1u, 1u, 1000u)
+        == SENTINEL_MF_ACTION_ALLOW
+    );
+
+    /* AuditOnly downgrades cached deny -> AUDIT_LOG */
+    ring.metrics.active_mode = SENTINEL_MF_MODE_AUDIT_ONLY;
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, h_lower, 0u, 0u, 0u, 0u, 0u, 1u, 1000u)
+        == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+
+    /* Expired entry invalidates cleanly */
+    ring.metrics.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, h_lower, 0u, 0u, 0u, 0u, 0u, 1u, 6000u)
+        == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(cache.cache_expiries == 1u);
+}
+
 int main(void) {
     test_ring_buffer_bounds_and_overflow_accounting();
     test_deadline_timeout_and_audit_mode_fallback();
     test_connect_context_validation_and_wraparound_stress();
+    test_pre_create_verdict_cache_enforcement_and_fail_open();
     printf("All minifilter contract tests passed.\n");
     return 0;
 }

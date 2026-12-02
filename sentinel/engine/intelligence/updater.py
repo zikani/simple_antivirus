@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
-import shutil
-import socket
 import sqlite3
 import tempfile
 from contextlib import closing
@@ -14,9 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urljoin, urlparse
 
-import requests
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
@@ -28,48 +23,25 @@ from sentinel.engine.errors import (
 )
 from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.manifest import DefinitionManifest
+from sentinel.engine.intelligence.transport import (
+    DEFAULT_MAX_MANIFEST_BYTES,
+    DEFAULT_MAX_REDIRECT_HOPS,
+    HardenedUpdateTransport,
+    assert_public_ip,
+    default_dns_resolver,
+)
 from sentinel.engine.intelligence.validator import parse_version
 
-MAX_MANIFEST_BYTES = 10 * 1024 * 1024  # 10 MiB hard download cap
-MAX_REDIRECT_HOPS = 3
-_BLOCKED_HOSTNAMES = frozenset(
-    {
-        "localhost",
-        "localhost.localdomain",
-        "ip6-localhost",
-        "ip6-loopback",
-        "metadata.google.internal",
-        "metadata",
-    }
-)
-_BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".arpa", ".lan", ".home")
+MAX_MANIFEST_BYTES = DEFAULT_MAX_MANIFEST_BYTES
+MAX_REDIRECT_HOPS = DEFAULT_MAX_REDIRECT_HOPS
 
 
 def _assert_public_ip(ip_str: str, raw_host: str) -> None:
-    ip = ipaddress.ip_address(ip_str)
-    mapped = getattr(ip, "ipv4_mapped", None)
-    for candidate in (ip, mapped) if mapped is not None else (ip,):
-        if (
-            candidate.is_loopback
-            or candidate.is_private
-            or candidate.is_link_local
-            or candidate.is_multicast
-            or candidate.is_reserved
-            or candidate.is_unspecified
-            or not candidate.is_global
-        ):
-            raise UpdateError(
-                f"Blocked non-public destination IP ({candidate}) resolved for host {raw_host!r}"
-            )
+    assert_public_ip(ip_str, raw_host)
 
 
 def _default_dns_resolver(host: str, port: int) -> list[str]:
-    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    ips: list[str] = []
-    for _fam, _type, _proto, _canon, sockaddr in infos:
-        if sockaddr and sockaddr[0]:
-            ips.append(str(sockaddr[0]).split("%", 1)[0])
-    return ips
+    return default_dns_resolver(host, port)
 
 
 def load_ed25519_public_key(pem_path: Path) -> Ed25519PublicKey:
@@ -106,6 +78,7 @@ class DefinitionUpdater:
         hmac_secret: Optional[bytes] = None,
         backup_dir: Optional[Path] = None,
         dns_resolver: Optional[Callable[[str, int], list[str]]] = None,
+        transport: Optional[HardenedUpdateTransport] = None,
     ) -> None:
         self.store = store
         self.public_key = public_key
@@ -114,6 +87,10 @@ class DefinitionUpdater:
         self.backup_dir.mkdir(parents=True, exist_ok=True)
         self.lkg_path = self.backup_dir / "definitions.lkg.db"
         self._dns_resolver = dns_resolver or _default_dns_resolver
+        self._transport = transport or HardenedUpdateTransport(
+            dns_resolver=self._dns_resolver,
+            max_redirects=MAX_REDIRECT_HOPS,
+        )
 
     def _snapshot_database(self, source: Path, destination: Path) -> None:
         """Create a consistent SQLite snapshot and close both handles before returning."""
@@ -128,53 +105,7 @@ class DefinitionUpdater:
                 dst.commit()
 
     def validate_remote_url(self, url: str, *, strict_dns: bool = False) -> str:
-        raw = str(url or "").strip()
-        if not raw:
-            raise UpdateError("Definition update URL cannot be empty.")
-        parsed = urlparse(raw)
-        if parsed.scheme.lower() != "https":
-            raise UpdateError(f"Definition updates require HTTPS transport (got {parsed.scheme!r}).")
-        if parsed.username or parsed.password:
-            raise UpdateError("Definition update URL must not contain embedded credentials.")
-        try:
-            port = parsed.port
-        except ValueError as exc:
-            raise UpdateError(f"Invalid port in definition update URL: {exc}") from exc
-        if port not in (None, 443):
-            raise UpdateError(f"Definition updates require standard HTTPS port 443 (got {port}).")
-
-        host = (parsed.hostname or "").strip().lower().rstrip(".")
-        if not host:
-            raise UpdateError("Definition update URL must include a valid hostname.")
-        if host in _BLOCKED_HOSTNAMES or any(host.endswith(suf) for suf in _BLOCKED_HOST_SUFFIXES):
-            raise UpdateError(f"Blocked internal or loopback update host: {host!r}")
-
-        try:
-            _assert_public_ip(host, host)
-            return raw
-        except ValueError:
-            # Domain hostname rather than IP literal: resolve and verify every returned IP
-            pass
-
-        try:
-            resolved_ips = self._dns_resolver(host, port or 443)
-        except OSError as exc:
-            if strict_dns:
-                raise UpdateError(f"DNS resolution failed for update host {host!r}: {exc}") from exc
-            resolved_ips = []
-
-        if strict_dns and not resolved_ips:
-            raise UpdateError(f"DNS resolution returned no addresses for update host {host!r}.")
-
-        for ip_str in resolved_ips:
-            try:
-                _assert_public_ip(ip_str, host)
-            except ValueError as exc:
-                raise UpdateError(
-                    f"DNS resolution returned invalid IP address {ip_str!r} for {host!r}"
-                ) from exc
-
-        return raw
+        return self._transport.validate_and_resolve(url, strict_dns=strict_dns).url
 
     def fetch_manifest(
         self,
@@ -185,80 +116,16 @@ class DefinitionUpdater:
         session: Optional[Any] = None,
         strict_dns: Optional[bool] = None,
     ) -> DefinitionManifest:
-        """Download and schema-parse a manifest over validated HTTPS without unsafe redirects or SSRF."""
-        enforce_dns = (session is None) if strict_dns is None else bool(strict_dns)
-        current_url = self.validate_remote_url(url, strict_dns=enforce_dns)
-        client = session or requests
-        headers = {
-            "Accept": "application/json",
-            "User-Agent": "Sentinel-Updater/1.1",
-        }
-
-        response = None
-        for _hop in range(MAX_REDIRECT_HOPS + 1):
-            try:
-                # Re-validate destination & DNS before each outbound hop to mitigate rebinding
-                current_url = self.validate_remote_url(current_url, strict_dns=enforce_dns)
-                response = client.get(
-                    current_url,
-                    headers=headers,
-                    timeout=float(timeout),
-                    allow_redirects=False,
-                    verify=True,
-                    stream=True,
-                )
-            except UpdateError:
-                raise
-            except Exception as exc:
-                raise UpdateError(f"Failed fetching definition manifest: {exc}") from exc
-
-            status = int(getattr(response, "status_code", 0))
-            if status in (301, 302, 303, 307, 308):
-                location = (getattr(response, "headers", {}) or {}).get("Location", "")
-                if hasattr(response, "close"):
-                    response.close()
-                if not location:
-                    raise UpdateError("Definition server returned redirect without Location header.")
-                current_url = self.validate_remote_url(
-                    urljoin(current_url, str(location)), strict_dns=enforce_dns
-                )
-                continue
-            break
-        else:
-            raise UpdateError("Exceeded maximum HTTPS redirect hops fetching definition manifest.")
-
+        """Download and schema-parse a manifest over connection-bound validated HTTPS."""
+        resp = self._transport.fetch(
+            url,
+            timeout=timeout,
+            max_bytes=max_bytes,
+            session=session,
+            strict_dns=strict_dns,
+        )
         try:
-            if response is None:
-                raise UpdateError("No HTTP response received from definition server.")
-            status = int(getattr(response, "status_code", 0))
-            if status < 200 or status >= 300:
-                raise UpdateError(f"Definition server returned HTTP {status}.")
-
-            chunks: list[bytes] = []
-            total_read = 0
-            if hasattr(response, "iter_content"):
-                for chunk in response.iter_content(chunk_size=65536):
-                    if not chunk:
-                        continue
-                    total_read += len(chunk)
-                    if total_read > max_bytes:
-                        raise UpdateError(
-                            f"Definition manifest exceeds maximum allowed size ({max_bytes} bytes)."
-                        )
-                    chunks.append(chunk)
-                raw_bytes = b"".join(chunks)
-            else:
-                raw_bytes = bytes(getattr(response, "content", b""))
-                if len(raw_bytes) > max_bytes:
-                    raise UpdateError(
-                        f"Definition manifest exceeds maximum allowed size ({max_bytes} bytes)."
-                    )
-        finally:
-            if response is not None and hasattr(response, "close"):
-                response.close()
-
-        try:
-            payload = json.loads(raw_bytes.decode("utf-8"))
+            payload = json.loads(resp.body.decode("utf-8"))
         except Exception as exc:
             raise ValidationError(f"Downloaded definition manifest is not valid UTF-8 JSON: {exc}") from exc
         return DefinitionManifest.from_dict(payload)

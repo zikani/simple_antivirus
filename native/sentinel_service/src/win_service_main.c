@@ -16,11 +16,23 @@
  */
 static const wchar_t* SENTINEL_PIPE_SDDL = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
 
+#define SENTINEL_PIPE_IO_TIMEOUT_MS 5000u
+#define SENTINEL_KERNEL_CFG_MAGIC   0x5043544Eu /* 'NTCP' */
+
 typedef struct SentinelKernelPortMessage {
     FILTER_MESSAGE_HEADER hdr;
     SentinelDriverRecordWire record;
     OVERLAPPED ov;
 } SentinelKernelPortMessage;
+
+typedef struct SentinelKernelPolicyConfig {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t policy_version;
+    uint32_t active_mode;
+    uint32_t decision_deadline_ms;
+    uint32_t enforce_known_malicious_only;
+} SentinelKernelPolicyConfig;
 
 static SERVICE_STATUS_HANDLE g_status_handle = NULL;
 static SERVICE_STATUS g_service_status;
@@ -163,6 +175,36 @@ static uint32_t authenticate_named_pipe_client(HANDLE pipe) {
     return authorized;
 }
 
+static void push_policy_config_to_driver(
+    HANDLE port,
+    const SentinelPolicySnapshot* snap,
+    uint32_t* last_pushed_version
+) {
+    SentinelKernelPolicyConfig cfg;
+    DWORD bytes_out = 0;
+    HRESULT hr;
+
+    if (port == INVALID_HANDLE_VALUE || snap == NULL || last_pushed_version == NULL) {
+        return;
+    }
+    if (snap->policy_version == *last_pushed_version) {
+        return;
+    }
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.magic = SENTINEL_KERNEL_CFG_MAGIC;
+    cfg.protocol_version = snap->protocol_version;
+    cfg.policy_version = snap->policy_version;
+    cfg.active_mode = snap->mode;
+    cfg.decision_deadline_ms = snap->decision_deadline_ms;
+    cfg.enforce_known_malicious_only = snap->enforce_known_malicious_only;
+
+    hr = FilterSendMessage(port, &cfg, (DWORD)sizeof(cfg), NULL, 0, &bytes_out);
+    if (SUCCEEDED(hr)) {
+        *last_pushed_version = snap->policy_version;
+    }
+}
+
 static DWORD WINAPI filter_port_worker(LPVOID unused) {
     HANDLE port = INVALID_HANDLE_VALUE;
     HANDLE msg_event = NULL;
@@ -179,6 +221,8 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
     conn_ctx.protocol_version = SENTINEL_PROTO_VERSION;
 
     while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
+        uint32_t last_pushed_version = 0u;
+        SentinelPolicySnapshot initial_policy;
         HRESULT hr = FilterConnectCommunicationPort(
             SENTINEL_FILTER_PORT_NAME,
             0,
@@ -199,13 +243,23 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
 
         EnterCriticalSection(&g_ctx_lock);
         sentinel_svc_set_driver_connected(&g_service_ctx, 1u);
+        initial_policy = g_service_ctx.active_policy;
         LeaveCriticalSection(&g_ctx_lock);
+        push_policy_config_to_driver(port, &initial_policy, &last_pushed_version);
 
         while (WaitForSingleObject(g_stop_event, 0) == WAIT_TIMEOUT) {
             OVERLAPPED ov;
             DWORD bytes_returned = 0;
             HANDLE handles[2];
             DWORD wait_res;
+            SentinelPolicySnapshot current_policy;
+            const DWORD expected_size =
+                (DWORD)(sizeof(FILTER_MESSAGE_HEADER) + sizeof(SentinelDriverRecordWire));
+
+            EnterCriticalSection(&g_ctx_lock);
+            current_policy = g_service_ctx.active_policy;
+            LeaveCriticalSection(&g_ctx_lock);
+            push_policy_config_to_driver(port, &current_policy, &last_pushed_version);
 
             memset(&kmsg, 0, sizeof(kmsg));
             memset(&ov, 0, sizeof(ov));
@@ -215,7 +269,7 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
             hr = FilterGetMessage(
                 port,
                 &kmsg.hdr,
-                (DWORD)(sizeof(FILTER_MESSAGE_HEADER) + sizeof(SentinelDriverRecordWire)),
+                expected_size,
                 &ov
             );
             if (hr == HRESULT_FROM_WIN32(ERROR_IO_PENDING)) {
@@ -229,6 +283,12 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
                 }
                 if (!GetOverlappedResult(port, &ov, &bytes_returned, FALSE)) {
                     break;
+                }
+                if (bytes_returned < expected_size) {
+                    EnterCriticalSection(&g_ctx_lock);
+                    g_service_ctx.health.rejected_messages += 1u;
+                    LeaveCriticalSection(&g_ctx_lock);
+                    continue;
                 }
             } else if (FAILED(hr)) {
                 break;
@@ -271,8 +331,8 @@ static int read_exact_pipe(HANDLE pipe, HANDLE io_event, void* buf, DWORD len) {
             DWORD wait_res;
             handles[0] = g_stop_event;
             handles[1] = io_event;
-            wait_res = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
-            if (wait_res == WAIT_OBJECT_0 || !GetOverlappedResult(pipe, &ov, &chunk, FALSE)) {
+            wait_res = WaitForMultipleObjects(2, handles, FALSE, SENTINEL_PIPE_IO_TIMEOUT_MS);
+            if (wait_res != WAIT_OBJECT_0 + 1 || !GetOverlappedResult(pipe, &ov, &chunk, FALSE)) {
                 CancelIoEx(pipe, &ov);
                 (void)GetOverlappedResult(pipe, &ov, &chunk, TRUE);
                 return 0;
@@ -470,7 +530,9 @@ int main(int argc, char** argv) {
 
 #else
 
-#define _POSIX_C_SOURCE 200809L
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "sentinel_service.h"
 
 #include <errno.h>
@@ -481,6 +543,7 @@ int main(int argc, char** argv) {
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -489,6 +552,20 @@ static volatile sig_atomic_t g_posix_stop = 0;
 static void handle_posix_signal(int sig) {
     (void)sig;
     g_posix_stop = 1;
+}
+
+static uint32_t authorize_posix_peer(int fd) {
+#ifdef SO_PEERCRED
+    struct ucred cred;
+    socklen_t len = (socklen_t)sizeof(cred);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) {
+        return 0u;
+    }
+    return (cred.uid == geteuid() || cred.uid == 0) ? 1u : 0u;
+#else
+    (void)fd;
+    return 1u;
+#endif
 }
 
 static int read_exact_fd(int fd, void* buf, size_t len) {
@@ -613,14 +690,19 @@ int main(int argc, char** argv) {
             if (drv_srv >= 0 && FD_ISSET(drv_srv, &rfds)) {
                 int dfd = accept(drv_srv, NULL, NULL);
                 if (dfd >= 0) {
-                    SentinelDriverRecordWire rec;
-                    sentinel_svc_set_driver_connected(&ctx, 1u);
-                    while (read_exact_fd(dfd, &rec, sizeof(rec))) {
-                        SentinelStatusCode st = sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec));
-                        uint32_t st_wire = (uint32_t)st;
-                        (void)write_exact_fd(dfd, &st_wire, sizeof(st_wire));
+                    uint32_t drv_auth = authorize_posix_peer(dfd);
+                    if (drv_auth) {
+                        SentinelDriverRecordWire rec;
+                        sentinel_svc_set_driver_connected(&ctx, 1u);
+                        while (read_exact_fd(dfd, &rec, sizeof(rec))) {
+                            SentinelStatusCode st = sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec));
+                            uint32_t st_wire = (uint32_t)st;
+                            (void)write_exact_fd(dfd, &st_wire, sizeof(st_wire));
+                        }
+                        sentinel_svc_set_driver_connected(&ctx, 0u);
+                    } else {
+                        ctx.health.rejected_messages += 1u;
                     }
-                    sentinel_svc_set_driver_connected(&ctx, 0u);
                     close(dfd);
                 }
             }
@@ -630,10 +712,11 @@ int main(int argc, char** argv) {
                 if (cfd >= 0) {
                     SentinelIpcMessage req;
                     SentinelIpcMessage reply;
-                    sentinel_svc_set_engine_connected(&ctx, 1u);
+                    uint32_t authorized = authorize_posix_peer(cfd);
+                    sentinel_svc_set_engine_connected(&ctx, authorized);
                     while (read_exact_fd(cfd, &req, sizeof(req))) {
-                        sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply);
-                        if (!write_exact_fd(cfd, &reply, sizeof(reply))) {
+                        sentinel_svc_handle_rpc_request(&ctx, &req, authorized, &reply);
+                        if (!write_exact_fd(cfd, &reply, sizeof(reply)) || !authorized) {
                             break;
                         }
                     }

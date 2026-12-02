@@ -59,6 +59,7 @@ class QuarantineRecord:
     threat_type: str
     reason: str
     quarantined_at: datetime
+    sha256: str = ""
 
 
 @dataclass

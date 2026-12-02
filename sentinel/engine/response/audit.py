@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import sqlite3
 import threading
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
+
+_GENESIS_HASH = "0" * 64
 
 
 @dataclass(frozen=True)
@@ -21,10 +26,12 @@ class AuditRecord:
     success: bool
     details: str
     recorded_at: str
+    prev_hash: str = ""
+    entry_hash: str = ""
 
 
 class ResponseAuditLog:
-    """Thread-safe SQLite audit journal for isolation, restore, delete, and recovery events."""
+    """Thread-safe, hash-chained SQLite audit journal for remediation & security events."""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
@@ -50,11 +57,52 @@ class ResponseAuditLog:
                     state TEXT NOT NULL,
                     success INTEGER NOT NULL,
                     details TEXT NOT NULL,
-                    recorded_at TEXT NOT NULL
+                    recorded_at TEXT NOT NULL,
+                    prev_hash TEXT NOT NULL DEFAULT '',
+                    entry_hash TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(response_audit_log)").fetchall()
+            }
+            for col_name, col_type in (
+                ("prev_hash", "TEXT NOT NULL DEFAULT ''"),
+                ("entry_hash", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE response_audit_log ADD COLUMN {col_name} {col_type}")
             conn.commit()
+
+    @staticmethod
+    def _compute_entry_hash(
+        *,
+        prev_hash: str,
+        action: str,
+        entry_id: str,
+        original_path: str,
+        sha256: str,
+        state: str,
+        success: bool,
+        details: str,
+        recorded_at: str,
+    ) -> str:
+        canonical = "\x1f".join(
+            [
+                "audit-v1",
+                prev_hash,
+                action,
+                entry_id,
+                original_path,
+                sha256,
+                state,
+                "1" if success else "0",
+                details,
+                recorded_at,
+            ]
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     def record(
         self,
@@ -69,15 +117,78 @@ class ResponseAuditLog:
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            prev_row = conn.execute(
+                "SELECT entry_hash FROM response_audit_log ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            prev_hash = (
+                str(prev_row["entry_hash"])
+                if prev_row is not None and prev_row["entry_hash"]
+                else _GENESIS_HASH
+            )
+            entry_hash = self._compute_entry_hash(
+                prev_hash=prev_hash,
+                action=action,
+                entry_id=entry_id,
+                original_path=original_path,
+                sha256=sha256,
+                state=state,
+                success=success,
+                details=details,
+                recorded_at=now,
+            )
             conn.execute(
                 """
                 INSERT INTO response_audit_log
-                (action, entry_id, original_path, sha256, state, success, details, recorded_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (action, entry_id, original_path, sha256, state, success, details, recorded_at, prev_hash, entry_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (action, entry_id, original_path, sha256, state, 1 if success else 0, details, now),
+                (
+                    action,
+                    entry_id,
+                    original_path,
+                    sha256,
+                    state,
+                    1 if success else 0,
+                    details,
+                    now,
+                    prev_hash,
+                    entry_hash,
+                ),
             )
             conn.commit()
+
+    def verify_chain(self) -> tuple[bool, Optional[str]]:
+        """Verify end-to-end cryptographic hash chain integrity across all audit rows."""
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM response_audit_log ORDER BY id ASC"
+            ).fetchall()
+
+        expected_prev = _GENESIS_HASH
+        for r in rows:
+            row_id = int(r["id"])
+            row_prev = str(r["prev_hash"] or "")
+            row_hash = str(r["entry_hash"] or "")
+            if not row_hash:
+                return False, f"Audit row {row_id} is missing entry_hash"
+            if not hmac.compare_digest(row_prev, expected_prev):
+                return False, f"Audit chain break at row {row_id} (prev_hash mismatch)"
+            computed = self._compute_entry_hash(
+                prev_hash=row_prev,
+                action=str(r["action"]),
+                entry_id=str(r["entry_id"]),
+                original_path=str(r["original_path"]),
+                sha256=str(r["sha256"]),
+                state=str(r["state"]),
+                success=bool(r["success"]),
+                details=str(r["details"]),
+                recorded_at=str(r["recorded_at"]),
+            )
+            if not hmac.compare_digest(row_hash, computed):
+                return False, f"Audit row {row_id} failed entry_hash integrity check"
+            expected_prev = row_hash
+        return True, None
 
     def list_recent(self, limit: int = 100) -> list[AuditRecord]:
         with self._lock, closing(self._connect()) as conn:
@@ -95,6 +206,8 @@ class ResponseAuditLog:
                 success=bool(r["success"]),
                 details=r["details"],
                 recorded_at=r["recorded_at"],
+                prev_hash=str(r["prev_hash"] or ""),
+                entry_hash=str(r["entry_hash"] or ""),
             )
             for r in rows
         ]

@@ -35,6 +35,10 @@ class QuarantineIntegrityError(QuarantineError):
     """Raised when a quarantined payload fails SHA-256 verification or decryption."""
 
 
+class QuarantineSecurityError(QuarantineError):
+    """Raised when vault ACL, ownership, or staging security checks fail closed."""
+
+
 class QuarantineCollisionError(QuarantineError):
     """Raised when restoring a file would overwrite an existing file at destination."""
 

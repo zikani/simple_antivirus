@@ -1,11 +1,14 @@
-"""Real-time filesystem event adapter backed by bounded queue & SentinelEngine."""
+"""Real-time filesystem event adapter backed by persistent recovery & SentinelEngine."""
 
 from __future__ import annotations
 
+from contextlib import closing
+from datetime import datetime, timezone
 from enum import Enum
 import logging
 import os
 import queue
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -42,6 +45,228 @@ class ProtectionHealth(str, Enum):
     ERROR = "error"
 
 
+class StartupReconcileStatus(str, Enum):
+    """Truthful status of startup filesystem reconciliation."""
+
+    NOT_RUN = "not_run"
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    PARTIAL = "partial"
+    FAILED = "failed"
+
+
+class PersistentRecoveryStore:
+    """
+    Durable SQLite store for lost-event directory recovery jobs, deterministic
+    batch continuation cursors, and generation invalidation fencing.
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS recovery_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    generation INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS recovery_jobs (
+                    directory TEXT PRIMARY KEY,
+                    generation INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    cursor_name TEXT NOT NULL DEFAULT '',
+                    files_processed INTEGER NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL DEFAULT '',
+                    last_error TEXT,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO recovery_state (id, generation, updated_at)
+                VALUES (1, 1, ?)
+                """,
+                (now,),
+            )
+            conn.commit()
+
+    def get_generation(self) -> int:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute("SELECT generation FROM recovery_state WHERE id = 1").fetchone()
+            return int(row["generation"]) if row else 1
+
+    def increment_generation(self, *, reset_active_jobs: bool = True) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                "UPDATE recovery_state SET generation = generation + 1, updated_at = ? WHERE id = 1",
+                (now,),
+            )
+            new_gen = int(
+                conn.execute("SELECT generation FROM recovery_state WHERE id = 1").fetchone()[
+                    "generation"
+                ]
+            )
+            if reset_active_jobs:
+                conn.execute(
+                    """
+                    UPDATE recovery_jobs
+                    SET generation = ?, status = 'pending', cursor_name = '',
+                        files_processed = 0, last_error = NULL, updated_at = ?
+                    WHERE status IN ('pending', 'in_progress')
+                    """,
+                    (new_gen, now),
+                )
+            conn.commit()
+            return new_gen
+
+    def enqueue_directory(self, directory: Path | str, *, reason: str = "queue_overflow") -> int:
+        dir_str = str(directory)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, closing(self._connect()) as conn:
+            gen = int(
+                conn.execute("SELECT generation FROM recovery_state WHERE id = 1").fetchone()[
+                    "generation"
+                ]
+            )
+            existing = conn.execute(
+                "SELECT generation, status, cursor_name FROM recovery_jobs WHERE directory = ?",
+                (dir_str,),
+            ).fetchone()
+            if existing is None or existing["status"] in ("completed", "failed") or int(existing["generation"]) != gen:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO recovery_jobs (
+                        directory, generation, status, cursor_name, files_processed,
+                        reason, last_error, updated_at
+                    ) VALUES (?, ?, 'pending', '', 0, ?, NULL, ?)
+                    """,
+                    (dir_str, gen, reason, now),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE recovery_jobs
+                    SET status = CASE WHEN status = 'in_progress' THEN 'in_progress' ELSE 'pending' END,
+                        reason = ?, updated_at = ?
+                    WHERE directory = ? AND generation = ?
+                    """,
+                    (reason, now, dir_str, gen),
+                )
+            conn.commit()
+            return gen
+
+    def list_active_jobs(self) -> list[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            gen = int(
+                conn.execute("SELECT generation FROM recovery_state WHERE id = 1").fetchone()[
+                    "generation"
+                ]
+            )
+            rows = conn.execute(
+                """
+                SELECT directory, generation, status, cursor_name, files_processed, reason, last_error, updated_at
+                FROM recovery_jobs
+                WHERE status IN ('pending', 'in_progress')
+                  AND generation = ?
+                ORDER BY updated_at ASC, directory ASC
+                """,
+                (gen,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_job(self, directory: Path | str) -> Optional[dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM recovery_jobs WHERE directory = ?", (str(directory),)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def advance_job(
+        self,
+        directory: str,
+        *,
+        expected_generation: int,
+        cursor_name: str,
+        files_delta: int,
+        completed: bool,
+        error: Optional[str] = None,
+    ) -> bool:
+        """
+        Update recovery cursor atomically if and only if the job's generation has
+        not been invalidated while the batch was in progress.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        if error is not None:
+            new_status = "failed"
+        elif completed:
+            new_status = "completed"
+        else:
+            new_status = "in_progress"
+
+        with self._lock, closing(self._connect()) as conn:
+            cur = conn.execute(
+                """
+                UPDATE recovery_jobs
+                SET status = ?, cursor_name = ?, files_processed = files_processed + ?,
+                    last_error = ?, updated_at = ?
+                WHERE directory = ? AND generation = ?
+                """,
+                (
+                    new_status,
+                    cursor_name,
+                    max(0, int(files_delta)),
+                    error,
+                    now,
+                    directory,
+                    int(expected_generation),
+                ),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def counts(self) -> dict[str, int]:
+        with self._lock, closing(self._connect()) as conn:
+            gen = int(
+                conn.execute("SELECT generation FROM recovery_state WHERE id = 1").fetchone()[
+                    "generation"
+                ]
+            )
+            row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN status IN ('pending', 'in_progress') AND generation = ? THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN status = 'completed' AND generation = ? THEN 1 ELSE 0 END) AS completed,
+                    SUM(CASE WHEN status = 'failed' AND generation = ? THEN 1 ELSE 0 END) AS failed
+                FROM recovery_jobs
+                """,
+                (gen, gen, gen),
+            ).fetchone()
+            return {
+                "pending": int(row["pending"] or 0) if row else 0,
+                "completed": int(row["completed"] or 0) if row else 0,
+                "failed": int(row["failed"] or 0) if row else 0,
+            }
+
+
 class RealTimeEventHandler(FileSystemEventHandler):
     """Thin watchdog callback forwarding events without performing heavy scans inline."""
 
@@ -64,9 +289,9 @@ class RealTimeEventHandler(FileSystemEventHandler):
 
 class RealTimeProtection(QObject):
     """
-    Event-driven real-time file monitor using debounced, lock-free bounded worker queues,
-    file stability checks, tracked watch handles, watchdog health recovery,
-    dropped-event reconciliation, and SentinelEngine scanning.
+    Event-driven real-time file monitor using debounced, bounded worker queues,
+    persistent dropped-event recovery jobs with continuation and generation fencing,
+    truthful startup reconciliation & coverage reporting, and SentinelEngine scanning.
     """
 
     threat_detected = pyqtSignal(ThreatItem)
@@ -84,6 +309,7 @@ class RealTimeProtection(QObject):
         debounce_seconds: float = 0.25,
         watchdog_interval: float = 1.0,
         startup_reconcile: bool = True,
+        recovery_db_path: Optional[Path] = None,
     ):
         super().__init__()
         self.settings = settings or SettingsStore()
@@ -94,6 +320,9 @@ class RealTimeProtection(QObject):
         self.signature_checker = SignatureChecker(self.signature_db)
         self._engine = SentinelEngine.default()
 
+        default_rec_db = app_data_dir() / "realtime_recovery.db"
+        self._recovery_store = PersistentRecoveryStore(recovery_db_path or default_rec_db)
+
         self._enabled = False
         self._health = ProtectionHealth.STOPPED
         self._health_reasons: list[str] = []
@@ -101,7 +330,8 @@ class RealTimeProtection(QObject):
         self._event_handler = RealTimeEventHandler(self)
         self._watched_paths: set[Path] = set()
         self._watches: dict[Path, Any] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._reconcile_lock = threading.Lock()
         self._scanned_files: set[tuple[str, int, int, int, int]] = set()
         self._recent_events: dict[Path, float] = {}
 
@@ -122,9 +352,41 @@ class RealTimeProtection(QObject):
         self._unrecovered_drops = 0
         self._dropped_recoveries = 0
         self._startup_reconciled_files = 0
+        self._startup_reconcile_status: str = StartupReconcileStatus.NOT_RUN.value
+        self._startup_reconcile_error: Optional[str] = None
+        self._configured_roots: list[str] = []
+        self._failed_roots: dict[str, str] = {}
+        self._skipped_roots: dict[str, str] = {}
+        self._tamper_issues: list[str] = []
         self._monitoring_errors = 0
         self._last_error: Optional[str] = None
         self._restarts_attempted = 0
+
+    @property
+    def recovery_generation(self) -> int:
+        return self._recovery_store.get_generation()
+
+    def invalidate_recovery_generation(self, *, reset_active_jobs: bool = True) -> int:
+        """Advance recovery generation to invalidate stale cursors or post-update scans."""
+        new_gen = self._recovery_store.increment_generation(reset_active_jobs=reset_active_jobs)
+        with self._lock:
+            self._scanned_files.clear()
+        self._update_health()
+        return new_gen
+
+    def set_tamper_issues(self, issues: list[str]) -> None:
+        """Expose verified integrity/tamper findings inside real-time protection health."""
+        with self._lock:
+            self._tamper_issues = list(issues)
+        self._update_health()
+
+    def _compute_coverage_ratio(self) -> float:
+        watched = len(self._watched_paths)
+        failed = len(self._failed_roots)
+        eligible = watched + failed
+        if eligible == 0:
+            return 1.0 if (self._enabled and failed == 0) else 0.0
+        return round(watched / eligible, 4)
 
     def _compute_health(self) -> tuple[ProtectionHealth, list[str]]:
         if not self._enabled:
@@ -135,27 +397,50 @@ class RealTimeProtection(QObject):
         reasons: list[str] = []
         observer_alive = bool(self._observer and self._observer.is_alive())
         worker_alive = bool(self._worker_thread and self._worker_thread.is_alive())
+        try:
+            job_counts = self._recovery_store.counts()
+        except sqlite3.Error:
+            job_counts = {"pending": len(self._dirty_dirs), "completed": 0, "failed": 0}
+            reasons.append("recovery_store_unreadable")
 
         if not observer_alive:
             reasons.append("observer_not_alive")
         if not worker_alive:
             reasons.append("worker_not_alive")
-        if self._unrecovered_drops > 0:
+        if self._unrecovered_drops > 0 or job_counts["pending"] > 0:
             reasons.append("event_queue_overflow")
+        if job_counts["pending"] > 0:
+            reasons.append("pending_recovery_jobs")
+        if job_counts["failed"] > 0:
+            reasons.append("failed_recovery_jobs")
         if self._dirty_dirs:
             reasons.append("pending_dirty_dir_recovery")
+        if self._failed_roots:
+            reasons.append("failed_watch_roots")
+        if self._startup_reconcile_status in (
+            StartupReconcileStatus.PENDING.value,
+            StartupReconcileStatus.IN_PROGRESS.value,
+            StartupReconcileStatus.PARTIAL.value,
+            StartupReconcileStatus.FAILED.value,
+        ):
+            reasons.append(f"startup_reconciliation_{self._startup_reconcile_status}")
         if self._monitoring_errors > 0:
             reasons.append("monitoring_errors")
+        if self._tamper_issues:
+            reasons.append("integrity_tamper_detected")
+
+        # Preserve order without duplicates
+        unique_reasons = list(dict.fromkeys(reasons))
 
         if not observer_alive and not worker_alive:
-            return ProtectionHealth.ERROR, reasons
-        if reasons:
-            return ProtectionHealth.DEGRADED, reasons
+            return ProtectionHealth.ERROR, unique_reasons
+        if unique_reasons:
+            return ProtectionHealth.DEGRADED, unique_reasons
         return ProtectionHealth.ACTIVE, []
 
     def _update_health(self, *, emit: bool = True) -> ProtectionHealth:
         new_state, reasons = self._compute_health()
-        changed = new_state != self._health
+        changed = new_state != self._health or reasons != self._health_reasons
         self._health = new_state
         self._health_reasons = reasons
         if changed and emit:
@@ -228,15 +513,18 @@ class RealTimeProtection(QObject):
                     self._observer.start()
                     for p in paths_to_restore:
                         if p.exists():
-                            self._watch_directory(p)
+                            self._watch_directory(p, required=True)
+                        else:
+                            self._failed_roots[str(p)] = "directory_missing"
                 except Exception as exc:
                     self._record_error(f"Observer recovery failed: {exc}")
 
             self._update_health()
 
-    def _default_watch_directories(self) -> list[Path]:
+    def _default_watch_directories(self) -> tuple[list[Path], list[Path]]:
+        """Return `(optional_os_candidates, explicit_user_roots)` deduplicated."""
         user_profile = Path.home()
-        watch_dirs = [
+        optional_candidates = [
             user_profile / "Downloads",
             user_profile / "Desktop",
             user_profile / "Documents",
@@ -257,10 +545,10 @@ class RealTimeProtection(QObject):
         if sys.platform == "win32":
             public_root = os.environ.get("PUBLIC")
             if public_root:
-                watch_dirs.append(Path(public_root) / "Desktop")
+                optional_candidates.append(Path(public_root) / "Desktop")
             program_data = os.environ.get("ProgramData")
             if program_data:
-                watch_dirs.append(
+                optional_candidates.append(
                     Path(program_data)
                     / "Microsoft"
                     / "Windows"
@@ -270,31 +558,45 @@ class RealTimeProtection(QObject):
                 )
             tmp_dir = Path(tempfile.gettempdir())
             if tmp_dir != Path("/"):
-                watch_dirs.append(tmp_dir)
+                optional_candidates.append(tmp_dir)
         else:
             tmp_dir = Path(tempfile.gettempdir())
             if tmp_dir.name != "tmp":
-                watch_dirs.append(tmp_dir)
+                optional_candidates.append(tmp_dir)
 
+        explicit_roots: list[Path] = []
         extra_watched = getattr(self.settings, "watched_folders", None)
         if callable(extra_watched):
             extra_watched = extra_watched()
         if isinstance(extra_watched, (list, tuple, set)):
             for raw_dir in extra_watched:
                 if raw_dir:
-                    watch_dirs.append(Path(raw_dir))
+                    explicit_roots.append(Path(raw_dir))
 
-        deduped: list[Path] = []
         seen: set[Path] = set()
-        for candidate in watch_dirs:
+        deduped_opt: list[Path] = []
+        for candidate in optional_candidates:
             try:
                 norm = normalize_path(candidate)
             except OSError:
+                deduped_opt.append(candidate)
                 continue
             if norm not in seen:
                 seen.add(norm)
-                deduped.append(candidate)
-        return deduped
+                deduped_opt.append(candidate)
+
+        deduped_explicit: list[Path] = []
+        for candidate in explicit_roots:
+            try:
+                norm = normalize_path(candidate)
+            except OSError:
+                deduped_explicit.append(candidate)
+                continue
+            if norm not in seen:
+                seen.add(norm)
+                deduped_explicit.append(candidate)
+
+        return deduped_opt, deduped_explicit
 
     def enable(self) -> bool:
         """Enable real-time protection, watchdog monitoring, and background event worker."""
@@ -302,19 +604,48 @@ class RealTimeProtection(QObject):
             return True
 
         try:
+            self._failed_roots.clear()
+            self._skipped_roots.clear()
+            self._configured_roots = []
+
             if self._observer is None or not self._observer.is_alive():
                 self._observer = Observer()
             self._event_queue = queue.Queue(maxsize=self._queue_maxsize)
             self._start_worker()
             self._observer.start()
 
-            for watch_dir in self._default_watch_directories():
-                if watch_dir.exists() and not watch_dir.is_symlink():
-                    self._watch_directory(watch_dir)
+            optional_dirs, explicit_dirs = self._default_watch_directories()
+            for watch_dir in optional_dirs:
+                if not watch_dir.exists():
+                    self._skipped_roots[str(watch_dir)] = "not_present"
+                    continue
+                self._configured_roots.append(str(watch_dir))
+                self._watch_directory(watch_dir, required=True)
+
+            for watch_dir in explicit_dirs:
+                self._configured_roots.append(str(watch_dir))
+                self._watch_directory(watch_dir, required=True)
+
+            # Hydrate dirty dir memory set from durable store if restarting mid-recovery
+            for pending_job in self._recovery_store.list_active_jobs():
+                self._dirty_dirs.add(Path(pending_job["directory"]))
+            if self._recovery_store.counts()["pending"] > 0:
+                self._unrecovered_drops = max(
+                    self._unrecovered_drops, self._recovery_store.counts()["pending"]
+                )
+
+            if self._startup_reconcile_enabled and self._watched_paths:
+                self._startup_reconcile_status = StartupReconcileStatus.PENDING.value
+            elif self._startup_reconcile_enabled:
+                self._startup_reconcile_status = StartupReconcileStatus.COMPLETED.value
+            else:
+                self._startup_reconcile_status = StartupReconcileStatus.NOT_RUN.value
+            self._startup_reconcile_error = None
 
             self._enabled = True
             self._start_watchdog()
             self._update_health()
+
             if self._startup_reconcile_enabled and self._watched_paths:
                 self._startup_thread = threading.Thread(
                     target=self._run_startup_reconcile_async,
@@ -343,7 +674,10 @@ class RealTimeProtection(QObject):
         try:
             self.reconcile_startup(max_files=250, recent_seconds=3600.0)
         except Exception as exc:
+            self._startup_reconcile_status = StartupReconcileStatus.FAILED.value
+            self._startup_reconcile_error = str(exc)
             logger.debug("Startup reconciliation ended early: %s", exc)
+            self._update_health()
 
     def disable(self) -> bool:
         """Disable real-time protection and shut down worker, watchdog, and observer cleanly."""
@@ -375,16 +709,32 @@ class RealTimeProtection(QObject):
     def is_enabled(self) -> bool:
         return self._enabled
 
-    def _watch_directory(self, path: Path) -> bool:
+    def _watch_directory(self, path: Path, *, required: bool = False) -> bool:
+        key = str(path)
         try:
             if path.is_symlink():
+                self._failed_roots[key] = "symlink_rejected"
+                self._update_health()
+                return False
+            if not path.exists():
+                if required:
+                    self._failed_roots[key] = "path_missing"
+                    self._update_health()
+                return False
+            if not path.is_dir():
+                self._failed_roots[key] = "not_a_directory"
+                self._update_health()
                 return False
             if path not in self._watched_paths and self._observer is not None:
-                watch = self._observer.schedule(self._event_handler, str(path), recursive=True)
+                watch = self._observer.schedule(self._event_handler, key, recursive=True)
                 self._watched_paths.add(path)
                 self._watches[path] = watch
+                self._failed_roots.pop(key, None)
+                self._skipped_roots.pop(key, None)
                 return True
+            return path in self._watched_paths
         except Exception as exc:
+            self._failed_roots[key] = f"watch_error: {exc}"
             self._record_error(f"Failed watching directory {path}: {exc}")
         return False
 
@@ -395,6 +745,8 @@ class RealTimeProtection(QObject):
                 if watch is not None and self._observer is not None:
                     self._observer.unschedule(watch)
                 self._watched_paths.discard(path)
+                self._failed_roots.pop(str(path), None)
+                self._update_health()
                 return True
         except Exception as exc:
             self._record_error(f"Failed unwatching directory {path}: {exc}")
@@ -403,9 +755,11 @@ class RealTimeProtection(QObject):
     def add_watch_path(self, path: Path) -> bool:
         if not self._enabled:
             return False
-        if path.exists() and path.is_dir() and not path.is_symlink():
-            return self._watch_directory(path)
-        return False
+        if str(path) not in self._configured_roots:
+            self._configured_roots.append(str(path))
+        ok = self._watch_directory(path, required=True)
+        self._update_health()
+        return ok
 
     def remove_watch_path(self, path: Path) -> bool:
         return self._unwatch_directory(path)
@@ -431,6 +785,7 @@ class RealTimeProtection(QObject):
                 data_dir / "signatures.db",
                 data_dir / "core_definitions.db",
                 data_dir / "scan_cache.db",
+                data_dir / "realtime_recovery.db",
                 data_dir / "definitions_lkg",
                 data_dir / "config.json",
             ]
@@ -452,7 +807,7 @@ class RealTimeProtection(QObject):
         return (str(file_path), int(st.st_dev), int(st.st_ino), int(st.st_size), int(st.st_mtime_ns))
 
     def _handle_file_event(self, file_path: Path, event_type: str) -> None:
-        """Fast lock-protected debounce & enqueue (never scans while holding global lock!)."""
+        """Fast lock-protected debounce & enqueue with persistent overflow recovery fallback."""
         if self._is_internal_sentinel_artifact(file_path):
             return
 
@@ -477,8 +832,12 @@ class RealTimeProtection(QObject):
             with self._lock:
                 if len(self._dirty_dirs) < self._max_dirty_dirs:
                     self._dirty_dirs.add(parent_dir)
+            try:
+                self._recovery_store.enqueue_directory(parent_dir, reason=f"{event_type}_queue_full")
+            except Exception as exc:
+                self._record_error(f"Failed persisting dirty directory recovery job: {exc}")
             self._update_health()
-            logger.warning("Real-time event queue full; queued parent recovery for %s", file_path)
+            logger.warning("Real-time event queue full; persisted parent recovery for %s", file_path)
 
     def _wait_for_stability(self, file_path: Path, timeout: float = 0.25) -> bool:
         """Wait briefly for in-progress regular file writes to stabilize before scanning."""
@@ -529,46 +888,132 @@ class RealTimeProtection(QObject):
                 with self._lock:
                     if len(self._dirty_dirs) < self._max_dirty_dirs:
                         self._dirty_dirs.add(target.parent)
+                try:
+                    self._recovery_store.enqueue_directory(target.parent, reason="mid_scan_mutation")
+                except Exception:
+                    pass
 
         if threat is not None:
             self.threat_detected.emit(threat)
         return threat
 
-    def reconcile_dirty_directories(self, max_files_per_dir: int = 128) -> int:
-        """Sweep parent directories of overflow-dropped events so no event loss stays silent."""
-        with self._lock:
-            dirs = list(self._dirty_dirs)
-            self._dirty_dirs.clear()
+    def reconcile_dirty_directories(
+        self, max_files_per_dir: int = 128, *, _abort_on_stop: bool = False
+    ) -> int:
+        """
+        Sweep pending dirty directories in deterministic bounded batches with cursor
+        continuation and recovery-generation validation.
 
-        recovered = 0
-        for d in dirs:
-            if not d.exists() or d.is_symlink() or not d.is_dir():
-                continue
-            count_in_dir = 0
-            try:
-                with os.scandir(d) as it:
-                    for entry in it:
-                        if count_in_dir >= max_files_per_dir:
-                            break
-                        if entry.is_symlink():
-                            continue
-                        if not entry.is_file(follow_symlinks=False):
-                            continue
-                        p = Path(entry.path)
-                        if self._is_internal_sentinel_artifact(p):
-                            continue
-                        count_in_dir += 1
-                        recovered += 1
-                        self._scan_with_identity_validation(p)
-            except OSError as exc:
-                self._record_error(f"Dirty directory reconciliation failed for {d}: {exc}")
+        Returns the number of files inspected in this invocation. If directories
+        contain more than `max_files_per_dir` remaining entries, the persistent
+        recovery job advances its cursor and remains active until fully completed.
+        """
+        batch_limit = max(1, int(max_files_per_dir))
 
-        self._dropped_recoveries += recovered
-        with self._lock:
-            if not self._dirty_dirs:
-                self._unrecovered_drops = 0
-        self._update_health()
-        return recovered
+        with self._reconcile_lock:
+            if _abort_on_stop and self._worker_stop.is_set():
+                return 0
+
+            # Synchronize any in-memory dirty dirs into the durable store first
+            with self._lock:
+                pending_mem = list(self._dirty_dirs)
+            for mem_dir in pending_mem:
+                self._recovery_store.enqueue_directory(mem_dir, reason="in_memory_dirty")
+
+            jobs = self._recovery_store.list_active_jobs()
+            recovered = 0
+
+            for job in jobs:
+                if _abort_on_stop and self._worker_stop.is_set():
+                    break
+
+                dir_str = job["directory"]
+                job_gen = int(job["generation"])
+                cursor_name = str(job["cursor_name"] or "")
+                d = Path(dir_str)
+
+                if not d.exists() or d.is_symlink() or not d.is_dir():
+                    self._recovery_store.advance_job(
+                        dir_str,
+                        expected_generation=job_gen,
+                        cursor_name=cursor_name,
+                        files_delta=0,
+                        completed=True,
+                    )
+                    with self._lock:
+                        self._dirty_dirs.discard(d)
+                    continue
+
+                try:
+                    candidates: list[tuple[str, Path]] = []
+                    with os.scandir(d) as it:
+                        for entry in it:
+                            if entry.name <= cursor_name:
+                                continue
+                            if entry.is_symlink():
+                                continue
+                            if not entry.is_file(follow_symlinks=False):
+                                continue
+                            p = Path(entry.path)
+                            if self._is_internal_sentinel_artifact(p):
+                                continue
+                            candidates.append((entry.name, p))
+                    candidates.sort(key=lambda pair: pair[0])
+                except OSError as exc:
+                    self._recovery_store.advance_job(
+                        dir_str,
+                        expected_generation=job_gen,
+                        cursor_name=cursor_name,
+                        files_delta=0,
+                        completed=False,
+                        error=str(exc),
+                    )
+                    self._record_error(f"Dirty directory reconciliation failed for {d}: {exc}")
+                    continue
+
+                has_more = len(candidates) > batch_limit
+                batch = candidates[:batch_limit]
+                new_cursor = cursor_name
+                batch_count = 0
+                aborted = False
+
+                for name, p in batch:
+                    if self.recovery_generation != job_gen:
+                        break
+                    if _abort_on_stop and self._worker_stop.is_set():
+                        aborted = True
+                        break
+                    new_cursor = name
+                    batch_count += 1
+                    recovered += 1
+                    self._scan_with_identity_validation(p)
+
+                if self.recovery_generation != job_gen:
+                    continue
+
+                completed = (not has_more) and (not aborted)
+                committed = self._recovery_store.advance_job(
+                    dir_str,
+                    expected_generation=job_gen,
+                    cursor_name=new_cursor,
+                    files_delta=batch_count,
+                    completed=completed,
+                )
+                if committed and completed:
+                    with self._lock:
+                        self._dirty_dirs.discard(d)
+                if aborted:
+                    break
+
+            self._dropped_recoveries += recovered
+            counts = self._recovery_store.counts()
+            with self._lock:
+                if counts["pending"] == 0 and counts["failed"] == 0 and not self._dirty_dirs:
+                    self._unrecovered_drops = 0
+                else:
+                    self._unrecovered_drops = max(counts["pending"], len(self._dirty_dirs))
+            self._update_health()
+            return recovered
 
     def reconcile_startup(
         self,
@@ -581,47 +1026,78 @@ class RealTimeProtection(QObject):
         targets = list(dirs) if dirs is not None else list(self._watched_paths)
         now_wall = time.time()
         scanned_count = 0
+        hit_limit = False
+        had_dir_errors = False
 
-        for root_dir in targets:
-            if self._worker_stop.is_set() or scanned_count >= max_files:
-                break
-            if not root_dir.exists() or root_dir.is_symlink() or not root_dir.is_dir():
-                continue
-            stack: list[tuple[Path, int]] = [(root_dir, 0)]
-            while stack and scanned_count < max_files and not self._worker_stop.is_set():
-                cur_dir, depth = stack.pop()
-                subdirs: list[Path] = []
-                try:
-                    with os.scandir(cur_dir) as it:
-                        for entry in it:
-                            if scanned_count >= max_files or self._worker_stop.is_set():
-                                break
-                            if entry.is_symlink():
-                                continue
-                            if entry.is_dir(follow_symlinks=False):
-                                if depth < 2:
-                                    subdirs.append(Path(entry.path))
-                                continue
-                            if not entry.is_file(follow_symlinks=False):
-                                continue
-                            p = Path(entry.path)
-                            if self._is_internal_sentinel_artifact(p):
-                                continue
-                            try:
-                                st = entry.stat(follow_symlinks=False)
-                            except OSError:
-                                continue
-                            if recent_seconds > 0 and (now_wall - st.st_mtime) > recent_seconds:
-                                continue
-                            scanned_count += 1
-                            self._scan_with_identity_validation(p)
-                except OSError as exc:
-                    logger.debug("Startup reconciliation skipped %s: %s", cur_dir, exc)
+        self._startup_reconcile_status = StartupReconcileStatus.IN_PROGRESS.value
+        self._startup_reconcile_error = None
+        self._update_health()
+
+        try:
+            for root_dir in targets:
+                if self._worker_stop.is_set():
+                    hit_limit = True
+                    break
+                if scanned_count >= max_files:
+                    hit_limit = True
+                    break
+                if not root_dir.exists() or root_dir.is_symlink() or not root_dir.is_dir():
                     continue
-                for sd in subdirs:
-                    stack.append((sd, depth + 1))
+                stack: list[tuple[Path, int]] = [(root_dir, 0)]
+                while stack and not self._worker_stop.is_set():
+                    if scanned_count >= max_files:
+                        hit_limit = True
+                        break
+                    cur_dir, depth = stack.pop()
+                    subdirs: list[Path] = []
+                    try:
+                        with os.scandir(cur_dir) as it:
+                            for entry in sorted(it, key=lambda e: e.name):
+                                if self._worker_stop.is_set():
+                                    hit_limit = True
+                                    break
+                                if scanned_count >= max_files:
+                                    hit_limit = True
+                                    break
+                                if entry.is_symlink():
+                                    continue
+                                if entry.is_dir(follow_symlinks=False):
+                                    if depth < 2:
+                                        subdirs.append(Path(entry.path))
+                                    continue
+                                if not entry.is_file(follow_symlinks=False):
+                                    continue
+                                p = Path(entry.path)
+                                if self._is_internal_sentinel_artifact(p):
+                                    continue
+                                try:
+                                    st = entry.stat(follow_symlinks=False)
+                                except OSError:
+                                    continue
+                                if recent_seconds > 0 and (now_wall - st.st_mtime) > recent_seconds:
+                                    continue
+                                scanned_count += 1
+                                self._scan_with_identity_validation(p)
+                    except OSError as exc:
+                        had_dir_errors = True
+                        self._startup_reconcile_error = f"{cur_dir}: {exc}"
+                        logger.debug("Startup reconciliation skipped %s: %s", cur_dir, exc)
+                        continue
+                    for sd in subdirs:
+                        stack.append((sd, depth + 1))
 
-        self._startup_reconciled_files += scanned_count
+            self._startup_reconciled_files += scanned_count
+            if hit_limit or had_dir_errors:
+                self._startup_reconcile_status = StartupReconcileStatus.PARTIAL.value
+            else:
+                self._startup_reconcile_status = StartupReconcileStatus.COMPLETED.value
+        except Exception as exc:
+            self._startup_reconcile_status = StartupReconcileStatus.FAILED.value
+            self._startup_reconcile_error = str(exc)
+            self._record_error(f"Startup reconciliation failed: {exc}")
+        finally:
+            self._update_health()
+
         return scanned_count
 
     def _worker_loop(self) -> None:
@@ -629,8 +1105,15 @@ class RealTimeProtection(QObject):
             try:
                 target = self._event_queue.get(timeout=0.1)
             except queue.Empty:
-                if self._dirty_dirs:
-                    self.reconcile_dirty_directories()
+                if self._worker_stop.is_set():
+                    break
+                try:
+                    if self._dirty_dirs or self._recovery_store.counts()["pending"] > 0:
+                        self.reconcile_dirty_directories(_abort_on_stop=True)
+                except sqlite3.Error as exc:
+                    if self._worker_stop.is_set():
+                        break
+                    self._record_error(f"Recovery worker DB error: {exc}")
                 continue
             if target is None or self._worker_stop.is_set():
                 break
@@ -677,7 +1160,7 @@ class RealTimeProtection(QObject):
         return True
 
     def _scan_file(self, file_path: Path) -> Optional[ThreatItem]:
-        """Scan a single file through SentinelEngine and fallback compatibility rules."""
+        """Scan a single file through SentinelEngine and handle verdict enforcement."""
         try:
             res = self._engine.scan_file(
                 file_path,
@@ -749,30 +1232,41 @@ class RealTimeProtection(QObject):
         return self._scan_file(file_path)
 
     def reload_definitions(self) -> str:
-        """Hot-reload core engine detectors, legacy definitions, and scanned-file caches."""
+        """Hot-reload core engine detectors, legacy definitions, caches, and recovery generation."""
         self._engine.reload_definitions()
         self.signature_db.sync_with_definition_store(self._engine.definition_store)
         self.signature_checker.clear_cache()
-        with self._lock:
-            self._scanned_files.clear()
+        self.invalidate_recovery_generation(reset_active_jobs=True)
         return self._engine.definition_store.version
 
     def get_health(self) -> dict[str, Any]:
-        """Return explicit real-time protection health state and diagnostics."""
+        """Return explicit real-time protection health state, coverage, and recovery telemetry."""
         state, reasons = self._compute_health()
+        job_counts = self._recovery_store.counts()
         return {
             "state": state.value,
             "enabled": self._enabled,
             "observer_alive": bool(self._observer and self._observer.is_alive()),
             "worker_alive": bool(self._worker_thread and self._worker_thread.is_alive()),
             "watched_paths": len(self._watched_paths),
+            "configured_roots": list(self._configured_roots),
+            "failed_roots": dict(self._failed_roots),
+            "skipped_roots": dict(self._skipped_roots),
+            "coverage_ratio": self._compute_coverage_ratio(),
             "dirty_dirs_pending": len(self._dirty_dirs),
+            "pending_recovery_jobs": job_counts["pending"],
+            "completed_recovery_jobs": job_counts["completed"],
+            "failed_recovery_jobs": job_counts["failed"],
+            "recovery_generation": self.recovery_generation,
+            "startup_reconcile_status": self._startup_reconcile_status,
+            "startup_reconcile_error": self._startup_reconcile_error,
+            "startup_reconciled_files": self._startup_reconciled_files,
             "dropped_events": self._dropped_events,
             "unrecovered_drops": self._unrecovered_drops,
             "dropped_recoveries": self._dropped_recoveries,
-            "startup_reconciled_files": self._startup_reconciled_files,
             "monitoring_errors": self._monitoring_errors,
             "restarts_attempted": self._restarts_attempted,
+            "tamper_issues": list(self._tamper_issues),
             "last_error": self._last_error,
             "reasons": reasons,
         }
@@ -784,14 +1278,18 @@ class RealTimeProtection(QObject):
             "health_state": health["state"],
             "watched_paths": len(self._watched_paths),
             "watched_paths_list": [str(p) for p in self._watched_paths],
+            "failed_roots": health["failed_roots"],
+            "coverage_ratio": health["coverage_ratio"],
             "recently_scanned": len(self._scanned_files),
             "queue_size": self._event_queue.qsize(),
             "queue_maxsize": self._queue_maxsize,
             "dropped_events": self._dropped_events,
             "dirty_dirs_pending": health["dirty_dirs_pending"],
+            "pending_recovery_jobs": health["pending_recovery_jobs"],
+            "recovery_generation": health["recovery_generation"],
             "dropped_recoveries": self._dropped_recoveries,
+            "startup_reconcile_status": health["startup_reconcile_status"],
             "startup_reconciled_files": self._startup_reconciled_files,
             "monitoring_errors": self._monitoring_errors,
             "last_error": self._last_error,
         }
-

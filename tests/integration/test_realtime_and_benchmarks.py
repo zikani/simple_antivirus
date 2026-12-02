@@ -15,7 +15,12 @@ from sentinel.engine.scanning.cache import ScanCache
 
 
 def test_realtime_debouncing_queue_overflow_and_clean_shutdown(tmp_path: Path):
-    rt = RealTimeProtection(queue_maxsize=8, debounce_seconds=0.3)
+    rt = RealTimeProtection(
+        queue_maxsize=8,
+        debounce_seconds=0.3,
+        startup_reconcile=False,
+        recovery_db_path=tmp_path / "rt_recovery.db",
+    )
     assert rt.enable() is True
     try:
         assert rt.add_watch_path(tmp_path) is True

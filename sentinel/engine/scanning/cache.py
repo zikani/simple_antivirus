@@ -1,8 +1,12 @@
-"""Persistent, version-aware SQLite scan cache for Sentinel Core."""
+"""Persistent, HMAC-verified, version-aware SQLite scan cache for Sentinel Core."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
+import secrets
 import sqlite3
 import threading
 from contextlib import closing
@@ -35,10 +39,8 @@ DEFAULT_CACHE_TTL_SECONDS = 7 * 86400
 class ScanCache:
     """
     Persistent scan cache keyed by (path, size_bytes, mtime_ns, device_id, inode, sha256,
-    engine_version, definition_version, policy_sig) with freshness TTL & completeness guard.
-
-    Incomplete inspections, detector errors, inaccessible/skipped/unsupported/cancelled scans,
-    and mid-scan identity mutations are NEVER persisted as clean results.
+    engine_version, definition_version, policy_sig) with freshness TTL, HMAC row integrity,
+    and completeness/snapshot consistency enforcement.
     """
 
     def __init__(
@@ -55,7 +57,66 @@ class ScanCache:
         self._pending_writes: list[tuple] = []
         self._batch_depth = 0
         self._batch_connection: Optional[sqlite3.Connection] = None
+        self.hmac_key_path = self.db_path.parent / f".{self.db_path.stem}.hmac.key"
+        self._hmac_key = self._load_or_create_hmac_key()
         self._init_schema()
+
+    def _load_or_create_hmac_key(self) -> bytes:
+        key_path = self.hmac_key_path
+        if key_path.exists() and not key_path.is_symlink():
+            raw = key_path.read_bytes()
+            if len(raw) == 32:
+                return raw
+        key = secrets.token_bytes(32)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+        try:
+            fd = os.open(key_path, flags, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(key)
+        except OSError:
+            pass
+        return key
+
+    def _compute_row_hmac(
+        self,
+        *,
+        path: str,
+        size_bytes: int,
+        mtime_ns: int,
+        device_id: int,
+        inode: int,
+        sha256: str,
+        engine_version: str,
+        definition_version: str,
+        policy_sig: str,
+        status: str,
+        verdict: str,
+        file_type: str,
+        reason: str,
+        evidence_json: str,
+        cached_at: str,
+    ) -> str:
+        payload = "|".join(
+            [
+                "v1",
+                path,
+                str(int(size_bytes)),
+                str(int(mtime_ns)),
+                str(int(device_id)),
+                str(int(inode)),
+                sha256.lower(),
+                engine_version,
+                definition_version,
+                policy_sig,
+                status,
+                verdict,
+                file_type,
+                reason,
+                evidence_json,
+                cached_at,
+            ]
+        )
+        return hmac.new(self._hmac_key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def begin_batch(self) -> None:
         """Defer cache writes until the current scan batch has finished."""
@@ -106,9 +167,9 @@ class ScanCache:
             INSERT OR REPLACE INTO scan_cache (
                 path, size_bytes, mtime_ns, device_id, inode, sha256,
                 engine_version, definition_version, policy_sig,
-                status, verdict, file_type, reason, evidence_json, cached_at
+                status, verdict, file_type, reason, evidence_json, cached_at, row_hmac
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             pending,
         )
@@ -150,6 +211,7 @@ class ScanCache:
                     reason TEXT NOT NULL,
                     evidence_json TEXT NOT NULL,
                     cached_at TEXT NOT NULL,
+                    row_hmac TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (
                         path, size_bytes, mtime_ns, sha256,
                         engine_version, definition_version, policy_sig
@@ -166,6 +228,8 @@ class ScanCache:
                 conn.execute("ALTER TABLE scan_cache ADD COLUMN device_id INTEGER NOT NULL DEFAULT 0")
             if "inode" not in cols:
                 conn.execute("ALTER TABLE scan_cache ADD COLUMN inode INTEGER NOT NULL DEFAULT 0")
+            if "row_hmac" not in cols:
+                conn.execute("ALTER TABLE scan_cache ADD COLUMN row_hmac TEXT NOT NULL DEFAULT ''")
             conn.commit()
 
     def lookup(
@@ -181,15 +245,17 @@ class ScanCache:
         device_id: int = 0,
         inode: int = 0,
     ) -> Optional[FileScanResult]:
+        if not sha256 or len(sha256) != 64:
+            return None
         with self._lock:
             if self._batch_depth == 0 and self._pending_writes:
                 self.flush()
         params = (
-            str(path), size_bytes, mtime_ns, int(device_id), int(inode), sha256,
+            str(path), size_bytes, mtime_ns, int(device_id), int(inode), sha256.lower(),
             engine_version, definition_version, policy_sig,
         )
         query = """
-            SELECT status, verdict, file_type, reason, evidence_json, cached_at
+            SELECT status, verdict, file_type, reason, evidence_json, cached_at, row_hmac
             FROM scan_cache
             WHERE path = ? AND size_bytes = ? AND mtime_ns = ? AND device_id = ? AND inode = ?
               AND sha256 = ? AND engine_version = ? AND definition_version = ? AND policy_sig = ?
@@ -201,6 +267,30 @@ class ScanCache:
                 with closing(self._connect()) as conn:
                     row = conn.execute(query, params).fetchone()
         if not row:
+            return None
+
+        row_hmac = str(row["row_hmac"] or "")
+        expected_hmac = self._compute_row_hmac(
+            path=str(path),
+            size_bytes=size_bytes,
+            mtime_ns=mtime_ns,
+            device_id=device_id,
+            inode=inode,
+            sha256=sha256.lower(),
+            engine_version=engine_version,
+            definition_version=definition_version,
+            policy_sig=policy_sig,
+            status=row["status"],
+            verdict=row["verdict"],
+            file_type=row["file_type"],
+            reason=row["reason"],
+            evidence_json=row["evidence_json"],
+            cached_at=row["cached_at"],
+        )
+        if not row_hmac or not hmac.compare_digest(row_hmac, expected_hmac):
+            return None
+
+        if row["status"] not in CACHEABLE_OUTCOMES:
             return None
 
         try:
@@ -233,10 +323,11 @@ class ScanCache:
             verdict=Verdict(row["verdict"]),
             file_type=row["file_type"],
             size_bytes=size_bytes,
-            sha256=sha256,
+            sha256=sha256.lower(),
             evidence=evidence,
             reason=row["reason"],
             cached=True,
+            snapshot_consistent=True,
             device_id=device_id,
             inode=inode,
         )
@@ -257,6 +348,7 @@ class ScanCache:
             or not result.sha256
             or not result.inspection_complete
             or not result.file_identity_verified
+            or not getattr(result, "snapshot_consistent", True)
             or bool(result.detector_errors)
         ):
             return
@@ -279,13 +371,30 @@ class ScanCache:
             ]
         )
         now = datetime.now(timezone.utc).isoformat()
+        row_hmac = self._compute_row_hmac(
+            path=str(result.path),
+            size_bytes=result.size_bytes,
+            mtime_ns=mtime_ns,
+            device_id=device_id,
+            inode=inode,
+            sha256=result.sha256.lower(),
+            engine_version=engine_version,
+            definition_version=definition_version,
+            policy_sig=policy_sig,
+            status=result.status.value,
+            verdict=result.verdict.value,
+            file_type=result.file_type,
+            reason=result.reason,
+            evidence_json=evidence_payload,
+            cached_at=now,
+        )
         row = (
             str(result.path),
             result.size_bytes,
             mtime_ns,
             int(device_id),
             int(inode),
-            result.sha256,
+            result.sha256.lower(),
             engine_version,
             definition_version,
             policy_sig,
@@ -295,6 +404,7 @@ class ScanCache:
             result.reason,
             evidence_payload,
             now,
+            row_hmac,
         )
         with self._lock:
             self._pending_writes.append(row)

@@ -1069,6 +1069,13 @@ class BinaryProtocolCodec:
 class NativeServiceTransport:
     """Abstract bidirectional binary transport to the native SentinelService host."""
 
+    def __enter__(self) -> "NativeServiceTransport":
+        self.connect()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
     def connect(self) -> bool:
         raise NotImplementedError
 
@@ -1082,42 +1089,75 @@ class NativeServiceTransport:
         raw_req = BinaryProtocolCodec.encode_ipc_message(msg)
         raw_reply = self.exchange(raw_req)
         reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.request_id != msg.request_id:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD,
+                f"IPC response request_id mismatch: expected {msg.request_id}, got {reply.request_id}",
+            )
         return reply.status_code
 
     def poll_event(self) -> Optional[DriverMessage]:
+        req_id = f"poll-{time.time_ns()}"
         req = DriverMessage(
             protocol_version=PROTOCOL_VERSION,
             message_type=MessageType.EVENT_POLL,
             payload_length=0,
-            request_id=f"poll-{time.time_ns()}",
+            request_id=req_id,
             correlation_id="engine-poll",
             timestamp_utc_ns=time.time_ns(),
         )
         raw_reply = self.exchange(BinaryProtocolCodec.encode_ipc_message(req))
         reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
         if reply.message_type == MessageType.EVENT_EMPTY:
+            if reply.request_id != req_id:
+                raise ProtocolValidationError(
+                    StatusCode.MALFORMED_PAYLOAD,
+                    "IPC EVENT_EMPTY response request_id mismatch",
+                )
             return None
+        if reply.message_type == MessageType.ERROR:
+            raise ProtocolValidationError(
+                reply.status_code,
+                f"IPC EVENT_POLL rejected by service: {reply.status_code.value}",
+            )
+        if reply.message_type not in (MessageType.FILE_EVENT, MessageType.MOCK_EVENT):
+            raise ProtocolValidationError(
+                StatusCode.INVALID_TYPE,
+                f"Unexpected response type for EVENT_POLL: {reply.message_type.value}",
+            )
         return reply
 
     def push_policy(self, snapshot: PolicySnapshot) -> StatusCode:
+        req_id = f"pol-{time.time_ns()}"
         raw_req = BinaryProtocolCodec.encode_policy_push(
-            snapshot, request_id=f"pol-{time.time_ns()}"
+            snapshot, request_id=req_id
         )
         raw_reply = self.exchange(raw_req)
         reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.request_id != req_id:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD,
+                f"IPC policy push request_id mismatch: expected {req_id}, got {reply.request_id}",
+            )
         return reply.status_code
 
     def query_health(self) -> tuple[StatusCode, Optional[ServiceHealth]]:
+        req_id = f"health-{time.time_ns()}"
         req = DriverMessage(
             protocol_version=PROTOCOL_VERSION,
             message_type=MessageType.HEALTH_QUERY,
             payload_length=0,
-            request_id=f"health-{time.time_ns()}",
+            request_id=req_id,
             correlation_id="health-check",
             timestamp_utc_ns=time.time_ns(),
         )
         raw_reply = self.exchange(BinaryProtocolCodec.encode_ipc_message(req))
         reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.request_id != req_id:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD,
+                f"IPC health query request_id mismatch: expected {req_id}, got {reply.request_id}",
+            )
         if reply.message_type != MessageType.HEALTH_REPORT or not reply.payload:
             return reply.status_code, None
         p = reply.payload
@@ -1157,6 +1197,14 @@ def _configure_kernel32(kernel32: Any) -> Any:
             ctypes.c_void_p,
         ]
         kernel32.CreateFileW.restype = ctypes.c_void_p
+
+    if hasattr(kernel32, "WaitNamedPipeW"):
+        kernel32.WaitNamedPipeW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
+        kernel32.WaitNamedPipeW.restype = ctypes.c_int32
+
+    if hasattr(kernel32, "GetLastError"):
+        kernel32.GetLastError.argtypes = []
+        kernel32.GetLastError.restype = ctypes.c_uint32
 
     if hasattr(kernel32, "SetNamedPipeHandleState"):
         kernel32.SetNamedPipeHandleState.argtypes = [
@@ -1207,6 +1255,7 @@ class Win32NamedPipeTransport(NativeServiceTransport):
     _PIPE_READMODE_MESSAGE = 0x00000002
     _SECURITY_SQOS_PRESENT = 0x00100000
     _SECURITY_IDENTIFICATION = 0x00010000
+    _ERROR_PIPE_BUSY = 231
     _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
     def __init__(
@@ -1214,11 +1263,13 @@ class Win32NamedPipeTransport(NativeServiceTransport):
         pipe_name: str = r"\\.\pipe\SentinelCoreIPC",
         *,
         kernel32: Any = None,
+        busy_wait_ms: int = 1000,
     ) -> None:
         self.pipe_name = pipe_name
         self._lock = threading.Lock()
         self._handle: Any = None
         self._custom_kernel32 = kernel32
+        self._busy_wait_ms = max(50, int(busy_wait_ms))
         if kernel32 is not None:
             _configure_kernel32(kernel32)
 
@@ -1236,19 +1287,40 @@ class Win32NamedPipeTransport(NativeServiceTransport):
         with self._lock:
             if self._handle is not None:
                 return True
-            handle = kernel32.CreateFileW(
-                self.pipe_name,
-                self._GENERIC_READ | self._GENERIC_WRITE,
-                0,
-                None,
-                self._OPEN_EXISTING,
-                self._SECURITY_SQOS_PRESENT | self._SECURITY_IDENTIFICATION,
-                None,
-            )
+            handle = None
+            for attempt in range(3):
+                handle = kernel32.CreateFileW(
+                    self.pipe_name,
+                    self._GENERIC_READ | self._GENERIC_WRITE,
+                    0,
+                    None,
+                    self._OPEN_EXISTING,
+                    self._SECURITY_SQOS_PRESENT | self._SECURITY_IDENTIFICATION,
+                    None,
+                )
+                if handle is not None and handle != 0 and handle != self._INVALID_HANDLE_VALUE:
+                    break
+                err = (
+                    kernel32.GetLastError()
+                    if hasattr(kernel32, "GetLastError")
+                    else 0
+                )
+                if (
+                    attempt < 2
+                    and err == self._ERROR_PIPE_BUSY
+                    and hasattr(kernel32, "WaitNamedPipeW")
+                ):
+                    if kernel32.WaitNamedPipeW(self.pipe_name, self._busy_wait_ms):
+                        continue
+                return False
+
             if handle is None or handle == 0 or handle == self._INVALID_HANDLE_VALUE:
                 return False
+
             mode = ctypes.c_uint32(self._PIPE_READMODE_MESSAGE)
-            kernel32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None)
+            if not kernel32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None):
+                kernel32.CloseHandle(handle)
+                return False
             self._handle = handle
             return True
 

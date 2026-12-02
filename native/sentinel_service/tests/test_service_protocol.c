@@ -73,6 +73,23 @@ static void test_protocol_validation_rejects_bad_messages(void) {
 
     bad = make_valid_file_event("req$bad", "C:\\temp\\test.txt");
     TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    bad = make_valid_file_event("req-6", "C:\\temp\\bad\npath.txt");
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    bad = make_valid_file_event("req-7", "C:\\temp\\test.txt");
+    bad.header.flags = 0x8000u;
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    bad = make_valid_file_event("req-8", "C:\\temp\\test.txt");
+    bad.reserved = 1u;
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    bad = make_valid_file_event("req-9", "C:\\temp\\test.txt");
+    bad.has_file_identity = 0u;
+    bad.header.message_type = SENTINEL_MSG_HEALTH_QUERY;
+    bad.header.payload_length = 8u;
+    TEST_CHECK(sentinel_validate_message(&bad) == SENTINEL_STATUS_INVALID_LENGTH);
 }
 
 static void test_driver_record_protocol_validation_and_ingestion(void) {

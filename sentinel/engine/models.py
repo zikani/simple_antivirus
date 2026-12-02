@@ -193,6 +193,7 @@ class FileScanResult:
     completeness: InspectionCompleteness = InspectionCompleteness.COMPLETE
     detector_errors: list[str] = field(default_factory=list)
     file_identity_verified: bool = True
+    snapshot_consistent: bool = True
     device_id: Optional[int] = None
     inode: Optional[int] = None
 

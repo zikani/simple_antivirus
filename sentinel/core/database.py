@@ -45,7 +45,8 @@ class Database:
                 filename TEXT NOT NULL,
                 threat_type TEXT NOT NULL,
                 reason TEXT NOT NULL,
-                quarantined_at TEXT NOT NULL
+                quarantined_at TEXT NOT NULL,
+                sha256 TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS stats (
                 key TEXT PRIMARY KEY,
@@ -70,6 +71,9 @@ class Database:
             );
             """
         )
+        cols = {row["name"] for row in cur.execute("PRAGMA table_info(quarantine)").fetchall()}
+        if "sha256" not in cols:
+            cur.execute("ALTER TABLE quarantine ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''")
         self._conn.commit()
 
     def _seed_if_empty(self) -> None:
@@ -172,14 +176,15 @@ class Database:
         filename: str,
         threat_type: str,
         reason: str,
+        sha256: str = "",
     ) -> int:
         cur = self._conn.cursor()
         now = datetime.now()
         cur.execute(
             """
             INSERT INTO quarantine
-            (original_path, quarantine_path, filename, threat_type, reason, quarantined_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            (original_path, quarantine_path, filename, threat_type, reason, quarantined_at, sha256)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 original_path,
@@ -188,6 +193,7 @@ class Database:
                 threat_type,
                 reason,
                 now.isoformat(),
+                sha256.lower(),
             ),
         )
         self._conn.commit()
@@ -205,6 +211,7 @@ class Database:
                 r["threat_type"],
                 r["reason"],
                 datetime.fromisoformat(r["quarantined_at"]),
+                r["sha256"] if "sha256" in r.keys() else "",
             )
             for r in cur.fetchall()
         ]
@@ -228,6 +235,7 @@ class Database:
             r["threat_type"],
             r["reason"],
             datetime.fromisoformat(r["quarantined_at"]),
+            r["sha256"] if "sha256" in r.keys() else "",
         )
 
     def delete_quarantine_record(self, record_id: int) -> None:

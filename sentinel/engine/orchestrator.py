@@ -65,6 +65,9 @@ class ScanOrchestrator:
                     Path(f"{db_file}-journal"),
                 ]
             )
+        hmac_key = getattr(cache, "hmac_key_path", None)
+        if hmac_key is not None:
+            self.system_exclusions.append(Path(hmac_key))
 
     def register_detector(self, detector: Detector) -> None:
         self.detectors.append(detector)
@@ -127,6 +130,11 @@ class ScanOrchestrator:
                 behavioral_enabled=request.behavioral_enabled,
                 heuristic_sensitivity=request.heuristic_sensitivity,
                 cancellation_token=request.cancellation_token,
+                content=snap.content,
+                content_complete=snap.content_complete,
+                device_id=snap.device_id,
+                inode=snap.inode,
+                mtime_ns=snap.mtime_ns,
             )
             return self._run_detectors(ctx)
         except OSError as exc:
@@ -255,11 +263,17 @@ class ScanOrchestrator:
             behavioral_enabled=request.behavioral_enabled,
             heuristic_sensitivity=request.heuristic_sensitivity,
             cancellation_token=token,
+            content=snap.content,
+            content_complete=snap.content_complete,
+            device_id=snap.device_id,
+            inode=snap.inode,
+            mtime_ns=snap.mtime_ns,
         )
 
         evidence, detector_errors = self._run_detectors(context)
         non_clean_archive_outcome: Optional[FileOutcome] = None
         archive_reason = ""
+        archive_partial = False
 
         if request.scan_archives and file_type == "zip_archive":
             arc_outcome = self.archive_scanner.scan_zip(
@@ -275,6 +289,7 @@ class ScanOrchestrator:
             evidence.extend(arc_outcome.evidence)
             if arc_outcome.member_errors:
                 detector_errors.extend(arc_outcome.member_errors)
+            archive_partial = bool(arc_outcome.partial_scan or arc_outcome.skipped_entries > 0)
             non_clean_archive_outcome = ArchiveScanner.map_non_clean_outcome(arc_outcome)
             if arc_outcome.corrupt_error:
                 archive_reason = arc_outcome.corrupt_error
@@ -284,9 +299,12 @@ class ScanOrchestrator:
                 archive_reason = arc_outcome.unsupported_reason
             elif arc_outcome.limit_exceeded:
                 archive_reason = arc_outcome.limit_exceeded
+            elif arc_outcome.uninspected_reasons:
+                archive_reason = "; ".join(arc_outcome.uninspected_reasons)
 
-        # Revalidate file identity after detectors finish so concurrent writes don't get cached/trusted
+        # Revalidate file identity and detector hash consistency after detectors finish
         identity_verified = snap.identity_verified
+        snapshot_consistent = snap.identity_verified
         try:
             post_st = os.lstat(item.path)
             if (
@@ -296,9 +314,27 @@ class ScanOrchestrator:
                 or post_st.st_mtime_ns != snap.mtime_ns
             ):
                 identity_verified = False
+                snapshot_consistent = False
         except OSError:
             identity_verified = False
+            snapshot_consistent = False
 
+        consistent_evidence: list[DetectionEvidence] = []
+        for ev in evidence:
+            if (
+                ev.file_hash
+                and snap.sha256
+                and not ev.metadata.get("archive_member")
+                and ev.file_hash.lower() != snap.sha256.lower()
+            ):
+                snapshot_consistent = False
+                detector_errors.append(
+                    f"{ev.engine}: evidence hash {ev.file_hash} mismatches snapshot {snap.sha256}"
+                )
+            else:
+                consistent_evidence.append(ev)
+
+        evidence = consistent_evidence
         decision = VerdictPolicy.evaluate(evidence)
         final_status = decision.status
         final_verdict = decision.verdict
@@ -318,11 +354,11 @@ class ScanOrchestrator:
             else:
                 completeness = InspectionCompleteness.PARTIAL
 
-        # Unsupported/corrupt archive must NOT silently look clean when no threat was proven
+        # Unsupported/corrupt/partial archive must NOT silently look COMPLETE/CLEAN
         if final_status == FileOutcome.CLEAN and non_clean_archive_outcome is not None:
             final_status = non_clean_archive_outcome
             final_verdict = Verdict.UNKNOWN
-            final_reason = archive_reason
+            final_reason = archive_reason or "Archive inspection incomplete."
             inspection_complete = False
             completeness = (
                 InspectionCompleteness.FAILED
@@ -331,13 +367,21 @@ class ScanOrchestrator:
             )
             if non_clean_archive_outcome == FileOutcome.ERROR:
                 error_msg = archive_reason
-        elif non_clean_archive_outcome is not None:
-            inspection_complete = False
-            completeness = InspectionCompleteness.PARTIAL
-
-        if not identity_verified:
+        elif non_clean_archive_outcome is not None or archive_partial:
             inspection_complete = False
             if completeness == InspectionCompleteness.COMPLETE:
+                completeness = InspectionCompleteness.PARTIAL
+
+        if not identity_verified or not snapshot_consistent:
+            inspection_complete = False
+            if final_status == FileOutcome.CLEAN:
+                final_status = FileOutcome.ERROR
+                final_verdict = Verdict.UNKNOWN
+                completeness = InspectionCompleteness.FAILED
+                final_reason = "File changed on disk during inspection (snapshot consistency check failed)."
+                if not error_msg:
+                    error_msg = final_reason
+            elif completeness == InspectionCompleteness.COMPLETE:
                 completeness = InspectionCompleteness.PARTIAL
 
         result = FileScanResult(
@@ -357,11 +401,18 @@ class ScanOrchestrator:
             completeness=completeness,
             detector_errors=detector_errors,
             file_identity_verified=identity_verified,
+            snapshot_consistent=snapshot_consistent,
             device_id=snap.device_id,
             inode=snap.inode,
         )
 
-        if request.use_cache and inspection_complete and identity_verified and not detector_errors:
+        if (
+            request.use_cache
+            and inspection_complete
+            and identity_verified
+            and snapshot_consistent
+            and not detector_errors
+        ):
             self.cache.store(
                 result,
                 mtime_ns=snap.mtime_ns,

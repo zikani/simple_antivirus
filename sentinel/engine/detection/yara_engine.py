@@ -95,7 +95,14 @@ class YaraDetector(BaseDetector):
             return []
 
         try:
-            matches = self._compiled_rules.match(str(context.path), timeout=5)
+            if context.content is not None and (
+                context.content_complete or len(context.content) >= context.size_bytes
+            ):
+                matches = self._compiled_rules.match(data=context.content, timeout=5)
+            else:
+                matches = self._compiled_rules.match(
+                    data=context.read_bytes(), timeout=5
+                )
         except Exception as exc:
             raise RuntimeError(f"YARA match failure on {context.path}: {exc}") from exc
 

@@ -6,7 +6,6 @@ import re
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.models import DetectionEvidence, EvidenceStrength
-from sentinel.engine.scanning.file_reader import read_bounded_bytes
 
 SCRIPT_EXTENSIONS = frozenset(
     {".ps1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".hta", ".wsf", ".wsh", ".sct", ".py"}
@@ -43,7 +42,7 @@ class ScriptStaticAnalyzer(BaseDetector):
         if ext not in SCRIPT_EXTENSIONS and context.file_type != "script":
             return []
 
-        raw = read_bounded_bytes(context.path, max_bytes=1024 * 1024)
+        raw = context.read_bytes(max_bytes=1024 * 1024)
 
         if b"\x00" in raw[:4096]:
             # UTF-16LE BOM / encoded PowerShell or binary disguise

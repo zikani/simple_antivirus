@@ -329,7 +329,12 @@ def test_cache_invalidates_on_ttl_and_definition_counts(tmp_path: Path):
 
 
 def test_realtime_health_states_dirty_recovery_and_startup_reconcile(tmp_path: Path):
-    rt = RealTimeProtection(queue_maxsize=8, debounce_seconds=0.0, startup_reconcile=False)
+    rt = RealTimeProtection(
+        queue_maxsize=8,
+        debounce_seconds=0.0,
+        startup_reconcile=False,
+        recovery_db_path=tmp_path / "rt_recovery.db",
+    )
     assert rt.get_health()["state"] == ProtectionHealth.STOPPED.value
 
     assert rt.enable() is True

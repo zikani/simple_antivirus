@@ -16,6 +16,7 @@ from sentinel.engine.response.quarantine import (
     RecoverableQuarantineService,
 )
 from sentinel.engine.response.recovery import reconcile_incomplete
+from sentinel.engine.scanning.file_reader import compute_sha256_streaming
 from sentinel.utils.paths import quarantine_dir
 
 logger = logging.getLogger("sentinel.core.quarantine")
@@ -23,8 +24,8 @@ logger = logging.getLogger("sentinel.core.quarantine")
 
 class QuarantineManager:
     """
-    Desktop quarantine adapter wrapping RecoverableQuarantineService while preserving
-    the sentinel.db quarantine table and QuarantineRecord API for UI callers.
+    Desktop quarantine adapter wrapping RecoverableQuarantineService while enforcing
+    verified metadata/hash integrity and explicit unverified recovery confirmation.
     """
 
     def __init__(self, db: Optional[Database]):
@@ -63,11 +64,11 @@ class QuarantineManager:
                 filename=entry.filename,
                 threat_type=threat_type,
                 reason=reason,
+                sha256=entry.sha256,
             )
             return self.db.get_quarantine_by_id(record_id)
         except (OSError, QuarantineError, shutil.Error) as exc:
             logger.warning("Quarantine failed for %s: %s", source, exc)
-            # Roll back service isolation if app DB write failed after isolation
             if entry is not None:
                 try:
                     self._service.restore(entry.entry_id, overwrite=True)
@@ -76,6 +77,10 @@ class QuarantineManager:
             return None
 
     def restore(self, record_id: int, *, overwrite: bool = False) -> bool:
+        """
+        Restore a quarantined file only after metadata HMAC and trusted SHA-256 verification.
+        Unverified legacy artifacts lacking a trusted hash/index entry are refused by default.
+        """
         if self.db is None:
             return False
         record = self.db.get_quarantine_by_id(record_id)
@@ -92,12 +97,11 @@ class QuarantineManager:
                 logger.warning("Restore collision blocked: %s", exc)
                 return False
             except (OSError, QuarantineError) as exc:
-                logger.warning("Restore failed for record %s: %s", record_id, exc)
+                logger.warning("Verified restore failed for record %s: %s", record_id, exc)
                 return False
 
-        # Legacy records without a corresponding RecoverableQuarantineService entry are
-        # only permitted inside the verified vault directory after strict containment
-        # and plaintext verification (never move arbitrary paths or encrypted blobs).
+        # Legacy records without a verified index entry must carry a trusted SHA-256
+        # and match the stored plaintext artifact inside the vault.
         quarantine_path = Path(record.quarantine_path)
         original_path = Path(record.original_path)
         try:
@@ -114,17 +118,89 @@ class QuarantineManager:
         if original_path.exists() and not overwrite:
             return False
 
+        expected_sha = (record.sha256 or "").strip().lower()
+        if len(expected_sha) != 64:
+            logger.warning(
+                "Refusing unverified legacy restore for record %s without trusted SHA-256; "
+                "use restore_unverified(..., allow_unverified=True) for explicit recovery.",
+                record_id,
+            )
+            return False
+
         try:
             with open(quarantine_path, "rb") as chk:
                 if chk.read(9) == b"SENTQUAR1":
                     logger.warning("Blocked unauthenticated restore of encrypted artifact: %s", quarantine_path)
                     return False
+            actual_sha, _ = compute_sha256_streaming(quarantine_path)
+            if actual_sha.lower() != expected_sha:
+                logger.warning(
+                    "Legacy restore SHA-256 mismatch for %s (%s != %s)",
+                    quarantine_path,
+                    actual_sha,
+                    expected_sha,
+                )
+                return False
             original_path.parent.mkdir(parents=True, exist_ok=True)
             os.replace(quarantine_path, original_path)
             self.db.delete_quarantine_record(record_id)
             return True
         except OSError as exc:
-            logger.warning("Hardened legacy restore failed for %s: %s", record_id, exc)
+            logger.warning("Verified legacy restore failed for %s: %s", record_id, exc)
+            return False
+
+    def restore_unverified(
+        self,
+        record_id: int,
+        *,
+        allow_unverified: bool = False,
+        overwrite: bool = False,
+        destination_override: Optional[Path] = None,
+    ) -> bool:
+        """Explicit recovery mode for quarantined records lacking trusted metadata/hash verification."""
+        if not allow_unverified or self.db is None:
+            return False
+        record = self.db.get_quarantine_by_id(record_id)
+        if not record:
+            return False
+
+        entry = self._find_entry_for_record(record)
+        if entry is not None:
+            try:
+                self._service.restore_unverified(
+                    entry.entry_id,
+                    allow_unverified=True,
+                    overwrite=overwrite,
+                    destination_override=destination_override,
+                )
+                self.db.delete_quarantine_record(record_id)
+                return True
+            except (OSError, QuarantineError) as exc:
+                logger.warning("Unverified recovery failed for record %s: %s", record_id, exc)
+                return False
+
+        quarantine_path = Path(record.quarantine_path)
+        original_path = Path(destination_override) if destination_override else Path(record.original_path)
+        try:
+            self._service._assert_inside_vault(quarantine_path)
+        except Exception as exc:
+            logger.warning("Blocked unverified recovery escaping vault (%s): %s", quarantine_path, exc)
+            return False
+        if not quarantine_path.exists() or not quarantine_path.is_file() or quarantine_path.is_symlink():
+            return False
+        if original_path.is_symlink():
+            return False
+        if original_path.exists() and not overwrite:
+            return False
+        try:
+            with open(quarantine_path, "rb") as chk:
+                if chk.read(9) == b"SENTQUAR1":
+                    return False
+            original_path.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(quarantine_path, original_path)
+            self.db.delete_quarantine_record(record_id)
+            return True
+        except OSError:
             return False
 
     def delete_permanently(self, record_id: int) -> bool:

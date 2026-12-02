@@ -27,6 +27,7 @@ from sentinel.engine.models import (
     ScanResult,
 )
 from sentinel.engine.orchestrator import ScanOrchestrator
+from sentinel.engine.response.tamper import IntegrityReport, TamperGuard
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
 from sentinel.engine.scanning.cache import ScanCache, get_shared_scan_cache
 from sentinel.utils.paths import app_data_dir, quarantine_dir, signatures_path
@@ -215,12 +216,39 @@ class SentinelEngine:
             return res.files[0]
         raise FileNotFoundError(f"Scan produced no result for {path}")
 
+    def verify_integrity(
+        self,
+        *,
+        quarantine_service: object = None,
+        policy_path: Optional[Path] = None,
+        repair: bool = False,
+    ) -> IntegrityReport:
+        """Verify security integrity across definitions, vault, audit log, and policy."""
+        from sentinel.engine.response.quarantine import RecoverableQuarantineService
+
+        q_svc = (
+            quarantine_service
+            if isinstance(quarantine_service, RecoverableQuarantineService)
+            else None
+        )
+        guard = TamperGuard(
+            definition_store=self.definition_store,
+            quarantine_service=q_svc,
+            policy_path=policy_path,
+            lkg_dir=self.definition_store.db_path.parent / "definitions_lkg",
+        )
+        report = guard.verify(repair=repair)
+        if report.repaired_components and "definitions_store" in report.repaired_components:
+            self.reload_definitions()
+        return report
+
 
 __all__ = [
     "CancellationToken",
     "EngineConfig",
     "FileScanResult",
     "InspectionCompleteness",
+    "IntegrityReport",
     "ProgressCallback",
     "ScanProfile",
     "ScanRequest",

@@ -190,6 +190,231 @@ static __inline int sentinel_mf_validate_connect_context(
     return 1;
 }
 
+#define SENTINEL_MF_POLICY_CFG_MAGIC  0x5043544Eu /* 'NTCP' */
+#define SENTINEL_MF_VERDICT_MAGIC     0x5644544Eu /* 'NTDV' */
+
+typedef struct SentinelMfPolicyConfigUpdate {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t policy_version;
+    uint32_t active_mode;
+    uint32_t decision_deadline_ms;
+    uint32_t enforce_known_malicious_only;
+} SentinelMfPolicyConfigUpdate;
+
+typedef struct SentinelMfVerdictUpdate {
+    uint32_t magic;
+    uint32_t reserved;
+    uint64_t path_hash;
+    SentinelMfPolicyDecision decision;
+} SentinelMfVerdictUpdate;
+
+typedef struct SentinelMfVerdictCacheEntry {
+    uint32_t valid;
+    uint32_t policy_version;
+    uint64_t path_hash;
+    uint64_t volume_serial;
+    uint64_t file_size_bytes;
+    uint64_t mtime_ns;
+    uint32_t action;
+    uint32_t expires_at_tick_ms;
+} SentinelMfVerdictCacheEntry;
+
+typedef struct SentinelMfVerdictCache {
+    SentinelMfVerdictCacheEntry entries[SENTINEL_MF_POLICY_CACHE_SIZE];
+    uint32_t next_slot;
+    uint32_t active_policy_version;
+    uint64_t pre_create_checks;
+    uint64_t pre_create_denies;
+    uint64_t cache_hits;
+    uint64_t cache_misses;
+    uint64_t cache_expiries;
+} SentinelMfVerdictCache;
+
+static __inline uint64_t sentinel_mf_hash_utf16_ci(
+    const uint16_t* chars,
+    uint16_t count
+) {
+    uint64_t h = 14695981039346656037ULL;
+    uint16_t i;
+    if (!chars || count == 0u) {
+        return 0u;
+    }
+    for (i = 0u; i < count; ++i) {
+        uint16_t c = chars[i];
+        if (c >= (uint16_t)'A' && c <= (uint16_t)'Z') {
+            c = (uint16_t)(c + 32u);
+        }
+        h ^= (uint64_t)(c & 0xFFu);
+        h *= 1099511628211ULL;
+        h ^= (uint64_t)((c >> 8) & 0xFFu);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static __inline void sentinel_mf_verdict_cache_invalidate_all(
+    SentinelMfVerdictCache* cache
+) {
+    uint32_t i;
+    if (!cache) {
+        return;
+    }
+    for (i = 0u; i < SENTINEL_MF_POLICY_CACHE_SIZE; ++i) {
+        cache->entries[i].valid = 0u;
+    }
+}
+
+static __inline void sentinel_mf_verdict_cache_init(
+    SentinelMfVerdictCache* cache
+) {
+    if (!cache) {
+        return;
+    }
+    cache->next_slot = 0u;
+    cache->active_policy_version = 1u;
+    cache->pre_create_checks = 0u;
+    cache->pre_create_denies = 0u;
+    cache->cache_hits = 0u;
+    cache->cache_misses = 0u;
+    cache->cache_expiries = 0u;
+    sentinel_mf_verdict_cache_invalidate_all(cache);
+}
+
+static __inline int sentinel_mf_apply_policy_config(
+    SentinelMfRingBuffer* ring,
+    SentinelMfVerdictCache* cache,
+    const SentinelMfPolicyConfigUpdate* cfg
+) {
+    if (!ring || !cache || !cfg) {
+        return 0;
+    }
+    if (cfg->magic != SENTINEL_MF_POLICY_CFG_MAGIC ||
+        cfg->protocol_version != SENTINEL_MF_PROTO_VERSION) {
+        return 0;
+    }
+    if (cfg->policy_version == 0u ||
+        cfg->policy_version < cache->active_policy_version) {
+        return 0;
+    }
+    if (cfg->active_mode < SENTINEL_MF_MODE_TELEMETRY_ONLY ||
+        cfg->active_mode > SENTINEL_MF_MODE_CONTROLLED_ENFORCE) {
+        return 0;
+    }
+    if (cfg->decision_deadline_ms < 10u ||
+        cfg->decision_deadline_ms > SENTINEL_MF_MAX_DEADLINE_MS) {
+        return 0;
+    }
+    if (cfg->enforce_known_malicious_only != 1u) {
+        return 0;
+    }
+    ring->metrics.active_mode = cfg->active_mode;
+    ring->metrics.decision_deadline_ms = cfg->decision_deadline_ms;
+    if (cfg->policy_version != cache->active_policy_version) {
+        cache->active_policy_version = cfg->policy_version;
+        sentinel_mf_verdict_cache_invalidate_all(cache);
+    }
+    return 1;
+}
+
+static __inline int sentinel_mf_verdict_cache_upsert(
+    SentinelMfVerdictCache* cache,
+    const SentinelMfVerdictUpdate* upd
+) {
+    uint32_t i;
+    uint32_t slot;
+    if (!cache || !upd) {
+        return 0;
+    }
+    if (upd->magic != SENTINEL_MF_VERDICT_MAGIC ||
+        upd->decision.protocol_version != SENTINEL_MF_PROTO_VERSION ||
+        upd->decision.policy_version < cache->active_policy_version ||
+        upd->decision.action > SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS ||
+        upd->path_hash == 0u) {
+        return 0;
+    }
+    for (i = 0u; i < SENTINEL_MF_POLICY_CACHE_SIZE; ++i) {
+        if (cache->entries[i].valid &&
+            cache->entries[i].path_hash == upd->path_hash) {
+            slot = i;
+            goto store_entry;
+        }
+    }
+    slot = cache->next_slot % SENTINEL_MF_POLICY_CACHE_SIZE;
+    cache->next_slot = (cache->next_slot + 1u) % SENTINEL_MF_POLICY_CACHE_SIZE;
+
+store_entry:
+    cache->entries[slot].valid = 1u;
+    cache->entries[slot].policy_version = upd->decision.policy_version;
+    cache->entries[slot].path_hash = upd->path_hash;
+    cache->entries[slot].volume_serial = upd->decision.volume_serial;
+    cache->entries[slot].file_size_bytes = upd->decision.file_size_bytes;
+    cache->entries[slot].mtime_ns = upd->decision.mtime_ns;
+    cache->entries[slot].action = upd->decision.action;
+    cache->entries[slot].expires_at_tick_ms = upd->decision.expires_at_tick_ms;
+    return 1;
+}
+
+static __inline SentinelMfVerdictAction sentinel_mf_evaluate_pre_create(
+    SentinelMfRingBuffer* ring,
+    SentinelMfVerdictCache* cache,
+    uint64_t path_hash,
+    uint32_t has_identity,
+    uint64_t volume_serial,
+    uint64_t file_size_bytes,
+    uint64_t mtime_ns,
+    uint32_t is_reparse_point,
+    uint32_t port_connected,
+    uint32_t current_tick_ms
+) {
+    uint32_t i;
+    if (!ring || !cache) {
+        return SENTINEL_MF_ACTION_ALLOW;
+    }
+    cache->pre_create_checks += 1u;
+    if (ring->metrics.active_mode == SENTINEL_MF_MODE_TELEMETRY_ONLY ||
+        is_reparse_point ||
+        path_hash == 0u) {
+        return SENTINEL_MF_ACTION_ALLOW;
+    }
+    if (!port_connected) {
+        /* Fail open to avoid bricking OS I/O while service is offline or restarting. */
+        ring->metrics.timeout_fallbacks += 1u;
+        return SENTINEL_MF_ACTION_AUDIT_LOG;
+    }
+    for (i = 0u; i < SENTINEL_MF_POLICY_CACHE_SIZE; ++i) {
+        SentinelMfVerdictCacheEntry* e = &cache->entries[i];
+        if (!e->valid || e->path_hash != path_hash) {
+            continue;
+        }
+        if (e->policy_version < cache->active_policy_version ||
+            current_tick_ms > e->expires_at_tick_ms) {
+            e->valid = 0u;
+            cache->cache_expiries += 1u;
+            continue;
+        }
+        if (has_identity &&
+            e->volume_serial != 0u &&
+            (e->volume_serial != volume_serial ||
+             e->file_size_bytes != file_size_bytes ||
+             e->mtime_ns != mtime_ns)) {
+            cache->cache_misses += 1u;
+            return SENTINEL_MF_ACTION_AUDIT_LOG;
+        }
+        cache->cache_hits += 1u;
+        if (ring->metrics.active_mode == SENTINEL_MF_MODE_AUDIT_ONLY &&
+            e->action == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
+            return SENTINEL_MF_ACTION_AUDIT_LOG;
+        }
+        if (e->action == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
+            cache->pre_create_denies += 1u;
+        }
+        return (SentinelMfVerdictAction)e->action;
+    }
+    cache->cache_misses += 1u;
+    return SENTINEL_MF_ACTION_ALLOW;
+}
+
 #ifdef __cplusplus
 }
 #endif

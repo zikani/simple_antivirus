@@ -28,6 +28,8 @@ static int has_valid_bounded_id(const char* buf, size_t max_len) {
     return 1;
 }
 
+#define SENTINEL_EVENT_FLAGS_MASK 0x1Fu
+
 static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_empty) {
     size_t i = 0u;
 
@@ -36,8 +38,12 @@ static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_emp
     }
 
     for (i = 0u; i < max_len; ++i) {
-        if (buf[i] == '\0') {
+        unsigned char ch = (unsigned char)buf[i];
+        if (ch == '\0') {
             return allow_empty ? 1 : (i > 0u);
+        }
+        if (ch < 0x20u || ch == 0x7Fu) {
+            return 0;
         }
     }
     return 0;
@@ -68,6 +74,9 @@ SentinelStatusCode sentinel_validate_header(const SentinelMessageHeader* header)
     if (header->payload_length > SENTINEL_MAX_PAYLOAD_BYTES) {
         return SENTINEL_STATUS_INVALID_LENGTH;
     }
+    if ((header->flags & ~SENTINEL_EVENT_FLAGS_MASK) != 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
     if (!is_valid_status_code(header->status_code)) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
@@ -95,7 +104,7 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
         return status;
     }
 
-    if (msg->has_file_identity > 1u) {
+    if (msg->has_file_identity > 1u || msg->reserved != 0u) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
 
@@ -117,6 +126,13 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
 
     if (msg->header.message_type == SENTINEL_MSG_POLICY_SNAPSHOT_PUSH &&
         msg->header.payload_length != (uint32_t)sizeof(SentinelPolicySnapshot)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+
+    if ((msg->header.message_type == SENTINEL_MSG_HEALTH_QUERY ||
+         msg->header.message_type == SENTINEL_MSG_EVENT_POLL ||
+         msg->header.message_type == SENTINEL_MSG_EVENT_EMPTY) &&
+        msg->header.payload_length != 0u) {
         return SENTINEL_STATUS_INVALID_LENGTH;
     }
 
@@ -176,6 +192,9 @@ SentinelStatusCode sentinel_validate_driver_record(
         record->operation > SENTINEL_DRV_OP_DELETE) {
         return SENTINEL_STATUS_INVALID_TYPE;
     }
+    if ((record->flags & ~SENTINEL_EVENT_FLAGS_MASK) != 0u || record->reserved != 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
     if (record->timestamp_utc_ns == 0u) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
@@ -186,9 +205,13 @@ SentinelStatusCode sentinel_validate_driver_record(
         return SENTINEL_STATUS_INVALID_LENGTH;
     }
     for (i = 0u; i < record->path_chars; ++i) {
-        if (record->path_utf16[i] == 0u) {
+        uint16_t ch = record->path_utf16[i];
+        if (ch < 0x20u || ch == 0x7Fu) {
             return SENTINEL_STATUS_MALFORMED_PAYLOAD;
         }
+    }
+    if (record->path_utf16[record->path_chars] != 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
     return SENTINEL_STATUS_OK;
 }

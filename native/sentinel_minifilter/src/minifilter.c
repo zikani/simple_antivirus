@@ -30,6 +30,7 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
     volatile LONG ActiveSends;
     volatile LONG Stopping;
     SentinelMfRingBuffer Ring;
+    SentinelMfVerdictCache VerdictCache;
 } SENTINEL_FILTER_GLOBALS;
 
 static SENTINEL_FILTER_GLOBALS g_SentinelGlobals;
@@ -55,6 +56,19 @@ NTSTATUS SentinelPortConnect(
     _Outptr_result_maybenull_ PVOID* ConnectionPortCookie
 );
 VOID SentinelPortDisconnect(_In_opt_ PVOID ConnectionCookie);
+NTSTATUS SentinelPortMessageNotify(
+    _In_opt_ PVOID PortCookie,
+    _In_reads_bytes_opt_(InputBufferLength) PVOID InputBuffer,
+    _In_ ULONG InputBufferLength,
+    _Out_writes_bytes_to_opt_(OutputBufferLength, *ReturnOutputBufferLength) PVOID OutputBuffer,
+    _In_ ULONG OutputBufferLength,
+    _Out_ PULONG ReturnOutputBufferLength
+);
+FLT_PREOP_CALLBACK_STATUS SentinelPreCreate(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
+);
 FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
@@ -247,6 +261,87 @@ VOID SentinelTelemetryWorkerThread(_In_ PVOID StartContext) {
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+static uint32_t SentinelGetTickMs32(void) {
+    ULONGLONG ticks = KeQueryInterruptTimePrecise(NULL);
+    return (uint32_t)(ticks / 10000ULL);
+}
+
+FLT_PREOP_CALLBACK_STATUS SentinelPreCreate(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
+) {
+    PFLT_FILE_NAME_INFORMATION nameInfo = NULL;
+    NTSTATUS status;
+    uint32_t activeMode;
+    uint32_t portConnected;
+    uint64_t pathHash = 0u;
+    SentinelMfVerdictAction action;
+    *CompletionContext = NULL;
+
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0) {
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
+    if (FlagOn(Data->Iopb->OperationFlags, SL_OPEN_PAGING_FILE) ||
+        FlagOn(Data->Iopb->Parameters.Create.Options, FILE_DIRECTORY_FILE) ||
+        FlagOn(Data->Iopb->Parameters.Create.Options, FILE_OPEN_REPARSE_POINT) ||
+        FlagOn(Data->Iopb->Parameters.Create.Options, FILE_OPEN_BY_FILE_ID)) {
+        return FLT_PREOP_SUCCESS_WITH_CALLBACK;
+    }
+    if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
+        return FLT_PREOP_SUCCESS_WITH_CALLBACK;
+    }
+
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    activeMode = g_SentinelGlobals.Ring.metrics.active_mode;
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+
+    if (activeMode == SENTINEL_MF_MODE_TELEMETRY_ONLY) {
+        return FLT_PREOP_SUCCESS_WITH_CALLBACK;
+    }
+
+    status = FltGetFileNameInformation(
+        Data,
+        FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_DEFAULT,
+        &nameInfo
+    );
+    if (!NT_SUCCESS(status) || nameInfo == NULL) {
+        return FLT_PREOP_SUCCESS_WITH_CALLBACK;
+    }
+
+    pathHash = sentinel_mf_hash_utf16_ci(
+        (const uint16_t*)nameInfo->Name.Buffer,
+        (uint16_t)(nameInfo->Name.Length / sizeof(WCHAR))
+    );
+    FltReleaseFileNameInformation(nameInfo);
+
+    ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
+    portConnected = (g_SentinelGlobals.ClientPort != NULL) ? 1u : 0u;
+    ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
+
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    action = sentinel_mf_evaluate_pre_create(
+        &g_SentinelGlobals.Ring,
+        &g_SentinelGlobals.VerdictCache,
+        pathHash,
+        0u,
+        0u,
+        0u,
+        0u,
+        0u,
+        portConnected,
+        SentinelGetTickMs32()
+    );
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+
+    if (action == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
+        Data->IoStatus.Status = STATUS_ACCESS_DENIED;
+        Data->IoStatus.Information = 0;
+        return FLT_PREOP_COMPLETE;
+    }
+    return FLT_PREOP_SUCCESS_WITH_CALLBACK;
+}
+
 FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
@@ -254,6 +349,11 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
     _In_ FLT_POST_OPERATION_FLAGS Flags
 ) {
     BOOLEAN isDir = FALSE;
+    PFLT_FILE_NAME_INFORMATION nameInfo = NULL;
+    FILE_STANDARD_INFORMATION stdInfo;
+    FILE_BASIC_INFORMATION basicInfo;
+    NTSTATUS qStatus;
+    uint32_t portConnected = 0u;
     UNREFERENCED_PARAMETER(CompletionContext);
     UNREFERENCED_PARAMETER(Flags);
 
@@ -262,6 +362,65 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
     }
     if (NT_SUCCESS(FltIsDirectory(FltObjects->FileObject, FltObjects->Instance, &isDir)) && isDir) {
         return FLT_POSTOP_FINISHED_PROCESSING;
+    }
+
+    RtlZeroMemory(&stdInfo, sizeof(stdInfo));
+    RtlZeroMemory(&basicInfo, sizeof(basicInfo));
+    qStatus = FltQueryInformationFile(
+        FltObjects->Instance,
+        FltObjects->FileObject,
+        &stdInfo,
+        sizeof(stdInfo),
+        FileStandardInformation,
+        NULL
+    );
+    if (NT_SUCCESS(qStatus) &&
+        NT_SUCCESS(FltQueryInformationFile(
+            FltObjects->Instance,
+            FltObjects->FileObject,
+            &basicInfo,
+            sizeof(basicInfo),
+            FileBasicInformation,
+            NULL
+        ))) {
+        if (NT_SUCCESS(FltGetFileNameInformation(
+                Data,
+                FLT_FILE_NAME_NORMALIZED | FLT_FILE_NAME_QUERY_DEFAULT,
+                &nameInfo
+            )) && nameInfo != NULL) {
+            uint64_t pathHash = sentinel_mf_hash_utf16_ci(
+                (const uint16_t*)nameInfo->Name.Buffer,
+                (uint16_t)(nameInfo->Name.Length / sizeof(WCHAR))
+            );
+            SentinelMfVerdictAction postAction;
+            FltReleaseFileNameInformation(nameInfo);
+
+            ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
+            portConnected = (g_SentinelGlobals.ClientPort != NULL) ? 1u : 0u;
+            ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
+
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            postAction = sentinel_mf_evaluate_pre_create(
+                &g_SentinelGlobals.Ring,
+                &g_SentinelGlobals.VerdictCache,
+                pathHash,
+                1u,
+                0u,
+                (uint64_t)stdInfo.EndOfFile.QuadPart,
+                (uint64_t)basicInfo.LastWriteTime.QuadPart * 100ULL,
+                0u,
+                portConnected,
+                SentinelGetTickMs32()
+            );
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+
+            if (postAction == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
+                FltCancelFileOpen(FltObjects->Instance, FltObjects->FileObject);
+                Data->IoStatus.Status = STATUS_ACCESS_DENIED;
+                Data->IoStatus.Information = 0;
+                return FLT_POSTOP_FINISHED_PROCESSING;
+            }
+        }
     }
 
     SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_CREATE, 0u);
@@ -400,6 +559,51 @@ VOID SentinelPortDisconnect(_In_opt_ PVOID ConnectionCookie) {
     }
 }
 
+NTSTATUS SentinelPortMessageNotify(
+    _In_opt_ PVOID PortCookie,
+    _In_reads_bytes_opt_(InputBufferLength) PVOID InputBuffer,
+    _In_ ULONG InputBufferLength,
+    _Out_writes_bytes_to_opt_(OutputBufferLength, *ReturnOutputBufferLength) PVOID OutputBuffer,
+    _In_ ULONG OutputBufferLength,
+    _Out_ PULONG ReturnOutputBufferLength
+) {
+    int applied = 0;
+    UNREFERENCED_PARAMETER(PortCookie);
+    UNREFERENCED_PARAMETER(OutputBuffer);
+    UNREFERENCED_PARAMETER(OutputBufferLength);
+
+    if (ReturnOutputBufferLength != NULL) {
+        *ReturnOutputBufferLength = 0;
+    }
+    if (InputBuffer == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (InputBufferLength == sizeof(SentinelMfPolicyConfigUpdate)) {
+        SentinelMfPolicyConfigUpdate cfg;
+        RtlCopyMemory(&cfg, InputBuffer, sizeof(cfg));
+        ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+        applied = sentinel_mf_apply_policy_config(
+            &g_SentinelGlobals.Ring,
+            &g_SentinelGlobals.VerdictCache,
+            &cfg
+        );
+        ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+        return applied ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    }
+
+    if (InputBufferLength == sizeof(SentinelMfVerdictUpdate)) {
+        SentinelMfVerdictUpdate upd;
+        RtlCopyMemory(&upd, InputBuffer, sizeof(upd));
+        ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+        applied = sentinel_mf_verdict_cache_upsert(&g_SentinelGlobals.VerdictCache, &upd);
+        ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+        return applied ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    }
+
+    return STATUS_INVALID_PARAMETER;
+}
+
 NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
     PFLT_PORT serverPort = NULL;
     UNREFERENCED_PARAMETER(Flags);
@@ -436,7 +640,7 @@ NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
 }
 
 static const FLT_OPERATION_REGISTRATION g_Callbacks[] = {
-    { IRP_MJ_CREATE, 0, NULL, SentinelPostCreate },
+    { IRP_MJ_CREATE, 0, SentinelPreCreate, SentinelPostCreate },
     { IRP_MJ_SET_INFORMATION, 0, NULL, SentinelPostSetInformation },
     { IRP_MJ_CLEANUP, 0, NULL, SentinelPostCleanup },
     { IRP_MJ_OPERATION_END }
@@ -477,6 +681,7 @@ NTSTATUS DriverEntry(
     KeInitializeEvent(&g_SentinelGlobals.WakeEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&g_SentinelGlobals.StopEvent, NotificationEvent, FALSE);
     sentinel_mf_ring_init(&g_SentinelGlobals.Ring);
+    sentinel_mf_verdict_cache_init(&g_SentinelGlobals.VerdictCache);
 
     status = FltRegisterFilter(DriverObject, &g_FilterRegistration, &g_SentinelGlobals.Filter);
     if (!NT_SUCCESS(status)) {
@@ -500,7 +705,7 @@ NTSTATUS DriverEntry(
             NULL,
             SentinelPortConnect,
             SentinelPortDisconnect,
-            NULL,
+            SentinelPortMessageNotify,
             1
         );
         FltFreeSecurityDescriptor(sd);

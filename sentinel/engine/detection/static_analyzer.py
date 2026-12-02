@@ -5,12 +5,10 @@ from __future__ import annotations
 import math
 import struct
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Optional
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.models import DetectionEvidence, EvidenceStrength
-from sentinel.engine.scanning.file_reader import read_bounded_bytes
 
 SUSPICIOUS_API_IMPORTS = (
     b"CreateRemoteThread",
@@ -178,7 +176,7 @@ class PEStaticAnalyzer(BaseDetector):
         ):
             return []
 
-        data = read_bounded_bytes(context.path, max_bytes=4 * 1024 * 1024)
+        data = context.read_bytes(max_bytes=4 * 1024 * 1024)
         info = parse_pe_bytes(data)
         evidence: list[DetectionEvidence] = []
 
