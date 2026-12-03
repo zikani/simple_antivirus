@@ -24,17 +24,17 @@ from sentinel.utils.paths import app_data_dir, signatures_path
 
 logger = logging.getLogger("sentinel.core.signature_db")
 
-_SIGNATURE_TABLES = (
-    "db_version",
-    "hash_blacklist",
-    "suspicious_extensions",
-    "double_extension_patterns",
-    "heuristic_folders",
-    "heuristic_extensions",
-    "yara_rules",
-    "file_type_priorities",
-    "known_malware_hashes",
-    "behavioral_signatures",
+_CLEAR_SIGNATURE_SQL = (
+    "DELETE FROM db_version",
+    "DELETE FROM hash_blacklist",
+    "DELETE FROM suspicious_extensions",
+    "DELETE FROM double_extension_patterns",
+    "DELETE FROM heuristic_folders",
+    "DELETE FROM heuristic_extensions",
+    "DELETE FROM yara_rules",
+    "DELETE FROM file_type_priorities",
+    "DELETE FROM known_malware_hashes",
+    "DELETE FROM behavioral_signatures",
 )
 
 
@@ -195,8 +195,8 @@ class SignatureDatabase:
         """Remove all seeded signature rows before a clean baseline import."""
         self._invalidate_hash_cache()
         with closing(self._get_connection()) as conn:
-            for table in _SIGNATURE_TABLES:
-                conn.execute(f"DELETE FROM {table}")
+            for stmt in _CLEAR_SIGNATURE_SQL:
+                conn.execute(stmt)
             conn.commit()
 
     def _mark_yara_rules_dirty(self) -> None:
@@ -666,8 +666,8 @@ class SignatureDatabase:
         now = datetime.now().isoformat()
 
         with closing(self._get_connection()) as conn:
-            for table in _SIGNATURE_TABLES:
-                conn.execute(f"DELETE FROM {table}")
+            for stmt in _CLEAR_SIGNATURE_SQL:
+                conn.execute(stmt)
             self._invalidate_hash_cache()
             conn.execute(
                 "INSERT INTO db_version (version, updated_at) VALUES (?, ?)",

@@ -154,7 +154,7 @@ jobs:
           if (-not (Test-Path $sysPath)) {
             throw "Expected driver binary not produced: $sysPath"
           }
-          python - <<'EOF'
+          @'
           import struct
           from pathlib import Path
 
@@ -184,7 +184,10 @@ jobs:
           ):
               assert marker in inf_text, f"Missing INF marker: {marker}"
           print("Validated sentinel_minifilter.inf.in package structure")
-          EOF
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) {
+            throw "Driver PE/INF validation script failed with exit code $LASTEXITCODE"
+          }
 
       - name: Upload WDK driver artifact
         uses: actions/upload-artifact@v4

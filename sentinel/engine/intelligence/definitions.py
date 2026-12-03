@@ -930,15 +930,15 @@ class DefinitionStore:
                     except ValidationError:
                         pass
 
-            ind_tables = (
-                ("suspicious_extensions", "extension", "suspicious_extensions"),
-                ("double_extension_patterns", "pattern", "double_extension_patterns"),
-                ("heuristic_folders", "folder_path", "heuristic_folders"),
-                ("heuristic_extensions", "extension", "heuristic_extensions"),
+            ind_queries = (
+                ("suspicious_extensions", "SELECT extension FROM suspicious_extensions", "suspicious_extensions"),
+                ("double_extension_patterns", "SELECT pattern FROM double_extension_patterns", "double_extension_patterns"),
+                ("heuristic_folders", "SELECT folder_path FROM heuristic_folders", "heuristic_folders"),
+                ("heuristic_extensions", "SELECT extension FROM heuristic_extensions", "heuristic_extensions"),
             )
-            for table_name, col_name, kind_name in ind_tables:
+            for table_name, query, kind_name in ind_queries:
                 if table_name in tables:
-                    for row in conn.execute(f"SELECT {col_name} FROM {table_name}"):
+                    for row in conn.execute(query):
                         self.add_indicator(kind_name, str(row[0]), kind_name)
                         counts["indicators_imported"] += 1
 
