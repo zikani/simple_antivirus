@@ -1,8 +1,10 @@
 """Tests for signature database."""
 
+import json
 from pathlib import Path
 
 from sentinel.core.signature_db import SignatureDatabase
+from sentinel.utils.paths import signatures_path
 
 
 class TestSignatureDatabase:
@@ -11,7 +13,8 @@ class TestSignatureDatabase:
     def test_database_initialization(self, signature_db: SignatureDatabase):
         """Test that database initializes correctly."""
         assert signature_db.db_path.exists()
-        assert signature_db.version == "1.1.0"
+        seed_version = json.loads(signatures_path().read_text(encoding="utf-8")).get("version")
+        assert signature_db.version == seed_version
     
     def test_set_version(self, signature_db: SignatureDatabase):
         """Test setting database version."""
