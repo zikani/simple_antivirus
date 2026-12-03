@@ -810,6 +810,17 @@ class RealTimeProtection(QObject):
         try:
             q_dir = normalize_path(quarantine_dir())
             data_dir = normalize_path(app_data_dir())
+            recovery_db = self._recovery_store.db_path
+            # SQLite may create transient sidecars beside the configured database.
+            # They are implementation details, not user files: watching/scanning them
+            # can recursively enqueue recovery work (especially when the DB is inside
+            # a watched temp/test directory on Windows).
+            recovery_db_artifacts = [
+                recovery_db,
+                Path(f"{recovery_db}-journal"),
+                Path(f"{recovery_db}-wal"),
+                Path(f"{recovery_db}-shm"),
+            ]
             internal_targets = [
                 q_dir,
                 data_dir / "sentinel.db",
@@ -817,6 +828,7 @@ class RealTimeProtection(QObject):
                 data_dir / "core_definitions.db",
                 data_dir / "scan_cache.db",
                 data_dir / "realtime_recovery.db",
+                *recovery_db_artifacts,
                 data_dir / "definitions_lkg",
                 data_dir / "config.json",
             ]
