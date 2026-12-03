@@ -37,9 +37,12 @@ class DefinitionManifest:
     algorithm: str = "ed25519"
     key_id: str = "default"
     signature: str = ""
+    revoked_entries: list[str] = field(default_factory=list)
+    revoked_rules: list[str] = field(default_factory=list)
+    revoked_keys: list[str] = field(default_factory=list)
 
     def canonical_payload(self) -> bytes:
-        body = {
+        body: dict[str, Any] = {
             "version": self.version,
             "created_at": self.created_at,
             "expires_at": self.expires_at,
@@ -49,11 +52,27 @@ class DefinitionManifest:
             "algorithm": self.algorithm,
             "key_id": self.key_id,
         }
+        if self.revoked_entries:
+            body["revoked_entries"] = list(self.revoked_entries)
+        if self.revoked_rules:
+            body["revoked_rules"] = list(self.revoked_rules)
+        if self.revoked_keys:
+            body["revoked_keys"] = list(self.revoked_keys)
         return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def compute_entries_sha256(self) -> str:
+        payload: dict[str, Any] = {
+            "entries": self.entries,
+            "yara_rules": self.yara_rules,
+        }
+        if self.revoked_entries:
+            payload["revoked_entries"] = list(self.revoked_entries)
+        if self.revoked_rules:
+            payload["revoked_rules"] = list(self.revoked_rules)
+        if self.revoked_keys:
+            payload["revoked_keys"] = list(self.revoked_keys)
         raw = json.dumps(
-            {"entries": self.entries, "yara_rules": self.yara_rules},
+            payload,
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
@@ -139,7 +158,7 @@ class DefinitionManifest:
         raise SignatureVerificationError(f"Unsupported manifest signature algorithm: {self.algorithm}")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "version": self.version,
             "created_at": self.created_at,
             "expires_at": self.expires_at,
@@ -150,6 +169,13 @@ class DefinitionManifest:
             "key_id": self.key_id,
             "signature": self.signature,
         }
+        if self.revoked_entries:
+            out["revoked_entries"] = list(self.revoked_entries)
+        if self.revoked_rules:
+            out["revoked_rules"] = list(self.revoked_rules)
+        if self.revoked_keys:
+            out["revoked_keys"] = list(self.revoked_keys)
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "DefinitionManifest":
@@ -169,4 +195,7 @@ class DefinitionManifest:
             algorithm=str(data.get("algorithm", "ed25519")),
             key_id=str(data.get("key_id", "default")),
             signature=str(data.get("signature", "")),
+            revoked_entries=[str(x) for x in data.get("revoked_entries", [])],
+            revoked_rules=[str(x) for x in data.get("revoked_rules", [])],
+            revoked_keys=[str(x) for x in data.get("revoked_keys", [])],
         )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.intelligence.definitions import DefinitionStore
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 
 def _normalize_sep(path_str: str) -> str:
@@ -17,8 +17,10 @@ class HeuristicDetector(BaseDetector):
     Never classifies benign files as malicious on its own.
     """
 
+    detector_id = "sentinel.detector.heuristic"
     name = "heuristic_engine"
-    version = "1.0.0"
+    version = "1.1.0"
+    capabilities = (DetectorCapability.HEURISTIC.value,)
 
     def __init__(self, definition_store: DefinitionStore) -> None:
         self.definition_store = definition_store

@@ -60,6 +60,45 @@ class InspectionCompleteness(str, Enum):
     CANCELLED = "cancelled"
 
 
+class DetectorCapability(str, Enum):
+    """Explicit capabilities declared by pluggable Sentinel detectors."""
+
+    EXACT_HASH = "exact_hash"
+    YARA = "yara"
+    INDICATOR = "indicator"
+    HEURISTIC = "heuristic"
+    STATIC_PE = "static_pe"
+    STATIC_ELF = "static_elf"
+    STATIC_DOCUMENT = "static_document"
+    STATIC_SCRIPT = "static_script"
+    ARCHIVE = "archive"
+    BEHAVIORAL = "behavioral"
+    CUSTOM = "custom"
+
+
+class DetectorHealthState(str, Enum):
+    """Operational lifecycle state for a registered detector."""
+
+    UNINITIALIZED = "uninitialized"
+    READY = "ready"
+    DEGRADED = "degraded"
+    FAILED = "failed"
+    DISABLED = "disabled"
+
+
+class ScanStage(str, Enum):
+    """Named inspection stages recorded for verdict explainability and completeness."""
+
+    DISCOVERY = "discovery"
+    SNAPSHOT_READ = "snapshot_read"
+    CACHE_LOOKUP = "cache_lookup"
+    FILE_IDENTITY = "file_identity"
+    DETECTOR_INSPECTION = "detector_inspection"
+    ARCHIVE_INSPECTION = "archive_inspection"
+    IDENTITY_REVALIDATION = "identity_revalidation"
+    VERDICT_EVALUATION = "verdict_evaluation"
+
+
 class EvidenceStrength(str, Enum):
     """Distinguishes detection certainty qualitatively without fake probabilities."""
 
@@ -84,6 +123,44 @@ class CancellationToken:
 
     def wait(self, timeout: Optional[float] = None) -> bool:
         return self._event.wait(timeout)
+
+
+@dataclass(frozen=True)
+class DetectorHealth:
+    """Point-in-time health and execution metrics snapshot for a detector."""
+
+    detector_id: str
+    name: str
+    version: str
+    state: DetectorHealthState
+    capabilities: tuple[str, ...] = ()
+    last_error: Optional[str] = None
+    calls: int = 0
+    detections: int = 0
+    errors: int = 0
+    timeouts: int = 0
+    total_latency_ms: float = 0.0
+    avg_latency_ms: float = 0.0
+    max_latency_ms: float = 0.0
+    loaded_version: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "detector_id": self.detector_id,
+            "name": self.name,
+            "version": self.version,
+            "state": self.state.value,
+            "capabilities": list(self.capabilities),
+            "last_error": self.last_error,
+            "calls": self.calls,
+            "detections": self.detections,
+            "errors": self.errors,
+            "timeouts": self.timeouts,
+            "total_latency_ms": self.total_latency_ms,
+            "avg_latency_ms": self.avg_latency_ms,
+            "max_latency_ms": self.max_latency_ms,
+            "loaded_version": self.loaded_version,
+        }
 
 
 @dataclass(frozen=True)
@@ -115,6 +192,7 @@ class ScanRequest:
     max_archive_entries: int = 250
     max_compression_ratio: float = 50.0
     archive_timeout_seconds: float = 10.0
+    detector_timeout_seconds: float = 5.0
     scan_archives: bool = True
     exclusions: list[str] = field(default_factory=list)
     excluded_extensions: list[str] = field(default_factory=list)
@@ -152,6 +230,9 @@ class ScanRequest:
         )
         self.archive_timeout_seconds = clamp_float(
             self.archive_timeout_seconds, 0.5, ARCHIVE_TIMEOUT_SECONDS_CEILING
+        )
+        self.detector_timeout_seconds = clamp_float(
+            self.detector_timeout_seconds, 0.02, 60.0
         )
         self.max_workers = clamp_int(self.max_workers, 1, MAX_WORKERS_CEILING)
         self.queue_maxsize = clamp_int(self.queue_maxsize, 8, QUEUE_MAXSIZE_CEILING)
@@ -196,6 +277,61 @@ class FileScanResult:
     snapshot_consistent: bool = True
     device_id: Optional[int] = None
     inode: Optional[int] = None
+    definition_version: str = "0.0.0"
+    definition_digest: str = ""
+    yara_digest: str = ""
+    detector_ids: list[str] = field(default_factory=list)
+    detector_versions: dict[str, str] = field(default_factory=dict)
+    stages_completed: list[str] = field(default_factory=list)
+    stages_skipped: list[str] = field(default_factory=list)
+    incomplete_reasons: list[str] = field(default_factory=list)
+    resource_limits: dict[str, Any] = field(default_factory=dict)
+    is_archive: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "status": self.status.value,
+            "verdict": self.verdict.value,
+            "file_type": self.file_type,
+            "size_bytes": self.size_bytes,
+            "sha256": self.sha256,
+            "reason": self.reason,
+            "error_message": self.error_message,
+            "cached": self.cached,
+            "duration_ms": round(self.duration_ms, 3),
+            "policy_version": self.policy_version,
+            "inspection_complete": self.inspection_complete,
+            "completeness": self.completeness.value,
+            "detector_errors": list(self.detector_errors),
+            "file_identity_verified": self.file_identity_verified,
+            "snapshot_consistent": self.snapshot_consistent,
+            "definition_version": self.definition_version,
+            "definition_digest": self.definition_digest,
+            "yara_digest": self.yara_digest,
+            "detector_ids": list(self.detector_ids),
+            "detector_versions": dict(self.detector_versions),
+            "stages_completed": list(self.stages_completed),
+            "stages_skipped": list(self.stages_skipped),
+            "incomplete_reasons": list(self.incomplete_reasons),
+            "resource_limits": dict(self.resource_limits),
+            "is_archive": self.is_archive,
+            "evidence": [
+                {
+                    "engine": ev.engine,
+                    "engine_version": ev.engine_version,
+                    "identifier": ev.identifier,
+                    "category": ev.category,
+                    "strength": ev.strength.value,
+                    "description": ev.description,
+                    "file_hash": ev.file_hash,
+                    "source": ev.source,
+                    "definition_version": ev.definition_version,
+                    "metadata": ev.metadata,
+                }
+                for ev in self.evidence
+            ],
+        }
 
 
 @dataclass
@@ -234,6 +370,9 @@ class ScanSummary:
     engine_version: str = ENGINE_VERSION
     definition_version: str = "0.0.0"
     verdict_policy_version: str = "1.0.0"
+    definition_digest: str = ""
+    yara_digest: str = ""
+    detector_versions: dict[str, str] = field(default_factory=dict)
 
     def record_result(self, item: FileScanResult) -> None:
         self.total_seen += 1
@@ -293,6 +432,35 @@ class ScanSummary:
             return InspectionCompleteness.PARTIAL
         return InspectionCompleteness.COMPLETE
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "total_seen": self.total_seen,
+            "scanned": self.scanned,
+            "clean": self.clean,
+            "malicious": self.malicious,
+            "suspicious": self.suspicious,
+            "test_artifact": self.test_artifact,
+            "skipped": self.skipped,
+            "unsupported": self.unsupported,
+            "inaccessible": self.inaccessible,
+            "error": self.error,
+            "cancelled": self.cancelled,
+            "cached_hits": self.cached_hits,
+            "incomplete": self.incomplete,
+            "detector_error_files": self.detector_error_files,
+            "threats_found": self.threats_found,
+            "inspection_complete": self.inspection_complete,
+            "completeness": self.completeness.value,
+            "scan_cancelled": self.scan_cancelled,
+            "duration_seconds": round(self.duration_seconds, 4),
+            "engine_version": self.engine_version,
+            "definition_version": self.definition_version,
+            "definition_digest": self.definition_digest,
+            "yara_digest": self.yara_digest,
+            "verdict_policy_version": self.verdict_policy_version,
+            "detector_versions": dict(self.detector_versions),
+        }
+
 
 @dataclass
 class ScanResult:
@@ -304,3 +472,12 @@ class ScanResult:
     cancelled: bool = False
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     finished_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cancelled": self.cancelled,
+            "started_at": self.started_at.isoformat(),
+            "finished_at": self.finished_at.isoformat(),
+            "summary": self.summary.to_dict(),
+            "files": [f.to_dict() for f in self.files],
+        }

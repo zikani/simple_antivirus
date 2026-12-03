@@ -1,14 +1,16 @@
-"""Persistent, HMAC-verified, version-aware SQLite scan cache for Sentinel Core."""
+"""Persistent, HMAC-verified, version-aware SQLite scan cache with corruption recovery."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
 import threading
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,10 +21,13 @@ from sentinel.engine.models import (
     EvidenceStrength,
     FileOutcome,
     FileScanResult,
+    InspectionCompleteness,
     Verdict,
 )
 from sentinel.engine.scanning.file_identity import normalize_sqlite_int64
 from sentinel.utils.paths import app_data_dir
+
+logger = logging.getLogger("sentinel.engine.cache")
 
 CACHEABLE_OUTCOMES = frozenset(
     {
@@ -33,15 +38,15 @@ CACHEABLE_OUTCOMES = frozenset(
     }
 )
 
-
 DEFAULT_CACHE_TTL_SECONDS = 7 * 86400
 
 
 class ScanCache:
     """
-    Persistent scan cache keyed by (path, size_bytes, mtime_ns, device_id, inode, sha256,
-    engine_version, definition_version, policy_sig) with freshness TTL, HMAC row integrity,
-    and completeness/snapshot consistency enforcement.
+    Persistent scan cache keyed by file identity (path, size_bytes, mtime_ns,
+    device_id, inode, sha256, is_archive) and engine state (engine_version,
+    definition_version, definition_digest, yara_digest, scan_profile, policy_sig)
+    with TTL, HMAC row integrity, and automatic corruption recovery.
     """
 
     def __init__(
@@ -58,6 +63,10 @@ class ScanCache:
         self._pending_writes: list[tuple] = []
         self._batch_depth = 0
         self._batch_connection: Optional[sqlite3.Connection] = None
+        self._hits = 0
+        self._misses = 0
+        self._stores = 0
+        self._corruption_recoveries = 0
         self.hmac_key_path = self.db_path.parent / f".{self.db_path.stem}.hmac.key"
         self._hmac_key = self._load_or_create_hmac_key()
         self._init_schema()
@@ -89,6 +98,10 @@ class ScanCache:
         sha256: str,
         engine_version: str,
         definition_version: str,
+        definition_digest: str,
+        yara_digest: str,
+        scan_profile: str,
+        is_archive: bool,
         policy_sig: str,
         status: str,
         verdict: str,
@@ -99,7 +112,7 @@ class ScanCache:
     ) -> str:
         payload = "|".join(
             [
-                "v1",
+                "v2",
                 path,
                 str(normalize_sqlite_int64(size_bytes)),
                 str(normalize_sqlite_int64(mtime_ns)),
@@ -108,6 +121,10 @@ class ScanCache:
                 sha256.lower(),
                 engine_version,
                 definition_version,
+                definition_digest,
+                yara_digest,
+                scan_profile,
+                "1" if is_archive else "0",
                 policy_sig,
                 status,
                 verdict,
@@ -119,15 +136,113 @@ class ScanCache:
         )
         return hmac.new(self._hmac_key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
 
+    def _recover_corrupt_db(self, exc: Exception) -> None:
+        """Quarantine a malformed SQLite cache DB and recreate clean schema."""
+        with self._lock:
+            logger.warning("Recovering corrupt ScanCache database %s: %s", self.db_path, exc)
+            if self._batch_connection is not None:
+                try:
+                    self._batch_connection.close()
+                except Exception:
+                    pass
+                self._batch_connection = None
+                self._batch_depth = 0
+            self._pending_writes.clear()
+            ts = int(time.time())
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                candidate = Path(f"{self.db_path}{suffix}")
+                if candidate.exists():
+                    backup = Path(f"{self.db_path}.corrupt.{ts}{suffix}")
+                    try:
+                        candidate.replace(backup)
+                    except OSError:
+                        try:
+                            candidate.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+            self._corruption_recoveries += 1
+            self._init_schema(allow_recover=False)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        return conn
+
+    def _init_schema(self, *, allow_recover: bool = True) -> None:
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS scan_cache (
+                        path TEXT NOT NULL,
+                        size_bytes INTEGER NOT NULL,
+                        mtime_ns INTEGER NOT NULL,
+                        device_id INTEGER NOT NULL DEFAULT 0,
+                        inode INTEGER NOT NULL DEFAULT 0,
+                        sha256 TEXT NOT NULL,
+                        engine_version TEXT NOT NULL,
+                        definition_version TEXT NOT NULL,
+                        definition_digest TEXT NOT NULL DEFAULT '',
+                        yara_digest TEXT NOT NULL DEFAULT '',
+                        scan_profile TEXT NOT NULL DEFAULT '',
+                        is_archive INTEGER NOT NULL DEFAULT 0,
+                        policy_sig TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        verdict TEXT NOT NULL,
+                        file_type TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        evidence_json TEXT NOT NULL,
+                        cached_at TEXT NOT NULL,
+                        row_hmac TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (
+                            path, size_bytes, mtime_ns, sha256,
+                            engine_version, definition_version, policy_sig
+                        )
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_scan_cache_time ON scan_cache (cached_at);
+                    """
+                )
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(scan_cache)").fetchall()
+                }
+                migrations = {
+                    "device_id": "ALTER TABLE scan_cache ADD COLUMN device_id INTEGER NOT NULL DEFAULT 0",
+                    "inode": "ALTER TABLE scan_cache ADD COLUMN inode INTEGER NOT NULL DEFAULT 0",
+                    "definition_digest": "ALTER TABLE scan_cache ADD COLUMN definition_digest TEXT NOT NULL DEFAULT ''",
+                    "yara_digest": "ALTER TABLE scan_cache ADD COLUMN yara_digest TEXT NOT NULL DEFAULT ''",
+                    "scan_profile": "ALTER TABLE scan_cache ADD COLUMN scan_profile TEXT NOT NULL DEFAULT ''",
+                    "is_archive": "ALTER TABLE scan_cache ADD COLUMN is_archive INTEGER NOT NULL DEFAULT 0",
+                    "row_hmac": "ALTER TABLE scan_cache ADD COLUMN row_hmac TEXT NOT NULL DEFAULT ''",
+                }
+                for col_name, ddl in migrations.items():
+                    if col_name not in cols:
+                        conn.execute(ddl)
+                conn.commit()
+        except sqlite3.DatabaseError as exc:
+            if allow_recover:
+                self._recover_corrupt_db(exc)
+            else:
+                raise
+
     def begin_batch(self) -> None:
         """Defer cache writes until the current scan batch has finished."""
         with self._lock:
             self._batch_depth += 1
             if self._batch_depth == 1:
-                self._batch_connection = sqlite3.connect(
-                    str(self.db_path), timeout=30.0, check_same_thread=False
-                )
-                self._batch_connection.row_factory = sqlite3.Row
+                try:
+                    self._batch_connection = sqlite3.connect(
+                        str(self.db_path), timeout=30.0, check_same_thread=False
+                    )
+                    self._batch_connection.row_factory = sqlite3.Row
+                except sqlite3.DatabaseError as exc:
+                    self._recover_corrupt_db(exc)
+                    self._batch_depth = 1
+                    self._batch_connection = sqlite3.connect(
+                        str(self.db_path), timeout=30.0, check_same_thread=False
+                    )
+                    self._batch_connection.row_factory = sqlite3.Row
 
     def end_batch(self) -> None:
         """Finish a scan batch, persist writes, and close its shared SQLite connection."""
@@ -158,6 +273,10 @@ class ScanCache:
                         self._write_pending(standalone, pending)
                 else:
                     self._write_pending(conn, pending)
+            except sqlite3.DatabaseError as exc:
+                self._recover_corrupt_db(exc)
+                with closing(self._connect()) as standalone:
+                    self._write_pending(standalone, pending)
             except Exception:
                 self._pending_writes = pending + self._pending_writes
                 raise
@@ -167,10 +286,11 @@ class ScanCache:
             """
             INSERT OR REPLACE INTO scan_cache (
                 path, size_bytes, mtime_ns, device_id, inode, sha256,
-                engine_version, definition_version, policy_sig,
+                engine_version, definition_version, definition_digest, yara_digest,
+                scan_profile, is_archive, policy_sig,
                 status, verdict, file_type, reason, evidence_json, cached_at, row_hmac
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             pending,
         )
@@ -187,52 +307,6 @@ class ScanCache:
             )
         conn.commit()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        return conn
-
-    def _init_schema(self) -> None:
-        with self._lock, closing(self._connect()) as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS scan_cache (
-                    path TEXT NOT NULL,
-                    size_bytes INTEGER NOT NULL,
-                    mtime_ns INTEGER NOT NULL,
-                    device_id INTEGER NOT NULL DEFAULT 0,
-                    inode INTEGER NOT NULL DEFAULT 0,
-                    sha256 TEXT NOT NULL,
-                    engine_version TEXT NOT NULL,
-                    definition_version TEXT NOT NULL,
-                    policy_sig TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    verdict TEXT NOT NULL,
-                    file_type TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    evidence_json TEXT NOT NULL,
-                    cached_at TEXT NOT NULL,
-                    row_hmac TEXT NOT NULL DEFAULT '',
-                    PRIMARY KEY (
-                        path, size_bytes, mtime_ns, sha256,
-                        engine_version, definition_version, policy_sig
-                    )
-                );
-                CREATE INDEX IF NOT EXISTS idx_scan_cache_time ON scan_cache (cached_at);
-                """
-            )
-            cols = {
-                row["name"]
-                for row in conn.execute("PRAGMA table_info(scan_cache)").fetchall()
-            }
-            if "device_id" not in cols:
-                conn.execute("ALTER TABLE scan_cache ADD COLUMN device_id INTEGER NOT NULL DEFAULT 0")
-            if "inode" not in cols:
-                conn.execute("ALTER TABLE scan_cache ADD COLUMN inode INTEGER NOT NULL DEFAULT 0")
-            if "row_hmac" not in cols:
-                conn.execute("ALTER TABLE scan_cache ADD COLUMN row_hmac TEXT NOT NULL DEFAULT ''")
-            conn.commit()
-
     def lookup(
         self,
         *,
@@ -245,33 +319,61 @@ class ScanCache:
         policy_sig: str,
         device_id: int = 0,
         inode: int = 0,
+        definition_digest: str = "",
+        yara_digest: str = "",
+        scan_profile: str = "",
+        is_archive: bool = False,
     ) -> Optional[FileScanResult]:
         if not sha256 or len(sha256) != 64:
+            self._misses += 1
             return None
         with self._lock:
             if self._batch_depth == 0 and self._pending_writes:
                 self.flush()
+
         norm_size = normalize_sqlite_int64(size_bytes)
         norm_mtime = normalize_sqlite_int64(mtime_ns)
         norm_dev = normalize_sqlite_int64(device_id)
         norm_ino = normalize_sqlite_int64(inode)
+        arc_flag = 1 if is_archive else 0
         params = (
-            str(path), norm_size, norm_mtime, norm_dev, norm_ino, sha256.lower(),
-            engine_version, definition_version, policy_sig,
+            str(path),
+            norm_size,
+            norm_mtime,
+            norm_dev,
+            norm_ino,
+            sha256.lower(),
+            engine_version,
+            definition_version,
+            definition_digest,
+            yara_digest,
+            scan_profile,
+            arc_flag,
+            policy_sig,
         )
         query = """
             SELECT status, verdict, file_type, reason, evidence_json, cached_at, row_hmac
             FROM scan_cache
             WHERE path = ? AND size_bytes = ? AND mtime_ns = ? AND device_id = ? AND inode = ?
-              AND sha256 = ? AND engine_version = ? AND definition_version = ? AND policy_sig = ?
+              AND sha256 = ? AND engine_version = ? AND definition_version = ?
+              AND definition_digest = ? AND yara_digest = ? AND scan_profile = ?
+              AND is_archive = ? AND policy_sig = ?
         """
-        with self._lock:
-            if self._batch_depth > 0 and self._batch_connection is not None:
-                row = self._batch_connection.execute(query, params).fetchone()
-            else:
-                with closing(self._connect()) as conn:
-                    row = conn.execute(query, params).fetchone()
+        row = None
+        try:
+            with self._lock:
+                if self._batch_depth > 0 and self._batch_connection is not None:
+                    row = self._batch_connection.execute(query, params).fetchone()
+                else:
+                    with closing(self._connect()) as conn:
+                        row = conn.execute(query, params).fetchone()
+        except sqlite3.DatabaseError as exc:
+            self._recover_corrupt_db(exc)
+            self._misses += 1
+            return None
+
         if not row:
+            self._misses += 1
             return None
 
         row_hmac = str(row["row_hmac"] or "")
@@ -284,6 +386,10 @@ class ScanCache:
             sha256=sha256.lower(),
             engine_version=engine_version,
             definition_version=definition_version,
+            definition_digest=definition_digest,
+            yara_digest=yara_digest,
+            scan_profile=scan_profile,
+            is_archive=bool(is_archive),
             policy_sig=policy_sig,
             status=row["status"],
             verdict=row["verdict"],
@@ -293,9 +399,11 @@ class ScanCache:
             cached_at=row["cached_at"],
         )
         if not row_hmac or not hmac.compare_digest(row_hmac, expected_hmac):
+            self._misses += 1
             return None
 
         if row["status"] not in CACHEABLE_OUTCOMES:
+            self._misses += 1
             return None
 
         try:
@@ -303,25 +411,33 @@ class ScanCache:
             if cached_dt.tzinfo is None:
                 cached_dt = cached_dt.replace(tzinfo=timezone.utc)
             if (datetime.now(timezone.utc) - cached_dt).total_seconds() > self.ttl_seconds:
+                self._misses += 1
                 return None
         except Exception:
+            self._misses += 1
             return None
 
-        evidence = [
-            DetectionEvidence(
-                engine=item["engine"],
-                engine_version=item["engine_version"],
-                identifier=item["identifier"],
-                category=item["category"],
-                strength=EvidenceStrength(item["strength"]),
-                description=item["description"],
-                file_hash=item.get("file_hash"),
-                source=item.get("source"),
-                definition_version=item.get("definition_version"),
-                metadata=item.get("metadata", {}),
-            )
-            for item in json.loads(row["evidence_json"])
-        ]
+        try:
+            evidence = [
+                DetectionEvidence(
+                    engine=item["engine"],
+                    engine_version=item["engine_version"],
+                    identifier=item["identifier"],
+                    category=item["category"],
+                    strength=EvidenceStrength(item["strength"]),
+                    description=item["description"],
+                    file_hash=item.get("file_hash"),
+                    source=item.get("source"),
+                    definition_version=item.get("definition_version"),
+                    metadata=item.get("metadata", {}),
+                )
+                for item in json.loads(row["evidence_json"])
+            ]
+        except Exception:
+            self._misses += 1
+            return None
+
+        self._hits += 1
         return FileScanResult(
             path=path,
             status=FileOutcome(row["status"]),
@@ -335,6 +451,10 @@ class ScanCache:
             snapshot_consistent=True,
             device_id=device_id,
             inode=inode,
+            definition_version=definition_version,
+            definition_digest=definition_digest,
+            yara_digest=yara_digest,
+            is_archive=bool(is_archive),
         )
 
     def store(
@@ -347,17 +467,27 @@ class ScanCache:
         policy_sig: str,
         device_id: int = 0,
         inode: int = 0,
+        definition_digest: str = "",
+        yara_digest: str = "",
+        scan_profile: str = "",
+        is_archive: Optional[bool] = None,
     ) -> None:
+        comp = getattr(result, "completeness", InspectionCompleteness.COMPLETE)
         if (
             result.status.value not in CACHEABLE_OUTCOMES
             or not result.sha256
             or not result.inspection_complete
+            or comp != InspectionCompleteness.COMPLETE
             or not result.file_identity_verified
             or not getattr(result, "snapshot_consistent", True)
             or bool(result.detector_errors)
+            or bool(getattr(result, "incomplete_reasons", ()))
         ):
             return
 
+        effective_is_archive = (
+            bool(is_archive) if is_archive is not None else bool(getattr(result, "is_archive", False))
+        )
         evidence_payload = json.dumps(
             [
                 {
@@ -389,6 +519,10 @@ class ScanCache:
             sha256=result.sha256.lower(),
             engine_version=engine_version,
             definition_version=definition_version,
+            definition_digest=definition_digest,
+            yara_digest=yara_digest,
+            scan_profile=scan_profile,
+            is_archive=effective_is_archive,
             policy_sig=policy_sig,
             status=result.status.value,
             verdict=result.verdict.value,
@@ -406,6 +540,10 @@ class ScanCache:
             result.sha256.lower(),
             engine_version,
             definition_version,
+            definition_digest,
+            yara_digest,
+            scan_profile,
+            1 if effective_is_archive else 0,
             policy_sig,
             result.status.value,
             result.verdict.value,
@@ -417,6 +555,7 @@ class ScanCache:
         )
         with self._lock:
             self._pending_writes.append(row)
+            self._stores += 1
             flush_now = self._batch_depth == 0
         if flush_now:
             self.flush()
@@ -425,17 +564,36 @@ class ScanCache:
         with self._lock:
             pending_count = len(self._pending_writes)
             self._pending_writes.clear()
-            with closing(self._connect()) as conn:
-                row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
-                count = (int(row[0]) if row else 0) + pending_count
-                conn.execute("DELETE FROM scan_cache")
-                conn.commit()
-                return count
+            try:
+                with closing(self._connect()) as conn:
+                    row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
+                    count = (int(row[0]) if row else 0) + pending_count
+                    conn.execute("DELETE FROM scan_cache")
+                    conn.commit()
+                    return count
+            except sqlite3.DatabaseError as exc:
+                self._recover_corrupt_db(exc)
+                return pending_count
 
     def count(self) -> int:
-        with self._lock, closing(self._connect()) as conn:
-            row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
-            return int(row[0]) if row else 0
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
+                return int(row[0]) if row else 0
+        except sqlite3.DatabaseError as exc:
+            self._recover_corrupt_db(exc)
+            return 0
+
+    def stats(self) -> dict[str, int]:
+        """Return cache operational statistics including corruption recoveries."""
+        with self._lock:
+            return {
+                "entries": self.count(),
+                "hits": self._hits,
+                "misses": self._misses,
+                "stores": self._stores,
+                "corruption_recoveries": self._corruption_recoveries,
+            }
 
 
 _shared_cache_lock = threading.Lock()

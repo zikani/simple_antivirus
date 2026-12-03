@@ -5,14 +5,16 @@ from __future__ import annotations
 from sentinel.engine.config import EICAR_STRING
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.intelligence.definitions import DefinitionStore
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 
 class HashDetector(BaseDetector):
     """Evaluates files against verified SHA-256 definitions and the EICAR test string."""
 
+    detector_id = "sentinel.detector.hash"
     name = "hash_engine"
-    version = "1.0.0"
+    version = "1.1.0"
+    capabilities = (DetectorCapability.EXACT_HASH.value,)
 
     def __init__(self, definition_store: DefinitionStore) -> None:
         self.definition_store = definition_store

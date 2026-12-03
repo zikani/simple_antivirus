@@ -21,6 +21,8 @@ from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.updater import DefinitionUpdater, UpdateResult
 from sentinel.engine.models import (
     CancellationToken,
+    DetectorHealth,
+    DetectorHealthState,
     FileScanResult,
     InspectionCompleteness,
     ProgressCallback,
@@ -110,21 +112,30 @@ class SentinelEngine:
         """Register an additional custom detector module dynamically."""
         self.orchestrator.register_detector(detector)
 
-    def remove_detector(self, name: str) -> bool:
-        """Remove a detector module by name."""
-        return self.orchestrator.remove_detector(name)
+    def remove_detector(self, name_or_id: str) -> bool:
+        """Remove a detector module by name or detector_id."""
+        return self.orchestrator.remove_detector(name_or_id)
+
+    def get_detector_health(self) -> list[DetectorHealth]:
+        """Return health status and execution metrics for all registered detectors."""
+        return self.orchestrator.get_detector_health()
+
+    def shutdown(self) -> None:
+        """Clean up registered detectors and internal worker pools."""
+        self.orchestrator.shutdown()
 
     def clear_cache(self) -> int:
         """Clear the underlying shared scan cache."""
         return self.cache.clear()
 
+    def get_cache_stats(self) -> dict[str, int]:
+        """Return cache operational statistics (entries, hits, misses, stores, corruption_recoveries)."""
+        return self.cache.stats()
+
     def reload_definitions(self) -> int:
-        """Reload definition-backed detectors (such as YARA) and invalidate cached clean verdicts."""
+        """Thread-safely reload definition-backed detectors and invalidate cached clean verdicts."""
         self.definition_store.clear_caches()
-        for detector in self.orchestrator.detectors:
-            reload_fn = getattr(detector, "reload", None)
-            if callable(reload_fn):
-                reload_fn()
+        self.orchestrator.reload_detectors()
         return self.clear_cache()
 
     def sync_baseline_definitions(
@@ -142,6 +153,8 @@ class SentinelEngine:
         manifest_path: Path,
         *,
         public_key: Optional[Ed25519PublicKey] = None,
+        trusted_keys: Optional[dict[str, Ed25519PublicKey]] = None,
+        revoked_key_ids: Optional[set[str]] = None,
         hmac_secret: Optional[bytes] = None,
         allow_rollback: bool = False,
     ) -> UpdateResult:
@@ -149,6 +162,8 @@ class SentinelEngine:
         updater = DefinitionUpdater(
             self.definition_store,
             public_key=public_key,
+            trusted_keys=trusted_keys,
+            revoked_key_ids=revoked_key_ids,
             hmac_secret=hmac_secret,
             backup_dir=self.definition_store.db_path.parent / "definitions_lkg",
         )
@@ -161,6 +176,8 @@ class SentinelEngine:
         url: str,
         *,
         public_key: Optional[Ed25519PublicKey] = None,
+        trusted_keys: Optional[dict[str, Ed25519PublicKey]] = None,
+        revoked_key_ids: Optional[set[str]] = None,
         hmac_secret: Optional[bytes] = None,
         allow_rollback: bool = False,
         timeout: float = 15.0,
@@ -169,6 +186,8 @@ class SentinelEngine:
         updater = DefinitionUpdater(
             self.definition_store,
             public_key=public_key,
+            trusted_keys=trusted_keys,
+            revoked_key_ids=revoked_key_ids,
             hmac_secret=hmac_secret,
             backup_dir=self.definition_store.db_path.parent / "definitions_lkg",
         )
@@ -177,6 +196,14 @@ class SentinelEngine:
         )
         self.reload_definitions()
         return result
+
+    def get_definition_health(self, *, max_age_days: int = 30) -> dict[str, object]:
+        """Return feed freshness and lifecycle health statistics for authoritative definitions."""
+        return self.definition_store.health_report(max_age_days=max_age_days)
+
+    def audit_definitions(self) -> dict[str, object]:
+        """Run integrity, expiry, revocation, and provenance quality checks across stored definitions."""
+        return self.definition_store.quality_audit()
 
     def restore_definitions_lkg(self) -> bool:
         """Restore the last-known-good definition database snapshot and reload detectors."""
@@ -202,17 +229,20 @@ class SentinelEngine:
         self,
         path: Path | str,
         *,
+        profile: ScanProfile = ScanProfile.CUSTOM,
         use_cache: bool = True,
         yara_enabled: bool = True,
         scan_archives: bool = True,
+        detector_timeout_seconds: float = 5.0,
     ) -> FileScanResult:
         """Convenience helper to scan a single file and receive its FileScanResult."""
         req = ScanRequest(
             target=Path(path),
-            profile=ScanProfile.CUSTOM,
+            profile=profile,
             use_cache=use_cache,
             yara_enabled=yara_enabled,
             scan_archives=scan_archives,
+            detector_timeout_seconds=detector_timeout_seconds,
             max_workers=1,
         )
         res = self.scan(req)
@@ -270,6 +300,8 @@ class SentinelEngine:
 
 __all__ = [
     "CancellationToken",
+    "DetectorHealth",
+    "DetectorHealthState",
     "EngineConfig",
     "FileScanResult",
     "InspectionCompleteness",

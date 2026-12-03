@@ -64,11 +64,26 @@ def identify_file_type(header: bytes, file_path: Optional[Path] = None) -> str:
     if header.startswith(b"\x1f\x8b"):
         return "gzip_archive"
 
+    if header.startswith(b"\xfd7zXZ\x00"):
+        return "xz_archive"
+
+    if header.startswith(b"BZh"):
+        return "bzip2_archive"
+
+    if len(header) >= 265 and header[257:262] == b"ustar":
+        return "tar_archive"
+
+    if header.startswith(b"MSCF\x00\x00\x00\x00"):
+        return "cab_archive"
+
     if header.startswith(b"Rar!\x1a\x07"):
         return "rar_archive"
 
     if header.startswith(b"7z\xbc\xaf\x27\x1c"):
         return "7z_archive"
+
+    if header.startswith(b"\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d\xae\xb1\x53\x78\xd0\x29\x96\xd3"):
+        return "onenote_package"
 
     if header.startswith(b"%PDF-"):
         return "pdf_document"

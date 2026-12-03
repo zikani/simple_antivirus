@@ -19,6 +19,12 @@ _SEMVER_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
 _META_ASSIGN_RE = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"\s*$')
 _SHORT_LITERAL_RE = re.compile(r'^\s*\$[A-Za-z0-9_]*\s*=\s*"([^"]{1,3})"\s*(?:nocase|ascii|wide|\s)*$')
 
+ALLOWED_REVIEW_STATUSES = frozenset({"verified", "experimental", "disabled", "revoked"})
+ALLOWED_CONFIDENCE_LEVELS = frozenset({"high", "medium", "low"})
+ALLOWED_VALIDATION_TIERS = frozenset(
+    {"upstream_feed", "locally_curated", "independently_validated", "test_only"}
+)
+
 # Known trivial / empty digests that must never be shipped as malware indicators
 DISALLOWED_TRIVIAL_SHA256 = frozenset(
     {
@@ -110,8 +116,22 @@ def parse_version(version_str: str) -> tuple[int, int, int]:
     return (major, minor, patch)
 
 
+def validate_iso_timestamp(value: str, *, field_name: str = "timestamp") -> str:
+    """Validate optional ISO-8601 timestamp string."""
+    cleaned = str(value or "").strip()
+    if not cleaned:
+        return ""
+    from datetime import datetime
+
+    try:
+        datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValidationError(f"Invalid {field_name} ISO timestamp: {cleaned!r}") from exc
+    return cleaned
+
+
 def validate_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
-    """Validate a single SHA-256 definition entry with provenance & family fields."""
+    """Validate a single SHA-256 definition entry with provenance, tier, and lifecycle fields."""
     if not isinstance(entry, dict):
         raise ValidationError("Definition entry must be a JSON object.")
 
@@ -120,29 +140,42 @@ def validate_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
     family = str(entry.get("family", category)).strip() or category
     source = str(entry.get("source", "")).strip()
     identifier = str(entry.get("identifier", sha256[:16])).strip()
+    definition_id = str(entry.get("definition_id", f"sha256:{sha256[:16]}")).strip()
     version = str(entry.get("version", "1.0.0")).strip()
-    added_at = str(entry.get("added_at", "")).strip()
+    added_at = validate_iso_timestamp(entry.get("added_at", ""), field_name="added_at")
+    expires_at = validate_iso_timestamp(entry.get("expires_at", ""), field_name="expires_at")
     review_status = str(entry.get("review_status", "verified")).strip().lower()
     confidence = str(entry.get("confidence", "high")).strip().lower()
+    default_tier = "test_only" if category == "test_artifact" else "upstream_feed"
+    validation_tier = str(entry.get("validation_tier", default_tier)).strip().lower()
     reference = str(entry.get("reference", "")).strip()
+    superseded_by = str(entry.get("superseded_by", "")).strip()
+    revoked = bool(entry.get("revoked", False) or review_status == "revoked")
 
     if not source:
         raise ValidationError(f"Definition {sha256[:12]} is missing provenance 'source'.")
-    if review_status not in ("verified", "experimental", "disabled"):
+    if review_status not in ALLOWED_REVIEW_STATUSES:
         raise ValidationError(f"Invalid review_status {review_status!r} for {sha256[:12]}.")
-    if confidence not in ("high", "medium", "low"):
+    if confidence not in ALLOWED_CONFIDENCE_LEVELS:
         raise ValidationError(f"Invalid confidence {confidence!r} for {sha256[:12]}.")
+    if validation_tier not in ALLOWED_VALIDATION_TIERS:
+        raise ValidationError(f"Invalid validation_tier {validation_tier!r} for {sha256[:12]}.")
 
     parse_version(version)
     return {
         "sha256": sha256,
+        "definition_id": definition_id,
         "category": category,
         "family": family,
         "source": source,
         "identifier": identifier,
         "version": version,
         "added_at": added_at,
-        "review_status": review_status,
+        "expires_at": expires_at,
+        "review_status": "revoked" if revoked else review_status,
         "confidence": confidence,
+        "validation_tier": validation_tier,
         "reference": reference,
+        "superseded_by": superseded_by,
+        "revoked": revoked,
     }

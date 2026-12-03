@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.intelligence.definitions import DefinitionStore
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 BENIGN_DOCUMENT_EXTENSIONS = frozenset(
     {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".txt"}
@@ -18,8 +18,10 @@ class SignatureIndicatorDetector(BaseDetector):
     and moderate evidence only when executable magic bytes masquerade under document extensions.
     """
 
+    detector_id = "sentinel.detector.indicator"
     name = "signature_indicator"
-    version = "1.0.0"
+    version = "1.1.0"
+    capabilities = (DetectorCapability.INDICATOR.value,)
 
     def __init__(self, definition_store: DefinitionStore) -> None:
         self.definition_store = definition_store

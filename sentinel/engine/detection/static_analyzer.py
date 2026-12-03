@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 SUSPICIOUS_API_IMPORTS = (
     b"CreateRemoteThread",
@@ -362,8 +362,10 @@ class PEStaticAnalyzer(BaseDetector):
     TLS callbacks, Authenticode signature presence, and packer anomalies.
     """
 
+    detector_id = "sentinel.detector.pe_static"
     name = "pe_static_analyzer"
     version = "1.2.0"
+    capabilities = (DetectorCapability.STATIC_PE.value,)
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
         if context.file_type not in ("pe_executable", "mz_binary") and not (

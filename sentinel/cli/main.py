@@ -1,0 +1,368 @@
+"""Headless Sentinel Core CLI (zero PyQt6 dependencies) with stable exit codes and JSON output."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+from sentinel.engine.api import SentinelEngine
+from sentinel.engine.config import ENGINE_VERSION
+from sentinel.engine.models import ScanProfile, ScanProgress, ScanRequest
+from sentinel.engine.response.quarantine import (
+    QuarantineError,
+    RecoverableQuarantineService,
+)
+from sentinel.engine.scanning.cache import ScanCache
+from sentinel.utils.paths import quarantine_dir
+
+EXIT_CLEAN = 0
+EXIT_THREAT = 1
+EXIT_INCOMPLETE = 2
+EXIT_ERROR = 3
+
+
+def _build_engine(args: argparse.Namespace) -> SentinelEngine:
+    defs_db = Path(args.definitions_db) if getattr(args, "definitions_db", None) else None
+    cache = ScanCache(Path(args.cache_db)) if getattr(args, "cache_db", None) else None
+    return SentinelEngine.default(definitions_db_path=defs_db, cache=cache)
+
+
+def _load_ed25519_pubkey(pem_path: Path) -> Ed25519PublicKey:
+    key = load_pem_public_key(pem_path.read_bytes())
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError(f"Expected an Ed25519 public key in {pem_path}")
+    return key
+
+
+def _cmd_version(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        def_health = engine.get_definition_health()
+        payload = {
+            "engine_version": ENGINE_VERSION,
+            "definition_version": def_health.get("version"),
+            "sha256_count": def_health.get("sha256_count"),
+            "yara_count": def_health.get("yara_count"),
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(
+                f"Sentinel Core {payload['engine_version']} "
+                f"(definitions {payload['definition_version']}, "
+                f"{payload['sha256_count']} hashes, {payload['yara_count']} YARA rules)"
+            )
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        detectors = [d.to_dict() for d in engine.get_detector_health()]
+        def_health = engine.get_definition_health()
+        audit = engine.audit_definitions()
+        cache_stats = engine.get_cache_stats()
+
+        vault_path = Path(args.vault_dir) if getattr(args, "vault_dir", None) else quarantine_dir()
+        q_count = 0
+        q_error: Optional[str] = None
+        try:
+            q_svc = RecoverableQuarantineService(vault_path)
+            q_count = len(q_svc.list_entries(active_only=True))
+        except Exception as exc:
+            q_error = str(exc)
+
+        payload: dict[str, Any] = {
+            "engine_version": ENGINE_VERSION,
+            "definitions": def_health,
+            "definition_audit": audit,
+            "detectors": detectors,
+            "cache": cache_stats,
+            "quarantine_active_count": q_count,
+            "quarantine_error": q_error,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Engine:      Sentinel Core {ENGINE_VERSION}")
+            print(f"Definitions: v{def_health['version']} (health={def_health['health']})")
+            print(f"Detectors:   {len(detectors)} registered")
+            print(f"Cache:       {cache_stats['entries']} entries (hits={cache_stats['hits']}, misses={cache_stats['misses']})")
+            if q_error:
+                print(f"Quarantine:  ERROR ({q_error})")
+            else:
+                print(f"Quarantine:  {q_count} active item(s)")
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    target = Path(args.target)
+    if not target.exists():
+        msg = {"error": f"Target path does not exist: {target}"}
+        if args.json:
+            print(json.dumps(msg, indent=2))
+        else:
+            print(f"Error: {msg['error']}", file=sys.stderr)
+        return EXIT_ERROR
+
+    profile = ScanProfile(args.profile)
+    engine = _build_engine(args)
+    try:
+        req = ScanRequest(
+            target=target,
+            profile=profile,
+            use_cache=not args.no_cache,
+            scan_archives=not args.no_archives,
+            yara_enabled=not args.no_yara,
+            max_workers=max(1, int(args.max_workers)),
+        )
+
+        def on_progress(prog: ScanProgress) -> None:
+            if not args.json and args.progress and prog.processed % 25 == 0:
+                print(f"[{prog.percent:3d}%] scanned={prog.processed} file={prog.current_file}", file=sys.stderr)
+
+        result = engine.scan(req, progress_callback=on_progress if args.progress else None)
+        if args.json:
+            print(json.dumps(result.to_dict(), indent=2))
+        else:
+            s = result.summary
+            print(
+                f"Scan completed in {s.duration_seconds:.3f}s: "
+                f"seen={s.total_seen}, clean={s.clean}, "
+                f"malicious={s.malicious}, suspicious={s.suspicious}, "
+                f"test_artifact={s.test_artifact}, incomplete={s.incomplete}"
+            )
+            for item in result.files:
+                if item.verdict.value != "clean" or not item.inspection_complete:
+                    reasons = ", ".join(item.incomplete_reasons) if item.incomplete_reasons else item.reason
+                    print(
+                        f"  [{item.status.value.upper()}] {item.path} "
+                        f"(verdict={item.verdict.value}, complete={item.inspection_complete}) - {reasons}"
+                    )
+
+        if result.summary.threats_found > 0:
+            return EXIT_THREAT
+        if not result.summary.inspection_complete or result.cancelled:
+            return EXIT_INCOMPLETE
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
+def _cmd_update(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        pubkey: Optional[Ed25519PublicKey] = None
+        if args.pubkey:
+            pubkey = _load_ed25519_pubkey(Path(args.pubkey))
+
+        if args.file:
+            res = engine.update_definitions_from_file(
+                Path(args.file),
+                public_key=pubkey,
+                allow_rollback=args.allow_rollback,
+            )
+        elif args.url:
+            res = engine.update_definitions_from_url(
+                args.url,
+                public_key=pubkey,
+                allow_rollback=args.allow_rollback,
+            )
+        else:
+            synced = engine.sync_baseline_definitions(force=args.force_sync)
+            payload = {
+                "updated": synced,
+                "version": engine.definition_store.version,
+                "mode": "baseline_sync",
+            }
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(f"Baseline definitions version: {payload['version']} (updated={synced})")
+            return EXIT_CLEAN
+
+        out = {
+            "success": res.success,
+            "previous_version": res.previous_version,
+            "version": res.active_version,
+            "source": res.source,
+            "entries_applied": res.entries_applied,
+            "yara_rules_applied": res.yara_rules_applied,
+            "message": res.message,
+        }
+        if args.json:
+            print(json.dumps(out, indent=2))
+        else:
+            print(
+                f"Updated definitions {res.previous_version} -> v{res.active_version} "
+                f"(entries={res.entries_applied}, yara={res.yara_rules_applied})"
+            )
+        return EXIT_CLEAN if res.success else EXIT_ERROR
+    except Exception as exc:
+        if args.json:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(f"Update failed: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    finally:
+        engine.shutdown()
+
+
+def _cmd_quarantine_list(args: argparse.Namespace) -> int:
+    vault_path = Path(args.vault_dir) if getattr(args, "vault_dir", None) else quarantine_dir()
+    try:
+        svc = RecoverableQuarantineService(vault_path)
+        entries = svc.list_entries(active_only=not args.all)
+        items = [
+            {
+                "entry_id": e.entry_id,
+                "filename": e.filename,
+                "original_path": e.original_path,
+                "sha256": e.sha256,
+                "size_bytes": e.size_bytes,
+                "verdict": e.verdict,
+                "reason": e.reason,
+                "state": e.state.value,
+                "created_at": e.created_at,
+                "encrypted": e.encrypted,
+            }
+            for e in entries
+        ]
+        if args.json:
+            print(json.dumps({"items": items, "count": len(items)}, indent=2))
+        else:
+            if not items:
+                print("Quarantine vault is empty.")
+            for it in items:
+                print(
+                    f"{it['entry_id']}  [{it['state']}]  {it['verdict']} ({it['reason']})  "
+                    f"{it['original_path']} ({it['size_bytes']} B)"
+                )
+        return EXIT_CLEAN
+    except Exception as exc:
+        if args.json:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(f"Quarantine list error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _cmd_quarantine_restore(args: argparse.Namespace) -> int:
+    vault_path = Path(args.vault_dir) if getattr(args, "vault_dir", None) else quarantine_dir()
+    try:
+        svc = RecoverableQuarantineService(vault_path)
+        if args.unverified:
+            restored = svc.restore_unverified(
+                args.entry_id,
+                allow_unverified=True,
+                overwrite=args.overwrite,
+                destination_override=Path(args.dest) if args.dest else None,
+            )
+        else:
+            restored = svc.restore(args.entry_id, overwrite=args.overwrite)
+        payload = {
+            "entry_id": args.entry_id,
+            "restored_path": str(restored),
+            "verified": not args.unverified,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Restored {args.entry_id} -> {restored}")
+        return EXIT_CLEAN
+    except QuarantineError as exc:
+        if args.json:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(f"Restore failed: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:
+        if args.json:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(f"Restore error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--definitions-db", default=argparse.SUPPRESS, help="Path to DefinitionStore SQLite database.")
+    common.add_argument("--cache-db", default=argparse.SUPPRESS, help="Path to ScanCache SQLite database.")
+    common.add_argument("--vault-dir", default=argparse.SUPPRESS, help="Path to Quarantine vault directory.")
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit machine-readable JSON output.")
+
+    parser = argparse.ArgumentParser(
+        prog="sentinel",
+        description="Sentinel Core CLI — file/archive scanner, intelligence updater, and quarantine manager.",
+        parents=[common],
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_ver = sub.add_parser("version", parents=[common], help="Print engine and definition versions.")
+    p_ver.set_defaults(func=_cmd_version)
+
+    p_status = sub.add_parser("status", parents=[common], help="Report engine, definition, detector, and cache health.")
+    p_status.set_defaults(func=_cmd_status)
+
+    p_scan = sub.add_parser("scan", parents=[common], help="Scan a file or directory target.")
+    p_scan.add_argument("target", help="File or directory path to scan.")
+    p_scan.add_argument(
+        "--profile",
+        choices=[p.value for p in ScanProfile],
+        default=ScanProfile.STANDARD.value,
+        help="Scan profile to record in policy and cache keys.",
+    )
+    p_scan.add_argument("--no-cache", action="store_true", help="Bypass ScanCache lookups/stores.")
+    p_scan.add_argument("--no-archives", action="store_true", help="Disable recursive archive inspection.")
+    p_scan.add_argument("--no-yara", action="store_true", help="Disable YARA rules.")
+    p_scan.add_argument("--max-workers", type=int, default=4, help="Bounded scanning worker threads.")
+    p_scan.add_argument("--progress", action="store_true", help="Print scan progress to stderr.")
+    p_scan.set_defaults(func=_cmd_scan)
+
+    p_upd = sub.add_parser("update", parents=[common], help="Verify and apply signed definition updates or baseline sync.")
+    p_upd.add_argument("--file", help="Path to local signed definition manifest JSON.")
+    p_upd.add_argument("--url", help="Remote HTTPS manifest URL.")
+    p_upd.add_argument("--pubkey", help="Path to pinned Ed25519 public key PEM.")
+    p_upd.add_argument("--allow-rollback", action="store_true", help="Allow same/older manifest version.")
+    p_upd.add_argument("--force-sync", action="store_true", help="Force baseline sync when no file/url provided.")
+    p_upd.set_defaults(func=_cmd_update)
+
+    p_quar = sub.add_parser("quarantine", parents=[common], help="Manage encrypted recoverable quarantine items.")
+    q_sub = p_quar.add_subparsers(dest="quarantine_cmd", required=True)
+
+    p_qlist = q_sub.add_parser("list", parents=[common], help="List quarantined entries.")
+    p_qlist.add_argument("--all", action="store_true", help="Include restored/deleted history.")
+    p_qlist.set_defaults(func=_cmd_quarantine_list)
+
+    p_qrest = q_sub.add_parser("restore", parents=[common], help="Verify and restore a quarantined item.")
+    p_qrest.add_argument("entry_id", help="Quarantine entry ID.")
+    p_qrest.add_argument("--overwrite", action="store_true", help="Overwrite existing destination file.")
+    p_qrest.add_argument("--unverified", action="store_true", help="Explicitly bypass metadata HMAC for damaged recovery.")
+    p_qrest.add_argument("--dest", help="Override destination path (used with --unverified).")
+    p_qrest.set_defaults(func=_cmd_quarantine_restore)
+
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+        if not hasattr(args, "json"):
+            args.json = False
+        return int(args.func(args))
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else EXIT_ERROR
+    except Exception as exc:
+        print(f"Fatal error: {exc}", file=sys.stderr)
+        return EXIT_ERROR

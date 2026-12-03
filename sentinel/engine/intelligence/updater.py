@@ -76,6 +76,8 @@ class DefinitionUpdater:
         store: DefinitionStore,
         *,
         public_key: Optional[Ed25519PublicKey] = None,
+        trusted_keys: Optional[dict[str, Ed25519PublicKey]] = None,
+        revoked_key_ids: Optional[set[str]] = None,
         hmac_secret: Optional[bytes] = None,
         backup_dir: Optional[Path] = None,
         dns_resolver: Optional[Callable[[str, int], list[str]]] = None,
@@ -83,6 +85,8 @@ class DefinitionUpdater:
     ) -> None:
         self.store = store
         self.public_key = public_key
+        self._trusted_keys: dict[str, Ed25519PublicKey] = dict(trusted_keys or {})
+        self._revoked_key_ids: set[str] = {str(k).strip() for k in (revoked_key_ids or set()) if str(k).strip()}
         self.hmac_secret = hmac_secret
         self.backup_dir = backup_dir or (store.db_path.parent / "definitions_lkg")
         self.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -93,6 +97,13 @@ class DefinitionUpdater:
             max_redirects=MAX_REDIRECT_HOPS,
         )
 
+    def _resolve_verification_key(self, key_id: str) -> Optional[Ed25519PublicKey]:
+        if self._trusted_keys:
+            if key_id in self._trusted_keys:
+                return self._trusted_keys[key_id]
+            raise SignatureVerificationError(f"Manifest signing key_id {key_id!r} is not in trusted keyring.")
+        return self.public_key
+
     def _snapshot_database(self, source: Path, destination: Path) -> None:
         """Create a consistent SQLite snapshot and close both handles before returning."""
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -102,8 +113,6 @@ class DefinitionUpdater:
                     destination.unlink()
             except PermissionError:
                 pass
-        # sqlite3.Connection's context manager commits/rolls back; it does NOT close.
-        # Explicit closing is required on Windows before replacing or renaming files.
         with closing(sqlite3.connect(str(source), timeout=30.0)) as src:
             with closing(sqlite3.connect(str(destination), timeout=30.0)) as dst:
                 src.backup(dst)
@@ -192,10 +201,23 @@ class DefinitionUpdater:
     ) -> UpdateResult:
         previous_version = self.store.version
 
+        # 0. Emergency key revocation check BEFORE verification
+        if manifest.key_id in self._revoked_key_ids or self.store.is_key_revoked(manifest.key_id):
+            msg = f"Signing key {manifest.key_id!r} has been emergency-revoked."
+            self.store.record_update_event(
+                previous_version, manifest.version, "rejected_revoked_key", source, msg
+            )
+            raise SignatureVerificationError(msg)
+
         # 1. Verify cryptographic signature FIRST
         try:
+            verify_pub = (
+                self._resolve_verification_key(manifest.key_id)
+                if manifest.algorithm == "ed25519"
+                else self.public_key
+            )
             manifest.verify_signature(
-                public_key=self.public_key, hmac_secret=self.hmac_secret
+                public_key=verify_pub, hmac_secret=self.hmac_secret
             )
             manifest.validate_schema(now=now)
         except (SignatureVerificationError, ValidationError) as exc:
@@ -203,6 +225,14 @@ class DefinitionUpdater:
                 previous_version, manifest.version, "rejected", source, str(exc)
             )
             raise
+
+        # Reject manifests signed with a key they themselves revoke
+        if manifest.key_id in manifest.revoked_keys:
+            msg = f"Manifest signed by key {manifest.key_id!r} attempts self-revocation without alternate active key."
+            self.store.record_update_event(
+                previous_version, manifest.version, "rejected_revoked_key", source, msg
+            )
+            raise SignatureVerificationError(msg)
 
         # 2. Enforce anti-rollback protection
         current_tuple = parse_version(previous_version)
@@ -257,17 +287,28 @@ class DefinitionUpdater:
                     severity=str(rule.get("severity", "suspicious")),
                     enabled=bool(rule.get("enabled", True)),
                     family=str(rule.get("family")) if rule.get("family") else None,
+                    validation_tier=str(rule.get("validation_tier", "upstream_feed")),
+                    expires_at=str(rule.get("expires_at", "")),
+                    superseded_by=str(rule.get("superseded_by", "")),
                 )
+            for rev_sha in manifest.revoked_entries:
+                staged_store.revoke_sha256(rev_sha, reason=f"Revoked in manifest {manifest.version}")
+            for rev_rule in manifest.revoked_rules:
+                staged_store.revoke_yara_rule(rev_rule, reason=f"Revoked in manifest {manifest.version}")
+            for rev_key in manifest.revoked_keys:
+                staged_store.revoke_key(rev_key, reason=f"Revoked in manifest {manifest.version}")
             staged_store.set_version(manifest.version)
             staged_store.record_update_event(
                 previous_version,
                 manifest.version,
                 "applied",
                 source,
-                f"Applied {len(manifest.entries)} hashes and {len(manifest.yara_rules)} rules",
+                (
+                    f"Applied {len(manifest.entries)} hashes, {len(manifest.yara_rules)} rules, "
+                    f"revoked {len(manifest.revoked_entries) + len(manifest.revoked_rules)} indicators"
+                ),
             )
             self._replace_database(staged_path, self.store.db_path)
-            # The store may have cached its pre-update version and lookup index.
             self.store.clear_caches()
         except Exception as exc:
             if staged_path.exists():

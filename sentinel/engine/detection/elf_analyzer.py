@@ -8,7 +8,7 @@ from typing import Optional
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.detection.static_analyzer import shannon_entropy
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 _PT_LOAD = 1
 _PT_INTERP = 3
@@ -220,8 +220,10 @@ def parse_elf_bytes(data: bytes) -> ELFInfo:
 class ELFStaticAnalyzer(BaseDetector):
     """Inspects Linux/POSIX ELF executables and shared objects for structural & behavioral traits."""
 
+    detector_id = "sentinel.detector.elf_static"
     name = "elf_static_analyzer"
     version = "1.0.0"
+    capabilities = (DetectorCapability.STATIC_ELF.value,)
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
         if context.file_type != "elf_binary" and not context.header.startswith(b"\x7fELF"):

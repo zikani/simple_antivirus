@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import hashlib
+import threading
+import time
+from typing import Any, Optional
 
 try:
     import yara
@@ -13,7 +16,7 @@ except ImportError:  # pragma: no cover
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.intelligence.definitions import DefinitionStore, YaraRuleDefinition
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 _DEFAULT_EXTERNALS = {
     "filepath": "",
@@ -28,78 +31,149 @@ class YaraDetector(BaseDetector):
     """
     Compiles validated YARA rules individually so one invalid rule cannot disable others
     or crash scanning, injects sanitized file-context external variables, and propagates
-    malware family, severity, and bounded match telemetry.
+    malware family, severity, rule digest, and bounded match telemetry.
     """
 
+    detector_id = "sentinel.detector.yara"
     name = "yara_engine"
-    version = "1.1.0"
+    version = "1.2.0"
+    capabilities = (DetectorCapability.YARA.value,)
 
     def __init__(self, definition_store: Optional[DefinitionStore] = None) -> None:
         self.definition_store = definition_store
+        self._lock = threading.RLock()
         self._compiled_rules: Optional["yara.Rules"] = None
         self._rule_meta: dict[str, YaraRuleDefinition] = {}
         self.compile_errors: list[str] = []
         self._loaded_version: Optional[str] = None
+        self._rules_digest: str = ""
+        self._last_scan_ms: float = 0.0
+        self._slow_scans: int = 0
         if definition_store is not None:
             self.reload()
 
-    def reload(self) -> None:
-        self.compile_errors.clear()
-        self._compiled_rules = None
-        self._rule_meta.clear()
+    @property
+    def rules_digest(self) -> str:
+        with self._lock:
+            return self._rules_digest
 
+    def initialize(self) -> None:
+        if self.definition_store is not None and self._compiled_rules is None:
+            self.reload()
+
+    def cleanup(self) -> None:
+        with self._lock:
+            self._compiled_rules = None
+            self._rule_meta.clear()
+            self._rules_digest = ""
+
+    def health(self) -> dict[str, Any]:
+        with self._lock:
+            status = "ready"
+            if not YARA_AVAILABLE or yara is None:
+                status = "disabled"
+            elif self.compile_errors:
+                status = "degraded" if self._compiled_rules is not None else "failed"
+            return {
+                "detector_id": self.detector_id,
+                "name": self.name,
+                "version": self.version,
+                "capabilities": self.capabilities,
+                "status": status,
+                "rules_loaded": len(self._rule_meta),
+                "rules_digest": self._rules_digest,
+                "loaded_version": self._loaded_version,
+                "compile_errors": list(self.compile_errors),
+                "slow_scans": self._slow_scans,
+            }
+
+    def reload(self) -> None:
         if not YARA_AVAILABLE or yara is None or self.definition_store is None:
+            with self._lock:
+                self._compiled_rules = None
+                self._rule_meta.clear()
+                self._rules_digest = ""
             return
 
         rules = self.definition_store.get_yara_rules(only_enabled=True)
-        self._compile_valid_rules({r.rule_name: r for r in rules})
-        self._loaded_version = self.definition_store.version
+        loaded_ver = self.definition_store.version
+        compiled, meta_map, errs, digest = self._compile_valid_rules(
+            {r.rule_name: r for r in rules}
+        )
+        with self._lock:
+            self._compiled_rules = compiled
+            self._rule_meta = meta_map
+            self.compile_errors = errs
+            self._loaded_version = loaded_ver
+            self._rules_digest = digest
 
     def load_rules_dict(self, rules: dict[str, YaraRuleDefinition]) -> None:
         """Load explicit rules in-memory (useful for isolated unit testing)."""
-        self.compile_errors.clear()
-        self._compiled_rules = None
-        self._rule_meta.clear()
         if not YARA_AVAILABLE or yara is None:
+            with self._lock:
+                self._compiled_rules = None
+                self._rule_meta.clear()
+                self._rules_digest = ""
             return
         active = {
             name: rule_def
             for name, rule_def in rules.items()
             if rule_def.enabled and rule_def.review_status != "disabled"
         }
-        self._compile_valid_rules(active)
+        compiled, meta_map, errs, digest = self._compile_valid_rules(active)
+        with self._lock:
+            self._compiled_rules = compiled
+            self._rule_meta = meta_map
+            self.compile_errors = errs
+            self._rules_digest = digest
 
-    def _compile_valid_rules(self, rules: dict[str, YaraRuleDefinition]) -> None:
+    def _compile_valid_rules(
+        self, rules: dict[str, YaraRuleDefinition]
+    ) -> tuple[Optional["yara.Rules"], dict[str, YaraRuleDefinition], list[str], str]:
         if not YARA_AVAILABLE or yara is None:
-            return
+            return None, {}, [], ""
         valid_sources: dict[str, str] = {}
-        for name, rule_def in rules.items():
+        valid_meta: dict[str, YaraRuleDefinition] = {}
+        errors: list[str] = []
+        hasher = hashlib.sha256()
+
+        for name in sorted(rules.keys()):
+            rule_def = rules[name]
             try:
                 yara.compile(sources={name: rule_def.rule_content}, externals=_DEFAULT_EXTERNALS)
                 valid_sources[name] = rule_def.rule_content
-                self._rule_meta[name] = rule_def
+                valid_meta[name] = rule_def
+                hasher.update(name.encode("utf-8"))
+                hasher.update(b"\x00")
+                hasher.update(rule_def.rule_content.encode("utf-8"))
+                hasher.update(b"\x00")
             except Exception as exc:
-                self.compile_errors.append(f"{name}: {exc}")
+                errors.append(f"{name}: {exc}")
 
+        compiled: Optional["yara.Rules"] = None
         if valid_sources:
             try:
-                self._compiled_rules = yara.compile(
+                compiled = yara.compile(
                     sources=valid_sources, externals=_DEFAULT_EXTERNALS
                 )
             except Exception as exc:
-                self.compile_errors.append(f"combined_compile: {exc}")
-                self._compiled_rules = None
+                errors.append(f"combined_compile: {exc}")
+                compiled = None
+        digest = hasher.hexdigest()[:16] if valid_sources else ""
+        return compiled, valid_meta, errors, digest
 
     def _build_evidence_from_matches(
         self,
         matches: list[object],
         *,
+        rule_meta: dict[str, YaraRuleDefinition],
+        loaded_version: Optional[str],
         file_hash: Optional[str],
     ) -> list[DetectionEvidence]:
         evidence: list[DetectionEvidence] = []
         for match in matches:
             rule_name = str(getattr(match, "rule", "unknown"))
-            meta_def = self._rule_meta.get(rule_name)
+            meta_def = rule_meta.get(rule_name)
             meta_dict = getattr(match, "meta", {}) or {}
             severity = str(
                 meta_dict.get("severity")
@@ -112,7 +186,7 @@ class YaraDetector(BaseDetector):
                 or ""
             ).strip()
             rationale = str(meta_dict.get("rationale") or "").strip()
-            def_ver = meta_def.version if meta_def else self._loaded_version
+            def_ver = meta_def.version if meta_def else loaded_version
 
             # Bounded matched string identifiers/offsets (compatible across yara-python 4.x & 3.x)
             matched_strings: list[str] = []
@@ -146,6 +220,8 @@ class YaraDetector(BaseDetector):
                 meta_out["matched_strings"] = matched_strings
             if meta_dict.get("mitre"):
                 meta_out["mitre"] = str(meta_dict["mitre"])
+            if self._rules_digest:
+                meta_out["yara_digest"] = self._rules_digest
 
             desc = f"YARA rule matched: {rule_name}"
             if family:
@@ -178,7 +254,13 @@ class YaraDetector(BaseDetector):
         file_hash: Optional[str] = None,
     ) -> list[DetectionEvidence]:
         """Inspect an in-memory buffer with sanitized YARA external variables."""
-        if not YARA_AVAILABLE or yara is None or self._compiled_rules is None:
+        if not YARA_AVAILABLE or yara is None:
+            return []
+        with self._lock:
+            compiled = self._compiled_rules
+            rule_meta = dict(self._rule_meta)
+            loaded_ver = self._loaded_version
+        if compiled is None:
             return []
         externals = {
             "filepath": filepath[:512],
@@ -187,8 +269,13 @@ class YaraDetector(BaseDetector):
             "filetype": filetype[:64],
             "filesize": len(data),
         }
-        matches = self._compiled_rules.match(data=data, externals=externals, timeout=5)
-        return self._build_evidence_from_matches(matches, file_hash=file_hash)
+        matches = compiled.match(data=data, externals=externals, timeout=5)
+        return self._build_evidence_from_matches(
+            matches,
+            rule_meta=rule_meta,
+            loaded_version=loaded_ver,
+            file_hash=file_hash,
+        )
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
         if not context.yara_enabled or not YARA_AVAILABLE or yara is None:
@@ -200,7 +287,12 @@ class YaraDetector(BaseDetector):
         ):
             self.reload()
 
-        if self._compiled_rules is None:
+        with self._lock:
+            compiled = self._compiled_rules
+            rule_meta = dict(self._rule_meta)
+            loaded_ver = self._loaded_version
+
+        if compiled is None:
             return []
 
         externals = {
@@ -211,18 +303,27 @@ class YaraDetector(BaseDetector):
             "filesize": int(context.size_bytes),
         }
 
+        t0 = time.perf_counter()
         try:
             if context.content is not None and (
                 context.content_complete or len(context.content) >= context.size_bytes
             ):
-                matches = self._compiled_rules.match(
-                    data=context.content, externals=externals, timeout=5
-                )
+                payload = context.content
             else:
-                matches = self._compiled_rules.match(
-                    data=context.read_bytes(), externals=externals, timeout=5
-                )
+                payload = context.read_bytes()
+            matches = compiled.match(data=payload, externals=externals, timeout=5)
         except Exception as exc:
             raise RuntimeError(f"YARA match failure on {context.path}: {exc}") from exc
+        finally:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            with self._lock:
+                self._last_scan_ms = elapsed_ms
+                if elapsed_ms > 250.0:
+                    self._slow_scans += 1
 
-        return self._build_evidence_from_matches(matches, file_hash=context.sha256)
+        return self._build_evidence_from_matches(
+            matches,
+            rule_meta=rule_meta,
+            loaded_version=loaded_ver,
+            file_hash=context.sha256,
+        )

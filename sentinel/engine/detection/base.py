@@ -84,10 +84,31 @@ class Detector(Protocol):
 
 
 class BaseDetector(ABC):
-    """Convenience base class for Sentinel Core detectors."""
+    """Standard base class for Sentinel Core detectors with lifecycle & health contracts."""
 
+    detector_id: str = "sentinel.detector.base"
     name: str = "base"
     version: str = "1.0.0"
+    capabilities: tuple[str, ...] = ()
+
+    def initialize(self) -> None:
+        """Prepare detector resources before accepting inspections."""
+
+    def reload(self) -> None:
+        """Reload definitions or rules cleanly without leaving corrupt partial state."""
+
+    def cleanup(self) -> None:
+        """Release any held handles or compiled resources upon removal/shutdown."""
+
+    def health(self) -> dict[str, Any]:
+        """Return self-reported detector readiness/health metadata."""
+        return {
+            "detector_id": getattr(self, "detector_id", self.name),
+            "name": self.name,
+            "version": self.version,
+            "capabilities": tuple(getattr(self, "capabilities", ())),
+            "status": "ready",
+        }
 
     @abstractmethod
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:

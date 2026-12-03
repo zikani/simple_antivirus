@@ -39,11 +39,17 @@ _SIGNATURE_TABLES = (
 
 
 class SignatureDatabase:
-    """SQLite-based signature database for virus definitions."""
+    """Compatibility view over SQLite signature tables synchronized with DefinitionStore."""
 
-    def __init__(self, db_path: Optional[Path] = None, auto_seed: bool = True):
+    def __init__(
+        self,
+        db_path: Optional[Path] = None,
+        auto_seed: bool = True,
+        definition_store: Optional[DefinitionStore] = None,
+    ):
         self._is_default_db = db_path is None
         self.db_path = db_path or app_data_dir() / "signatures.db"
+        self.definition_store = definition_store
         self._yara_rules: Optional["yara.Rules"] = None
         self._yara_compile_errors: list[str] = []
         self._yara_rules_loaded = False
@@ -725,3 +731,16 @@ class SignatureDatabase:
 
         self._mark_yara_rules_dirty()
         return self.version
+
+    def sync_to_definition_store(self, store: DefinitionStore) -> dict[str, int]:
+        """Migrate valid indicators and rules from this legacy store into authoritative DefinitionStore."""
+        return store.migrate_legacy_signature_db(self.db_path)
+
+    @classmethod
+    def from_definition_store(
+        cls, store: DefinitionStore, db_path: Optional[Path] = None
+    ) -> "SignatureDatabase":
+        """Create a SignatureDatabase compatibility view synchronized with an authoritative DefinitionStore."""
+        inst = cls(db_path=db_path or (store.db_path.parent / "signatures.db"), auto_seed=False, definition_store=store)
+        inst.sync_with_definition_store(store)
+        return inst

@@ -7,7 +7,7 @@ import math
 import re
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 SCRIPT_EXTENSIONS = frozenset(
     {
@@ -109,8 +109,10 @@ def _extract_decoded_payloads(text: str) -> list[str]:
 class ScriptStaticAnalyzer(BaseDetector):
     """Safely scans and statically de-obfuscates scripts without executing content."""
 
+    detector_id = "sentinel.detector.script_static"
     name = "script_analyzer"
     version = "1.2.0"
+    capabilities = (DetectorCapability.STATIC_SCRIPT.value,)
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
         ext = context.path.suffix.lower()

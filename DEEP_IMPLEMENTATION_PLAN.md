@@ -357,20 +357,20 @@ Release rules: no release from a failing required lane; no silent skip for unava
 
 ## 13. Delivery sequence
 
-| Phase | Deliverable | Dependency |
-|---|---|---|
-| 0 | Repository audit, baseline, threat model | None |
-| 1 | Detector contracts and verdict semantics | 0 |
-| 2 | Definition consolidation and secure lifecycle | 1 |
-| 3 | Archive plugins and completeness accounting | 1–2 |
-| 4 | Detection corpus and quality reporting | 1–3 |
-| 5 | Cache/performance hardening | 1–3 |
-| 6 | Behavioral event schema and ETW | 1 |
-| 7 | Correlation and controlled response | 6 |
-| 8 | Service/IPC and native telemetry reliability | 1, 6 |
-| 9 | Driver enforcement gates | 8 |
-| 10 | CLI and daemon | 1, 8 |
-| 11 | Desktop integration and release gates | 1–10 |
+| Phase | Deliverable | Dependency | Status |
+|---|---|---|---|
+| 0 | Repository audit, baseline, threat model | None | **Validated** (baseline 175 passed; expanded suite 193 passed, 26 skipped on Linux) |
+| 1 | Detector contracts and verdict semantics | 0 | **Validated** (`tests/engine/test_workstream_a_contracts.py` — detector IDs, thread-safe reload/remove, timeout & failed-init never-CLEAN) |
+| 2 | Definition consolidation and secure lifecycle | 1 | **Validated** (`tests/intelligence/test_workstream_b_lifecycle.py` — key rotation, emergency key revocation, expiry/revocation, legacy DB migration, quality audit) |
+| 3 | Archive plugins and completeness accounting | 1–2 | **Validated** (`sentinel/engine/scanning/archive/` — ZIP, 7z, RAR4/5, TAR/GZIP/XZ/BZ2, CAB, APK, OOXML/OLE2, OneNote, PyInstaller, shared recursive `ResourceBudget`, `tests/scanning/test_workstream_d_archive_plugins.py`) |
+| 4 | Detection corpus and quality reporting | 1–3 | **Validated** (`tests/detection/`, `tests/intelligence/test_false_positive_regression.py`) |
+| 5 | Cache/performance hardening | 1–3 | **Validated** (`sentinel/engine/scanning/cache.py`, `scripts/benchmark_engine.py`, `tests/engine/test_workstream_e_cache_and_perf.py`) |
+| 6 | Behavioral event schema and ETW | 1 | **Implemented not validated** (Python behavioral modules & unit tests pass; live Windows ETW provider validation requires Windows host) |
+| 7 | Correlation and controlled response | 6 | **Implemented not validated** (policy/correlation tests pass; live OS process termination validation requires Windows host) |
+| 8 | Service/IPC and native telemetry reliability | 1, 6 | **Blocked** (local HTTP daemon validated; native C++ Windows service & named pipe IPC require Windows MSVC host) |
+| 9 | Driver enforcement gates | 8 | **Blocked** (WDK build, Driver Verifier, HLK/VM boot & signing require Windows WDK/VM environment) |
+| 10 | CLI and daemon | 1, 8 | **Validated** (`sentinel/cli/`, `sentinel/service/`, `tests/test_cli_and_service.py` — zero PyQt6 imports verified in subprocess) |
+| 11 | Desktop integration and release gates | 1–10 | **In progress** (PyQt6 GUI tests skipped headless when PyQt6 unavailable; CI release lanes need Windows/WDK runners) |
 
 Do not start kernel enforcement while event delivery, service lifecycle or fallback behavior remains unverified.
 

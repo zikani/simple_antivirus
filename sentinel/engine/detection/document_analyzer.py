@@ -10,7 +10,7 @@ import zipfile
 import zlib
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 _OFFICE_EXTENSIONS = frozenset(
     {".doc", ".docx", ".docm", ".dotm", ".xls", ".xlsx", ".xlsm", ".xltm", ".xlam", ".ppt", ".pptx", ".pptm", ".potm", ".rtf"}
@@ -61,8 +61,10 @@ class DocumentStaticAnalyzer(BaseDetector):
     without executing macros, JavaScript, or external references.
     """
 
+    detector_id = "sentinel.detector.document_static"
     name = "document_analyzer"
     version = "1.0.0"
+    capabilities = (DetectorCapability.STATIC_DOCUMENT.value,)
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
         ext = context.path.suffix.lower()
