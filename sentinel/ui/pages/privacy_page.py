@@ -70,21 +70,21 @@ class PrivacyPage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(34, 22, 34, 40)
+        content_layout.setContentsMargins(36, 26, 36, 44)
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
         content_layout.addLayout(self._section_head("Security & privacy posture"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_privacy_score())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Local privacy preferences"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_privacy_controls())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Secure cleanup"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_secure_cleanup())
         content_layout.addStretch()
 
@@ -116,6 +116,7 @@ class PrivacyPage(QWidget):
     def _build_privacy_score(self):
         card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 24, 24, 24)
         card_layout.setSpacing(14)
@@ -159,8 +160,9 @@ class PrivacyPage(QWidget):
     def _build_privacy_controls(self):
         container = QFrame()
         container.setObjectName("statsCard")
+        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
         controls = [
@@ -220,8 +222,9 @@ class PrivacyPage(QWidget):
     def _build_secure_cleanup(self):
         container = QFrame()
         container.setObjectName("statsCard")
+        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
         options = [

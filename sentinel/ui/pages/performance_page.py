@@ -73,7 +73,7 @@ class PerformancePage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(34, 22, 34, 40)
+        content_layout.setContentsMargins(36, 26, 36, 44)
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
@@ -81,26 +81,26 @@ class PerformancePage(QWidget):
         content_layout.addLayout(
             self._section_head("System health", "Refresh", self._refresh_system_health)
         )
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         self.health_card = self._build_health_card()
         content_layout.addWidget(self.health_card)
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(
             self._section_head("Junk files", "Scan now", self._scan_junk_files)
         )
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         self.junk_container = self._build_junk_files()
         content_layout.addWidget(self.junk_container)
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(
             self._section_head("Startup programs", "Refresh", self._refresh_startup_programs)
         )
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         self.startup_container = self._build_startup_programs_container()
         content_layout.addWidget(self.startup_container)
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("System optimization", ""))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_optimization_tools())
         content_layout.addStretch()
 
@@ -204,6 +204,7 @@ class PerformancePage(QWidget):
     def _build_health_card(self):
         card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 24, 24, 24)
         card_layout.setSpacing(14)
@@ -223,7 +224,7 @@ class PerformancePage(QWidget):
         header.addStretch()
         header.addWidget(health_score)
 
-        desc = QLabel("Reading live CPU, memory, and disk telemetry...")
+        desc = QLabel("Reading live CPU, memory, and disk usage...")
         desc.setObjectName("healthDesc")
         desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
         desc.setWordWrap(True)
@@ -264,8 +265,9 @@ class PerformancePage(QWidget):
     def _build_junk_files(self):
         container = QFrame()
         container.setObjectName("statsCard")
+        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(14)
 
         header = QHBoxLayout()
@@ -437,8 +439,9 @@ class PerformancePage(QWidget):
     def _build_startup_programs_container(self):
         container = QFrame()
         container.setObjectName("statsCard")
+        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(8)
         return container
 
@@ -505,8 +508,9 @@ class PerformancePage(QWidget):
     def _build_optimization_tools(self):
         container = QFrame()
         container.setObjectName("statsCard")
+        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
         tools = [

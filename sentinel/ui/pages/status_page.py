@@ -37,7 +37,13 @@ from sentinel.core.constants import (
 )
 from sentinel.core.models import LogEntry
 from sentinel.core.signature_db import SignatureDatabase
-from sentinel.ui.widgets.common import LogRow, ModuleCard, QuickCard, hline
+from sentinel.ui.widgets.common import (
+    LogRow,
+    ModuleCard,
+    QuickCard,
+    hline,
+    make_calendar_icon,
+)
 from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
 from sentinel.ui.widgets.status_ring import StatusRing
 
@@ -74,21 +80,21 @@ class StatusPage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(34, 22, 34, 40)
+        content_layout.setContentsMargins(36, 26, 36, 44)
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
         content_layout.addWidget(self._build_hero())
-        content_layout.addSpacing(20)
+        content_layout.addSpacing(22)
         content_layout.addLayout(self._build_quick_row())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(
             self._section_head("Protection modules", "Toggle all", on_link_click=self._toggle_all_modules)
         )
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addLayout(self._build_modules_grid())
-        content_layout.addSpacing(22)
+        content_layout.addSpacing(26)
         content_layout.addLayout(self._build_lower_grid())
         content_layout.addStretch()
 
@@ -141,14 +147,15 @@ class StatusPage(QWidget):
         return row
 
     def _build_hero(self):
-        card = QWidget()
+        card = QFrame()
         card.setObjectName("heroCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         outer = QHBoxLayout(card)
-        outer.setContentsMargins(40, 34, 40, 34)
-        outer.setSpacing(36)
+        outer.setContentsMargins(36, 32, 36, 32)
+        outer.setSpacing(34)
 
         self.ring = StatusRing()
-        outer.addWidget(self.ring)
+        outer.addWidget(self.ring, 0, Qt.AlignmentFlag.AlignVCenter)
 
         mid = QVBoxLayout()
         mid.setSpacing(6)
@@ -166,42 +173,51 @@ class StatusPage(QWidget):
         mid.addWidget(self.hero_title)
         mid.addSpacing(4)
         mid.addWidget(self.hero_desc)
-        mid.addSpacing(14)
+        mid.addSpacing(16)
 
         meta_row = QHBoxLayout()
-        meta_row.setSpacing(28)
+        meta_row.setSpacing(14)
         self.last_scan_lbl = self._meta_block("LAST SCAN", "Never")
         self.files_checked_lbl = self._meta_block("FILES CHECKED", "0")
         self.definitions_lbl = self._meta_block("DEFINITIONS", self.sig_db.version)
-        meta_row.addLayout(self.last_scan_lbl[0])
-        meta_row.addLayout(self.files_checked_lbl[0])
-        meta_row.addLayout(self.definitions_lbl[0])
+        meta_row.addWidget(self.last_scan_lbl[0])
+        meta_row.addWidget(self.files_checked_lbl[0])
+        meta_row.addWidget(self.definitions_lbl[0])
         meta_row.addStretch()
         mid.addLayout(meta_row)
         mid.addStretch()
         outer.addLayout(mid, 1)
 
-        actions = QVBoxLayout()
-        actions.setSpacing(10)
+        actions_wrap = QWidget()
+        actions_wrap.setMinimumWidth(240)
+        actions = QVBoxLayout(actions_wrap)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(12)
+        actions.addStretch()
+
         self.scan_btn = QPushButton("Run Smart Scan")
         self.scan_btn.setObjectName("scanBtn")
+        self.scan_btn.setMinimumSize(236, 56)
         self.scan_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         if get_icon:
             self.scan_btn.setIcon(get_icon("search", "dark", 24))
             self.scan_btn.setIconSize(QSize(24, 24))
         self.scan_btn.clicked.connect(self.start_scan)
 
-        schedule_btn = QPushButton("Schedule scan")
-        schedule_btn.setObjectName("scheduleBtn")
-        schedule_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        schedule_btn.clicked.connect(self._open_schedule_dialog)
+        self.schedule_btn = QPushButton("Schedule Scan")
+        self.schedule_btn.setObjectName("scheduleBtn")
+        self.schedule_btn.setMinimumSize(236, 50)
+        self.schedule_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.schedule_btn.setIcon(make_calendar_icon(TEXT, 20))
+        self.schedule_btn.setIconSize(QSize(20, 20))
+        self.schedule_btn.clicked.connect(self._open_schedule_dialog)
 
         actions.addWidget(self.scan_btn)
-        actions.addWidget(schedule_btn)
+        actions.addWidget(self.schedule_btn)
 
         self.progress_wrap = QWidget()
         pw_lay = QVBoxLayout(self.progress_wrap)
-        pw_lay.setContentsMargins(0, 6, 0, 0)
+        pw_lay.setContentsMargins(0, 8, 0, 0)
         pw_lay.setSpacing(6)
         prow = QHBoxLayout()
         self.scan_file_lbl = QLabel("Preparing…")
@@ -215,31 +231,35 @@ class StatusPage(QWidget):
         self.scan_bar = QProgressBar()
         self.scan_bar.setObjectName("scanBar")
         self.scan_bar.setTextVisible(False)
-        self.scan_bar.setFixedHeight(5)
+        self.scan_bar.setFixedHeight(6)
         self.scan_bar.setRange(0, 100)
         pw_lay.addWidget(self.scan_bar)
         self.progress_wrap.hide()
 
         actions.addWidget(self.progress_wrap)
         actions.addStretch()
-        outer.addLayout(actions)
+        outer.addWidget(actions_wrap)
 
         return card
 
     def _meta_block(self, label, value):
-        lay = QVBoxLayout()
-        lay.setSpacing(2)
+        chip = QFrame()
+        chip.setProperty("class", "metaChip")
+        chip.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(chip)
+        lay.setContentsMargins(14, 10, 16, 10)
+        lay.setSpacing(3)
         lbl = QLabel(label)
         lbl.setProperty("class", "metaLabel")
         val = QLabel(str(value))
         val.setProperty("class", "metaValue")
         lay.addWidget(lbl)
         lay.addWidget(val)
-        return lay, val
+        return chip, val
 
     def _build_quick_row(self):
         row = QHBoxLayout()
-        row.setSpacing(14)
+        row.setSpacing(16)
 
         summary = self.sig_db.get_summary()
 
@@ -276,10 +296,10 @@ class StatusPage(QWidget):
             on_click=lambda: self.main_window._navigate_to("quarantine"),
         )
 
-        row.addWidget(self.network_card)
-        row.addWidget(self.definitions_card)
-        row.addWidget(self.performance_card)
-        row.addWidget(self.quarantine_card)
+        row.addWidget(self.network_card, 1)
+        row.addWidget(self.definitions_card, 1)
+        row.addWidget(self.performance_card, 1)
+        row.addWidget(self.quarantine_card, 1)
         return row
 
     def _section_head(self, title, link_text, on_link_click=None):
@@ -299,7 +319,9 @@ class StatusPage(QWidget):
 
     def _build_modules_grid(self):
         grid = QGridLayout()
-        grid.setSpacing(14)
+        grid.setSpacing(16)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
         self.module_cards = {}
 
         icon_mapping = {
@@ -328,12 +350,13 @@ class StatusPage(QWidget):
 
     def _build_lower_grid(self):
         row = QHBoxLayout()
-        row.setSpacing(16)
+        row.setSpacing(18)
 
-        stats = QWidget()
+        stats = QFrame()
         stats.setObjectName("statsCard")
+        stats.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         s_lay = QVBoxLayout(stats)
-        s_lay.setContentsMargins(20, 20, 20, 20)
+        s_lay.setContentsMargins(24, 22, 24, 22)
         s_lay.setSpacing(4)
         head = QLabel("This month")
         head.setObjectName("sectionHead")
@@ -352,12 +375,12 @@ class StatusPage(QWidget):
             if idx > 0:
                 s_lay.addWidget(hline())
             srow = QHBoxLayout()
-            srow.setContentsMargins(0, 8, 0, 8)
+            srow.setContentsMargins(0, 9, 0, 9)
             l = QLabel(label)
             l.setProperty("class", "statLabel")
             v = QLabel("0")
             v.setStyleSheet(
-                f"font-family: '{FONT_MONO}'; font-size: 15px; font-weight: 600; color: {color};"
+                f"font-family: '{FONT_MONO}'; font-size: 15.5px; font-weight: 700; color: {color};"
             )
             srow.addWidget(l)
             srow.addStretch()
@@ -365,11 +388,12 @@ class StatusPage(QWidget):
             s_lay.addLayout(srow)
             self.stat_items.append((key, v))
 
-        logc = QWidget()
+        logc = QFrame()
         logc.setObjectName("logCard")
+        logc.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         l_lay = QVBoxLayout(logc)
-        l_lay.setContentsMargins(20, 20, 20, 12)
-        l_lay.setSpacing(10)
+        l_lay.setContentsMargins(24, 22, 24, 16)
+        l_lay.setSpacing(12)
         log_head = QLabel("Activity log")
         log_head.setObjectName("sectionHead")
         l_lay.addWidget(log_head)
@@ -377,7 +401,7 @@ class StatusPage(QWidget):
         self.log_list = QListWidget()
         self.log_list.setObjectName("logList")
         self.log_list.setFrameShape(QFrame.Shape.NoFrame)
-        self.log_list.setMaximumHeight(230)
+        self.log_list.setMaximumHeight(245)
         self.log_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         l_lay.addWidget(self.log_list)
 
@@ -505,7 +529,7 @@ class StatusPage(QWidget):
                 self.ring.set_idle_pulse(True)
                 self.ring.status_lbl.setText("Degraded" if degraded else "Protected")
                 self.ring.sub_lbl.setText(
-                    f"{active}/{total} modules · {coverage_pct}% coverage"
+                    f"{active}/{total} modules\n{coverage_pct}% coverage"
                     if realtime_on or degraded
                     else f"{active}/{total} modules active"
                 )

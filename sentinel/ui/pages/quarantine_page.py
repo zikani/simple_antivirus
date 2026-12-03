@@ -5,6 +5,7 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -33,15 +34,15 @@ class QuarantinePage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(34, 22, 34, 40)
+        content_layout.setContentsMargins(36, 26, 36, 44)
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
         content_layout.addLayout(self._build_stats_row())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Quarantined files"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_quarantine_table())
         content_layout.addStretch()
 
@@ -77,11 +78,12 @@ class QuarantinePage(QWidget):
 
         count = self.main_window.quarantine.get_count()
 
-        stats_card = QWidget()
+        stats_card = QFrame()
         stats_card.setObjectName("statsCard")
+        stats_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         s_lay = QVBoxLayout(stats_card)
-        s_lay.setContentsMargins(20, 20, 20, 20)
-        s_lay.setSpacing(4)
+        s_lay.setContentsMargins(24, 22, 24, 22)
+        s_lay.setSpacing(6)
 
         head = QLabel("Total items in quarantine")
         head.setObjectName("sectionHead")

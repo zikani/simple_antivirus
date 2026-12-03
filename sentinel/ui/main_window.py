@@ -180,6 +180,7 @@ class MainWindow(QMainWindow):
 
         root = QWidget()
         root.setObjectName("root")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCentralWidget(root)
         root_layout = QHBoxLayout(root)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -226,37 +227,64 @@ class MainWindow(QMainWindow):
         sidebar.setMinimumWidth(SIDEBAR_EXPANDED)
         sidebar.setMaximumWidth(SIDEBAR_EXPANDED)
         lay = QVBoxLayout(sidebar)
-        lay.setContentsMargins(16, 24, 16, 20)
+        lay.setContentsMargins(16, 20, 16, 18)
         lay.setSpacing(4)
         self.sidebar_layout = lay
 
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(10)
+        brand_row.setContentsMargins(2, 0, 2, 0)
+        brand_row.setSpacing(12)
+
+        brand_badge = QFrame()
+        brand_badge.setObjectName("sidebarBrandBadge")
+        brand_badge.setFixedSize(42, 42)
+        badge_lay = QHBoxLayout(brand_badge)
+        badge_lay.setContentsMargins(0, 0, 0, 0)
         if get_icon:
             brand_icon = QLabel()
-            brand_icon.setFixedSize(36, 36)
+            brand_icon.setFixedSize(28, 28)
             brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            brand_icon.setPixmap(get_icon("shield_check", "mint", 48).pixmap(36, 36))
+            brand_icon.setPixmap(get_icon("shield_check", "mint", 48).pixmap(28, 28))
         else:
             brand_icon = QLabel("🛡")
-            brand_icon.setStyleSheet(f"font-size: 30px; color: {MINT}; background: transparent;")
-        brand_name = QLabel("Sentinel.")
+            brand_icon.setStyleSheet(f"font-size: 24px; color: {MINT}; background: transparent;")
+        badge_lay.addWidget(brand_icon, 0, Qt.AlignmentFlag.AlignCenter)
+
+        brand_text_col = QVBoxLayout()
+        brand_text_col.setContentsMargins(0, 0, 0, 0)
+        brand_text_col.setSpacing(1)
+        brand_name = QLabel("Sentinel")
         brand_name.setObjectName("brand")
+        brand_tag = QLabel("SECURITY SUITE")
+        brand_tag.setObjectName("brandTag")
+        brand_text_col.addWidget(brand_name)
+        brand_text_col.addWidget(brand_tag)
+
         self.brand_icon_lbl = brand_icon
+        self.brand_badge = brand_badge
         self.brand_name_lbl = brand_name
-        brand_row.addWidget(brand_icon)
-        brand_row.addWidget(brand_name)
+        self.brand_tag_lbl = brand_tag
+
+        brand_row.addWidget(brand_badge)
+        brand_row.addLayout(brand_text_col)
         brand_row.addStretch()
         brand_wrap = QWidget()
         brand_wrap.setLayout(brand_row)
         self.brand_wrap = brand_wrap
         lay.addWidget(brand_wrap)
-        lay.addSpacing(22)
+        lay.addSpacing(14)
+
+        top_div = QFrame()
+        top_div.setObjectName("sidebarDivider")
+        top_div.setFixedHeight(1)
+        lay.addWidget(top_div)
+        lay.addSpacing(10)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_group_labels: list[QLabel] = []
         self.nav_labels: dict[str, str] = {}
+        self._nav_icon_names: dict[str, str] = {}
 
         def add_group_label(text):
             lbl = QLabel(text.upper())
@@ -273,10 +301,12 @@ class MainWindow(QMainWindow):
             btn.setToolTip(text)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             if get_icon and icon_name:
-                btn.setIcon(get_icon(icon_name, "dim", 32))
+                btn.setIcon(get_icon(icon_name, "mint" if checked else "dim", 32))
                 btn.setIconSize(QSize(28, 28))
             if page_id:
                 self.nav_labels[page_id] = text
+                if icon_name:
+                    self._nav_icon_names[page_id] = icon_name
                 btn.clicked.connect(lambda: self._navigate_to(page_id))
             self.nav_group.addButton(btn)
             lay.addWidget(btn)
@@ -299,6 +329,13 @@ class MainWindow(QMainWindow):
 
         add_group_label("General")
         self.nav_buttons["settings"] = add_nav_item("settings_gear", "Settings", page_id="settings")
+
+        lay.addSpacing(8)
+        bottom_div = QFrame()
+        bottom_div.setObjectName("sidebarDivider")
+        bottom_div.setFixedHeight(1)
+        lay.addWidget(bottom_div)
+        lay.addSpacing(6)
 
         # Sidebar collapse/expand toggle button
         toggle_btn = QPushButton("Collapse")
@@ -361,7 +398,16 @@ class MainWindow(QMainWindow):
             page = self.pages[page_id]
             self.stack.setCurrentWidget(page)
             for btn_id, btn in self.nav_buttons.items():
-                btn.setChecked(btn_id == page_id)
+                is_active = btn_id == page_id
+                btn.setChecked(is_active)
+                if get_icon and btn_id in self._nav_icon_names:
+                    btn.setIcon(
+                        get_icon(
+                            self._nav_icon_names[btn_id],
+                            "mint" if is_active else "dim",
+                            32,
+                        )
+                    )
             if hasattr(page, "refresh_data"):
                 page.refresh_data()
             elif page_id == "quarantine" and hasattr(page, "_refresh_quarantine"):
@@ -388,11 +434,12 @@ class MainWindow(QMainWindow):
             self.toggle_btn.setToolTip("Expand sidebar")
             self.toggle_btn.setIcon(self._chevron_icon(True))
             self.brand_name_lbl.hide()
+            self.brand_tag_lbl.hide()
             for lbl in self.nav_group_labels:
                 lbl.hide()
             self.oss_card.hide()
         else:
-            self.sidebar_layout.setContentsMargins(16, 24, 16, 20)
+            self.sidebar_layout.setContentsMargins(16, 20, 16, 18)
             self.toggle_btn.setToolTip("Collapse sidebar")
             self.toggle_btn.setIcon(self._chevron_icon(False))
 
@@ -406,6 +453,7 @@ class MainWindow(QMainWindow):
                 btn.setText(self.nav_labels.get(page_id, ""))
         self.toggle_btn.setText("Collapse")
         self.brand_name_lbl.show()
+        self.brand_tag_lbl.show()
         for lbl in self.nav_group_labels:
             lbl.show()
         self.oss_card.show()

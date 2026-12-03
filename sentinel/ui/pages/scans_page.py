@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 import sys
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
     QFileDialog,
@@ -25,7 +25,8 @@ from PyQt6.QtWidgets import (
 )
 
 from sentinel.core import ScanEngine, ScanType, ThreatItem
-from sentinel.core.constants import AMBER, BLUE, CORAL, MINT, TEXT, TEXT_DIM
+from sentinel.core.constants import AMBER, AMBER_DIM, BLUE, BLUE_DIM, CORAL, MINT, MINT_DIM, TEXT, TEXT_DIM
+from sentinel.ui.widgets.common import make_calendar_icon
 from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
 
 ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
@@ -57,23 +58,23 @@ class ScansPage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(34, 22, 34, 40)
+        content_layout.setContentsMargins(36, 26, 36, 44)
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
         content_layout.addLayout(self._build_scan_types())
-        content_layout.addSpacing(20)
+        content_layout.addSpacing(22)
         content_layout.addWidget(self._build_schedule_summary())
         content_layout.addSpacing(24)
         content_layout.addWidget(self._build_progress_section())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Scan results"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_results_table())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Scan history"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_history_table())
         content_layout.addStretch()
 
@@ -89,6 +90,8 @@ class ScansPage(QWidget):
 
         sched_btn = QPushButton("Manage Schedules")
         sched_btn.setProperty("class", "secondaryBtn")
+        sched_btn.setIcon(make_calendar_icon(TEXT, 18))
+        sched_btn.setIconSize(QSize(18, 18))
         sched_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         sched_btn.clicked.connect(self._open_schedule_dialog)
         row.addWidget(sched_btn)
@@ -104,12 +107,15 @@ class ScansPage(QWidget):
 
     def _build_scan_types(self):
         grid = QGridLayout()
-        grid.setSpacing(14)
+        grid.setSpacing(16)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
 
         quick_card = self._scan_type_card(
             "search",
             "Quick Scan",
             "Scan Downloads, Desktop, Documents, and Temp folders.",
+            MINT_DIM,
             MINT,
             self.start_quick_scan,
         )
@@ -117,6 +123,7 @@ class ScansPage(QWidget):
             "folder",
             "Full Scan",
             "Scan all local drives and user-accessible directories.",
+            BLUE_DIM,
             BLUE,
             self.start_full_scan,
         )
@@ -124,6 +131,7 @@ class ScansPage(QWidget):
             "folder",
             "Custom Scan",
             "Select specific folders to scan.",
+            AMBER_DIM,
             AMBER,
             self.start_custom_scan,
         )
@@ -134,29 +142,33 @@ class ScansPage(QWidget):
 
         return grid
 
-    def _scan_type_card(self, icon_name, title, desc, color, on_click):
+    def _scan_type_card(self, icon_name, title, desc, bg_dim, color, on_click):
         from sentinel.ui.widgets.common import QuickCard
 
-        return QuickCard(icon_name, f"rgba({color},34)", color, title, desc, on_click=on_click)
+        return QuickCard(icon_name, bg_dim, color, title, desc, on_click=on_click)
 
     def _build_schedule_summary(self):
         card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QHBoxLayout(card)
-        lay.setContentsMargins(20, 14, 20, 14)
-        lay.setSpacing(12)
+        lay.setContentsMargins(24, 18, 24, 18)
+        lay.setSpacing(14)
 
         col = QVBoxLayout()
-        col.setSpacing(2)
+        col.setSpacing(3)
         title = QLabel("Scheduled Scans")
-        title.setStyleSheet(f"color: {TEXT}; font-size: 13.5px; font-weight: 700;")
+        title.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: 700;")
         self.schedule_summary_lbl = QLabel("No scheduled scans configured.")
-        self.schedule_summary_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+        self.schedule_summary_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12.5px;")
         col.addWidget(title)
         col.addWidget(self.schedule_summary_lbl)
 
-        btn = QPushButton("Configure")
-        btn.setProperty("class", "secondaryBtn")
+        btn = QPushButton("Schedule Scan")
+        btn.setObjectName("scheduleBtn")
+        btn.setMinimumSize(176, 44)
+        btn.setIcon(make_calendar_icon(TEXT, 18))
+        btn.setIconSize(QSize(18, 18))
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.clicked.connect(self._open_schedule_dialog)
 
@@ -165,10 +177,11 @@ class ScansPage(QWidget):
         return card
 
     def _build_progress_section(self):
-        card = QWidget()
+        card = QFrame()
         card.setObjectName("heroCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(40, 28, 40, 28)
+        lay.setContentsMargins(36, 28, 36, 28)
         lay.setSpacing(14)
 
         header = QHBoxLayout()

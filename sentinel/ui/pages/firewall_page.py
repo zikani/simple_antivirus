@@ -122,21 +122,21 @@ class FirewallPage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(34, 22, 34, 40)
+        content_layout.setContentsMargins(36, 26, 36, 44)
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
         content_layout.addSpacing(22)
         content_layout.addLayout(self._section_head("Network monitor status"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_status_card())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Custom monitoring rules"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_rules_list())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Live network connections"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_connections_table())
         content_layout.addStretch()
 
@@ -168,6 +168,7 @@ class FirewallPage(QWidget):
     def _build_status_card(self):
         card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(24, 24, 24, 24)
         card_layout.setSpacing(14)
@@ -230,8 +231,9 @@ class FirewallPage(QWidget):
     def _build_rules_list(self):
         container = QFrame()
         container.setObjectName("statsCard")
+        container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(10)
 
         self.rules_list_layout = QVBoxLayout()
@@ -243,7 +245,7 @@ class FirewallPage(QWidget):
         add_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         add_btn.setStyleSheet(
             f"background: transparent; color: {MINT}; border: 1px dashed {MINT};"
-            " border-radius: 8px; padding: 10px; font-weight: 600; font-size: 13px;"
+            " border-radius: 10px; padding: 11px; font-weight: 600; font-size: 13px;"
         )
         add_btn.clicked.connect(self._open_add_rule_dialog)
         layout.addWidget(add_btn)
@@ -253,8 +255,9 @@ class FirewallPage(QWidget):
     def _build_rule_item(self, rule: dict):
         item = QFrame()
         item.setObjectName("ruleItem")
+        item.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QHBoxLayout(item)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(12)
 
         is_active = bool(rule["enabled"])

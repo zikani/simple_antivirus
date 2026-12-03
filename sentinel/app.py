@@ -19,11 +19,17 @@ def _load_app_icon():
 
 
 def create_app():
+    from PyQt6.QtGui import QFont
     from PyQt6.QtWidgets import QApplication
+
+    QFont.insertSubstitutions("Century Gothic", ["Noto Sans", "Segoe UI", "Liberation Sans", "DejaVu Sans"])
+    QFont.insertSubstitutions("Segoe UI", ["Noto Sans", "Liberation Sans", "DejaVu Sans"])
+    QFont.insertSubstitutions("Consolas", ["JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono"])
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Sentinel")
     app.setOrganizationName("Sentinel Security")
+    app.setFont(QFont("Segoe UI", 10))
     app_icon = _load_app_icon()
     if not app_icon.isNull():
         app.setWindowIcon(app_icon)

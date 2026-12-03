@@ -76,6 +76,27 @@ def test_enlarged_icons_across_ui(main_window, status_page):
     assert module_cards[0].icon.width() >= 44
 
 
+def test_modern_ui_buttons_cards_and_sidebar(main_window, status_page):
+    assert status_page.scan_btn.minimumHeight() >= 52
+    assert status_page.scan_btn.minimumWidth() >= 220
+    assert status_page.schedule_btn.minimumHeight() >= 48
+    assert status_page.schedule_btn.minimumWidth() >= 220
+    assert not status_page.schedule_btn.icon().isNull()
+
+    module_cards = status_page.findChildren(ModuleCard)
+    assert all(card.testAttribute(Qt.WidgetAttribute.WA_StyledBackground) for card in module_cards)
+    assert module_cards[0].property("active") is True
+    module_cards[0].set_checked(False)
+    assert module_cards[0].property("active") is False
+    module_cards[0].set_checked(True)
+
+    main_window._navigate_to("scans")
+    assert main_window.nav_buttons["scans"].isChecked() is True
+    assert not main_window.nav_buttons["scans"].icon().isNull()
+    main_window._navigate_to("status")
+    assert main_window.nav_buttons["status"].isChecked() is True
+
+
 def test_general_and_advanced_settings_ui_and_persistence(settings_page, tmp_path):
     s = settings_page.main_window.settings
     assert isinstance(s, SettingsStore)

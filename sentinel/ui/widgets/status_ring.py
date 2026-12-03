@@ -5,10 +5,10 @@ from pathlib import Path
 import sys
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, pyqtProperty
-from PyQt6.QtGui import QColor, QConicalGradient, QPainter, QPen
+from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, MINT, TEXT, TEXT_FAINT
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, MINT, TEXT, TEXT_DIM
 
 ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
 if ASSETS_DIR.exists():
@@ -24,7 +24,8 @@ else:
 class StatusRing(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(196, 196)
+        self.setMinimumSize(216, 216)
+        self.setFixedSize(216, 216)
         self._progress = 100.0
         self._target_progress = 100.0
         self._color = QColor(MINT)
@@ -77,12 +78,13 @@ class StatusRing(QWidget):
         self._idle_timer.timeout.connect(self._advance_idle)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(4)
+        layout.setSpacing(2)
 
         self.icon_lbl = QLabel()
         self.icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_lbl.setFixedHeight(56)
+        self.icon_lbl.setFixedHeight(46)
         self._update_shield_icon(MINT)
 
         self.status_lbl = QLabel("Protected")
@@ -93,7 +95,9 @@ class StatusRing(QWidget):
 
         self.sub_lbl = QLabel("No threats found")
         self.sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.sub_lbl.setStyleSheet(f"font-size: 11.5px; color: {TEXT_FAINT}; background: transparent;")
+        self.sub_lbl.setWordWrap(True)
+        self.sub_lbl.setMinimumHeight(30)
+        self.sub_lbl.setStyleSheet(f"font-size: 11px; color: {TEXT_DIM}; background: transparent;")
 
         layout.addWidget(self.icon_lbl)
         layout.addWidget(self.status_lbl)
@@ -118,13 +122,13 @@ class StatusRing(QWidget):
         icon_name, color_name = color_map.get(hex_color.upper(), ("shield_check", "mint"))
         if get_pixmap:
             pix = get_pixmap(icon_name, color_name, 64).scaled(
-                54, 54, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                44, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
             )
             self.icon_lbl.setPixmap(pix)
             self.icon_lbl.setStyleSheet("background: transparent;")
         else:
             self.icon_lbl.setText("🛡")
-            self.icon_lbl.setStyleSheet(f"font-size: 42px; color: {hex_color}; background: transparent;")
+            self.icon_lbl.setStyleSheet(f"font-size: 36px; color: {hex_color}; background: transparent;")
 
     def _sync_idle_timer(self):
         should_run = self._idle_pulse_enabled and not self._sweeping and self.isVisible()
@@ -217,6 +221,13 @@ class StatusRing(QWidget):
             side - 2 * margin,
             side - 2 * margin,
         )
+
+        # Subtle translucent glass disc inside the ring
+        p.save()
+        p.setPen(QPen(QColor(186, 214, 248, 28), 1))
+        p.setBrush(QBrush(QColor(12, 21, 36, 155)))
+        p.drawEllipse(rect.adjusted(4, 4, -4, -4))
+        p.restore()
 
         # Subtle breathing glow halo when active
         if self._idle_pulse_enabled or self._sweeping:

@@ -10,6 +10,7 @@ from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
     QComboBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -154,34 +155,34 @@ class SettingsPage(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(34, 22, 34, 40)
+        content_layout.setContentsMargins(36, 26, 36, 44)
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
-        content_layout.addSpacing(22)
+        content_layout.addSpacing(24)
 
         content_layout.addLayout(self._section_head("General settings"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_general_settings())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
 
         content_layout.addLayout(self._section_head("Advanced settings"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_advanced_settings())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
 
         content_layout.addLayout(self._section_head("Excluded folders"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_exclusions())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
 
         content_layout.addLayout(self._section_head("Virus definitions"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_definitions())
-        content_layout.addSpacing(28)
+        content_layout.addSpacing(30)
 
         content_layout.addLayout(self._section_head("About"))
-        content_layout.addSpacing(12)
+        content_layout.addSpacing(14)
         content_layout.addWidget(self._build_about())
         content_layout.addStretch()
 
@@ -229,10 +230,11 @@ class SettingsPage(QWidget):
         parent_layout.addLayout(row)
 
     def _build_general_settings(self):
-        card = QWidget()
+        card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(10)
 
         self._add_toggle_row(
@@ -273,10 +275,11 @@ class SettingsPage(QWidget):
         return card
 
     def _build_advanced_settings(self):
-        card = QWidget()
+        card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(12)
 
         # Max file size limit
@@ -450,10 +453,11 @@ class SettingsPage(QWidget):
         return card
 
     def _build_exclusions(self):
-        card = QWidget()
+        card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(12)
 
         header = QHBoxLayout()
@@ -487,10 +491,11 @@ class SettingsPage(QWidget):
         return card
 
     def _build_definitions(self):
-        card = QWidget()
+        card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(12)
 
         info_row = QHBoxLayout()
@@ -583,10 +588,11 @@ class SettingsPage(QWidget):
         return card
 
     def _build_about(self):
-        card = QWidget()
+        card = QFrame()
         card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setContentsMargins(24, 22, 24, 22)
         lay.setSpacing(12)
 
         head_row = QHBoxLayout()
