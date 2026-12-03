@@ -487,6 +487,10 @@ class RealTimeProtection(QObject):
                 self._event_queue.get_nowait()
             except queue.Empty:
                 pass
+            else:
+                # Keep Queue.join()/unfinished-task accounting correct when
+                # shutdown must make room for the sentinel.
+                self._event_queue.task_done()
             try:
                 self._event_queue.put_nowait(None)
             except queue.Full:
@@ -1151,15 +1155,21 @@ class RealTimeProtection(QObject):
                         break
                     self._record_error(f"Recovery worker DB error: {exc}")
                 continue
-            if target is None or self._worker_stop.is_set():
-                break
-
             try:
-                if not self._wait_for_stability(target):
-                    continue
-                self._scan_with_identity_validation(target)
-            except Exception as exc:
-                self._record_error(f"Worker error processing {target}: {exc}")
+                if target is None or self._worker_stop.is_set():
+                    break
+
+                try:
+                    if not self._wait_for_stability(target):
+                        continue
+                    self._scan_with_identity_validation(target)
+                except Exception as exc:
+                    self._record_error(f"Worker error processing {target}: {exc}")
+            finally:
+                # Queue.empty() only means no waiting items; the worker may
+                # still be scanning an item it already dequeued. Always mark
+                # completion so callers can synchronize on unfinished_tasks.
+                self._event_queue.task_done()
 
     def _should_scan_file(self, file_path: Path) -> bool:
         try:
