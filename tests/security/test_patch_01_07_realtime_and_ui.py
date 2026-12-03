@@ -14,6 +14,31 @@ from sentinel.core.realtime import (
 )
 
 
+def test_recovery_database_and_sqlite_sidecars_are_ignored_by_watcher(tmp_path: Path) -> None:
+    recovery_db = tmp_path / "rt_recovery.db"
+    rt = RealTimeProtection(
+        queue_maxsize=8,
+        debounce_seconds=0.0,
+        startup_reconcile=False,
+        recovery_db_path=recovery_db,
+    )
+    try:
+        artifacts = (
+            recovery_db,
+            Path(f"{recovery_db}-journal"),
+            Path(f"{recovery_db}-wal"),
+            Path(f"{recovery_db}-shm"),
+        )
+        for artifact in artifacts:
+            assert rt._is_internal_sentinel_artifact(artifact), str(artifact)
+            before = rt._event_queue.qsize()
+            rt._handle_file_event(artifact, "modified")
+            assert rt._event_queue.qsize() == before
+        assert rt._recovery_store.counts()["pending"] == 0
+    finally:
+        rt.disable()
+
+
 def test_persistent_recovery_large_dir_bounded_batches_and_restart(tmp_path: Path) -> None:
     recovery_db = tmp_path / "rt_recovery.db"
     large_dir = tmp_path / "large_burst"

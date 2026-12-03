@@ -349,12 +349,20 @@ def test_realtime_health_states_dirty_recovery_and_startup_reconcile(tmp_path: P
             rt._handle_file_event(overflow_dir / f"burst_{idx}.txt", "created")
 
         assert rt.get_statistics()["dropped_events"] > 0
-        # Wait briefly for worker to drain queue + reconcile dirty dirs, or invoke directly
-        deadline = time.monotonic() + 2.0
-        while not rt._event_queue.empty() and time.monotonic() < deadline:
+        # Wait for dequeued work to finish too: Queue.empty() is true as soon
+        # as the worker takes an item, not when its scan has completed.
+        deadline = time.monotonic() + 5.0
+        health = rt.get_health()
+        while time.monotonic() < deadline:
+            if rt._event_queue.unfinished_tasks == 0:
+                rt.reconcile_dirty_directories()
+                health = rt.get_health()
+                if health["state"] == ProtectionHealth.ACTIVE.value:
+                    break
             time.sleep(0.02)
-        rt.reconcile_dirty_directories()
-        assert rt.get_health()["state"] == ProtectionHealth.ACTIVE.value
+        assert health["state"] == ProtectionHealth.ACTIVE.value, (
+            f"Real-time protection did not recover after queue overflow: {health}"
+        )
 
         # Startup reconciliation catches recently written file in specified folder
         recent_file = overflow_dir / "startup_check.txt"
