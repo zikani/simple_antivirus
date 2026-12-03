@@ -377,6 +377,14 @@ class DefinitionStore:
             for r in rows
         ]
 
+    def indicator_kinds(self) -> list[str]:
+        """Return all contextual indicator kinds present in the store."""
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT kind FROM contextual_indicators ORDER BY kind"
+            ).fetchall()
+        return [str(r["kind"]) for r in rows]
+
     def get_indicators(self, kind: str) -> list[str]:
         with self._lock:
             cached = self._indicator_cache.get(kind)
@@ -405,6 +413,45 @@ class DefinitionStore:
             validate_definition_entry(entry)
             for entry in data.get("verified_definitions", [])
         ]
+
+        # Legacy baseline sections that carry hash IOCs without full provenance.
+        # Synthesize minimal provenance so they land in the authoritative store
+        # instead of being silently dropped (legacy/runtime drift fix).
+        baseline_source = "Sentinel Baseline"
+        baseline_version = version
+
+        def _baseline_hash_entry(raw_hash: Any, category: str) -> Optional[dict[str, Any]]:
+            digest = str(raw_hash).strip().lower()
+            if len(digest) != 64:
+                return None
+            try:
+                return validate_definition_entry(
+                    {
+                        "sha256": digest,
+                        "category": category or "malware",
+                        "family": category or "malware",
+                        "source": baseline_source,
+                        "identifier": digest[:16],
+                        "version": baseline_version,
+                        "review_status": "verified",
+                        "confidence": "medium",
+                    }
+                )
+            except ValidationError:
+                return None
+
+        for raw_hash in data.get("hash_blacklist", []) or []:
+            entry = _baseline_hash_entry(raw_hash, "blacklist")
+            if entry is not None:
+                validated_hashes.append(entry)
+
+        known_hashes = data.get("known_malware_hashes", {}) or {}
+        if isinstance(known_hashes, dict):
+            for category, hashes in known_hashes.items():
+                for raw_hash in hashes or []:
+                    entry = _baseline_hash_entry(raw_hash, str(category))
+                    if entry is not None:
+                        validated_hashes.append(entry)
 
         parsed_yara: list[tuple[str, str, str, str, str, str, str, int, str]] = []
         for idx, rule_content in enumerate(data.get("yara_rules", [])):
@@ -442,6 +489,12 @@ class DefinitionStore:
         with self._lock, closing(self._connect()) as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                # Baseline import is authoritative: previously imported rows are
+                # replaced wholesale so removed or updated indicators cannot
+                # linger as legacy/runtime drift.
+                conn.execute("DELETE FROM sha256_definitions")
+                conn.execute("DELETE FROM yara_definitions")
+                conn.execute("DELETE FROM contextual_indicators")
                 conn.execute(
                     """
                     INSERT INTO engine_metadata (id, version, updated_at)
@@ -508,6 +561,36 @@ class DefinitionStore:
                             "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
                             (kind_key, str(val), kind_key),
                         )
+
+                # Behavioral signature lists (process names, registry keys,
+                # network ports, ...) map 1:1 onto indicator kinds.
+                behavioral = data.get("behavioral_signatures", {}) or {}
+                if isinstance(behavioral, dict):
+                    for sig_type, values in behavioral.items():
+                        if not isinstance(values, (list, tuple)):
+                            continue
+                        for val in values:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
+                                (str(sig_type), str(val), str(sig_type)),
+                            )
+
+                # File-type scan priorities: kind encodes the tier so the legacy
+                # compatibility store can rebuild its priority table on sync.
+                file_prios = data.get("file_type_priorities", {}) or {}
+                if isinstance(file_prios, dict):
+                    for tier, exts in file_prios.items():
+                        if not isinstance(exts, (list, tuple)):
+                            continue
+                        for ext in exts:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
+                                (
+                                    f"file_type_priorities:{tier}",
+                                    str(ext).lower(),
+                                    str(tier),
+                                ),
+                            )
                 conn.commit()
                 self.clear_caches()
             except Exception as exc:

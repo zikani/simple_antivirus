@@ -37,12 +37,8 @@ class SignatureChecker:
         return False, ""
 
     def check_hash(self, file_path: Path) -> tuple[bool, str]:
-        blacklist = {h.lower() for h in self.db.hash_blacklist}
-        known_hashes = {
-            category: {h.lower() for h in hashes}
-            for category, hashes in self.db.known_malware_hashes.items()
-        }
-        if not blacklist and not any(known_hashes.values()):
+        hash_categories = self.db.hash_categories
+        if not hash_categories:
             return False, ""
         try:
             md5 = hashlib.md5(usedforsecurity=False)
@@ -55,11 +51,11 @@ class SignatureChecker:
             sha256_hex = sha256.hexdigest().lower()
 
             for file_hash in (sha256_hex, md5_hex):
-                if file_hash in blacklist:
+                category = hash_categories.get(file_hash)
+                if category == "blacklist":
                     return True, f"Hash match in blacklist: {file_hash[:16]}..."
-                for category, hashes in known_hashes.items():
-                    if file_hash in hashes:
-                        return True, f"Known {category} hash: {file_hash[:16]}..."
+                if category:
+                    return True, f"Known {category} hash: {file_hash[:16]}..."
         except OSError:
             pass
         return False, ""

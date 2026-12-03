@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +24,19 @@ from sentinel.utils.paths import app_data_dir, signatures_path
 
 logger = logging.getLogger("sentinel.core.signature_db")
 
+_SIGNATURE_TABLES = (
+    "db_version",
+    "hash_blacklist",
+    "suspicious_extensions",
+    "double_extension_patterns",
+    "heuristic_folders",
+    "heuristic_extensions",
+    "yara_rules",
+    "file_type_priorities",
+    "known_malware_hashes",
+    "behavioral_signatures",
+)
+
 
 class SignatureDatabase:
     """SQLite-based signature database for virus definitions."""
@@ -32,6 +46,9 @@ class SignatureDatabase:
         self.db_path = db_path or app_data_dir() / "signatures.db"
         self._yara_rules: Optional["yara.Rules"] = None
         self._yara_compile_errors: list[str] = []
+        self._yara_rules_loaded = False
+        self._yara_lock = threading.RLock()
+        self._hash_category_cache: Optional[dict[str, str]] = None
         self._connection: Optional[sqlite3.Connection] = None
         self._initialize_db(auto_seed=auto_seed)
 
@@ -146,10 +163,44 @@ class SignatureDatabase:
 
         if auto_seed and seed_file.exists() and (is_empty or should_upgrade):
             self.import_from_json(seed_file)
-        else:
-            self._load_yara_rules()
 
-    def _load_yara_rules(self) -> None:
+    def _invalidate_hash_cache(self) -> None:
+        self._hash_category_cache = None
+
+    @property
+    def hash_categories(self) -> dict[str, str]:
+        """Flat hash -> category map (blacklist + known malware), cached.
+
+        Hash-set membership checks run per scanned file, so the multi-thousand
+        row tables are materialized once and invalidated on any mutation.
+        """
+        if self._hash_category_cache is not None:
+            return self._hash_category_cache
+        mapping: dict[str, str] = {}
+        with closing(self._get_connection()) as conn:
+            for row in conn.execute("SELECT hash, category FROM hash_blacklist"):
+                mapping[str(row["hash"]).lower()] = "blacklist"
+            for row in conn.execute("SELECT hash, category FROM known_malware_hashes"):
+                mapping[str(row["hash"]).lower()] = str(row["category"])
+        self._hash_category_cache = mapping
+        return mapping
+
+    def _clear_signature_tables(self) -> None:
+        """Remove all seeded signature rows before a clean baseline import."""
+        self._invalidate_hash_cache()
+        with closing(self._get_connection()) as conn:
+            for table in _SIGNATURE_TABLES:
+                conn.execute(f"DELETE FROM {table}")
+            conn.commit()
+
+    def _mark_yara_rules_dirty(self) -> None:
+        """Invalidate compiled YARA rules until the next scan needs them."""
+        with self._yara_lock:
+            self._yara_rules = None
+            self._yara_rules_loaded = False
+            self._yara_compile_errors = []
+
+    def _load_yara_rules(self, prune_invalid: bool = False) -> None:
         """Load and validate YARA rules individually so one broken rule cannot crash the rest."""
         self._yara_compile_errors = []
         if not YARA_AVAILABLE or yara is None:
@@ -166,7 +217,15 @@ class SignatureDatabase:
             self._yara_rules = None
             return
 
+        rule_sources = {row["rule_name"]: row["rule_content"] for row in rules_data}
+        try:
+            self._yara_rules = yara.compile(sources=rule_sources)
+            return
+        except Exception:
+            pass
+
         valid_rules: dict[str, str] = {}
+        invalid_names: list[str] = []
         for row in rules_data:
             name = row["rule_name"]
             content = row["rule_content"]
@@ -174,9 +233,21 @@ class SignatureDatabase:
                 yara.compile(sources={name: content})
                 valid_rules[name] = content
             except Exception as exc:
-                msg = f"YARA compile error in rule {name}: {exc}"
-                logger.warning(msg)
-                self._yara_compile_errors.append(msg)
+                if prune_invalid:
+                    invalid_names.append(name)
+                    logger.warning("Removing invalid YARA rule %s from signature database: %s", name, exc)
+                else:
+                    msg = f"YARA compile error in rule {name}: {exc}"
+                    logger.warning(msg)
+                    self._yara_compile_errors.append(msg)
+
+        if invalid_names:
+            with closing(self._get_connection()) as conn:
+                conn.executemany(
+                    "DELETE FROM yara_rules WHERE rule_name = ?",
+                    [(name,) for name in invalid_names],
+                )
+                conn.commit()
 
         if valid_rules:
             try:
@@ -221,6 +292,7 @@ class SignatureDatabase:
 
     def add_hash(self, hash_value: str, category: Optional[str] = None) -> None:
         """Add hash to blacklist."""
+        self._invalidate_hash_cache()
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO hash_blacklist (hash, category, added_at) VALUES (?, ?, ?)",
@@ -230,6 +302,7 @@ class SignatureDatabase:
 
     def remove_hash(self, hash_value: str) -> None:
         """Remove hash from blacklist."""
+        self._invalidate_hash_cache()
         with closing(self._get_connection()) as conn:
             conn.execute("DELETE FROM hash_blacklist WHERE hash = ?", (hash_value,))
             conn.commit()
@@ -300,13 +373,29 @@ class SignatureDatabase:
 
     @property
     def yara_rules(self) -> Optional["yara.Rules"]:
-        """Get compiled YARA rules."""
-        return self._yara_rules
+        """Get compiled YARA rules, compiling lazily on first use."""
+        with self._yara_lock:
+            if not self._yara_rules_loaded:
+                self._load_yara_rules(prune_invalid=True)
+                self._yara_rules_loaded = True
+            return self._yara_rules
 
     @property
     def yara_compile_errors(self) -> list[str]:
         """Diagnostic errors from last YARA rule compile."""
         return list(self._yara_compile_errors)
+
+    def _insert_yara_rule(self, rule_name: str, rule_content: str, enabled: bool = True) -> None:
+        """Store a YARA rule row without compiling or reloading the ruleset."""
+        with closing(self._get_connection()) as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO yara_rules (rule_name, rule_content, enabled, added_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (rule_name, rule_content, 1 if enabled else 0, datetime.now().isoformat()),
+            )
+            conn.commit()
 
     def add_yara_rule(self, rule_name: str, rule_content: str, enabled: bool = True) -> None:
         """Add YARA rule after compile validation."""
@@ -318,16 +407,8 @@ class SignatureDatabase:
                 logger.warning("Rejected invalid YARA rule %s: %s", rule_name, exc)
                 return
 
-        with closing(self._get_connection()) as conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO yara_rules (rule_name, rule_content, enabled, added_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (rule_name, rule_content, 1 if enabled else 0, datetime.now().isoformat()),
-            )
-            conn.commit()
-        self._load_yara_rules()
+        self._insert_yara_rule(rule_name, rule_content, enabled=enabled)
+        self._mark_yara_rules_dirty()
 
     @property
     def file_type_priorities(self) -> dict:
@@ -364,6 +445,7 @@ class SignatureDatabase:
 
     def add_known_malware_hash(self, hash_value: str, category: str) -> None:
         """Add known malware hash."""
+        self._invalidate_hash_cache()
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO known_malware_hashes (hash, category, added_at) VALUES (?, ?, ?)",
@@ -411,37 +493,39 @@ class SignatureDatabase:
                 conn.commit()
 
     def import_from_json(self, json_path: Path) -> None:
-        """Import signatures from JSON file."""
+        """Import signatures from JSON file.
+
+        The JSON baseline is authoritative: all seeded tables are cleared
+        before import so entries removed upstream cannot persist as drift.
+        """
         if not json_path.exists():
             return
 
         with open(json_path, encoding="utf-8") as f:
             data = json.load(f)
 
+        self._clear_signature_tables()
         version = data.get("version", "1.0.0")
         self.set_version(version)
 
-        for hash_value in data.get("hash_blacklist", []):
-            self.add_hash(hash_value)
-
+        # Bulk-load the baseline in a single connection/transaction. The
+        # per-row helpers each open their own connection, which is far too
+        # slow for multi-thousand-entry IOC baselines.
+        now = datetime.now().isoformat()
+        blacklist_rows = [
+            (str(h), None, now) for h in data.get("hash_blacklist", [])
+        ]
+        known_rows: list[tuple[str, str, str]] = []
         for entry in data.get("verified_definitions", []):
             sha256 = str(entry.get("sha256", "")).strip()
             category = str(entry.get("category", "verified")).strip()
             if sha256 and category != "test_artifact":
-                self.add_known_malware_hash(sha256, category)
+                known_rows.append((sha256, category, now))
+        for category, hashes in (data.get("known_malware_hashes", {}) or {}).items():
+            for hash_value in hashes or []:
+                known_rows.append((str(hash_value), str(category), now))
 
-        for ext in data.get("suspicious_extensions", []):
-            self.add_suspicious_extension(ext)
-
-        for pattern in data.get("double_extension_patterns", []):
-            self.add_double_extension_pattern(pattern)
-
-        for folder in data.get("heuristic_folders", []):
-            self.add_heuristic_folder(folder)
-
-        for ext in data.get("heuristic_extensions", []):
-            self.add_heuristic_extension(ext)
-
+        yara_rows: list[tuple[str, str, int, str]] = []
         for i, rule_content in enumerate(data.get("yara_rules", [])):
             rule_text = str(rule_content)
             rule_name = f"rule_{i}"
@@ -450,20 +534,71 @@ class SignatureDatabase:
                 if stripped.startswith("rule "):
                     rule_name = stripped.split()[1].rstrip("{").strip()
                     break
-            self.add_yara_rule(rule_name, rule_text)
+            yara_rows.append((rule_name, rule_text, 1, now))
 
-        for priority, extensions in data.get("file_type_priorities", {}).items():
-            for ext in extensions:
-                self.set_file_type_priority(ext, priority)
+        priority_rows = [
+            (str(ext), str(priority))
+            for priority, extensions in (data.get("file_type_priorities", {}) or {}).items()
+            for ext in (extensions or [])
+        ]
+        behavioral_rows = [
+            (str(sig_type), str(value), str(sig_type))
+            for sig_type, values in (data.get("behavioral_signatures", {}) or {}).items()
+            if isinstance(values, (list, tuple))
+            for value in values
+        ]
 
-        for category, hashes in data.get("known_malware_hashes", {}).items():
-            for hash_value in hashes:
-                self.add_known_malware_hash(hash_value, category)
+        with closing(self._get_connection()) as conn:
+            if blacklist_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO hash_blacklist (hash, category, added_at) VALUES (?, ?, ?)",
+                    blacklist_rows,
+                )
+            if known_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO known_malware_hashes (hash, category, added_at) VALUES (?, ?, ?)",
+                    known_rows,
+                )
+            conn.executemany(
+                "INSERT OR REPLACE INTO suspicious_extensions (extension, description) VALUES (?, NULL)",
+                [(str(ext),) for ext in data.get("suspicious_extensions", [])],
+            )
+            conn.executemany(
+                "INSERT OR REPLACE INTO double_extension_patterns (pattern) VALUES (?)",
+                [(str(p),) for p in data.get("double_extension_patterns", [])],
+            )
+            conn.executemany(
+                "INSERT OR REPLACE INTO heuristic_folders (folder_path) VALUES (?)",
+                [(str(f),) for f in data.get("heuristic_folders", [])],
+            )
+            conn.executemany(
+                "INSERT OR REPLACE INTO heuristic_extensions (extension) VALUES (?)",
+                [(str(ext),) for ext in data.get("heuristic_extensions", [])],
+            )
+            if yara_rows:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO yara_rules (rule_name, rule_content, enabled, added_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    yara_rows,
+                )
+            if priority_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO file_type_priorities (extension, priority) VALUES (?, ?)",
+                    priority_rows,
+                )
+            if behavioral_rows:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO behavioral_signatures (type, value, description)
+                    VALUES (?, ?, ?)
+                    """,
+                    behavioral_rows,
+                )
+            conn.commit()
 
-        behavioral = data.get("behavioral_signatures", {})
-        for sig_type, values in behavioral.items():
-            for value in values:
-                self.add_behavioral_signature(sig_type, str(value))
+        self._mark_yara_rules_dirty()
 
     def get_summary(self) -> dict[str, int | str]:
         """Return counts of loaded signatures and version."""
@@ -503,17 +638,31 @@ class SignatureDatabase:
         if src and src.exists():
             self.import_from_json(src)
         else:
-            self._load_yara_rules()
+            self._mark_yara_rules_dirty()
         return self.version
 
+    # Indicator kinds consumed structurally by this store; every other kind is
+    # mirrored into behavioral_signatures during store syncs.
+    _STRUCTURAL_INDICATOR_KINDS = frozenset(
+        {
+            "suspicious_extensions",
+            "double_extension_patterns",
+            "heuristic_folders",
+            "heuristic_extensions",
+        }
+    )
+
     def sync_with_definition_store(self, store: DefinitionStore) -> str:
-        """Synchronize UI/compatibility SQLite tables with the authoritative core DefinitionStore."""
+        """Synchronize ALL compatibility tables with the authoritative core DefinitionStore."""
         target_version = store.version
         sha_defs = store.get_sha256_definitions(only_enabled=True)
         yara_defs = store.get_yara_rules(only_enabled=True)
         now = datetime.now().isoformat()
 
         with closing(self._get_connection()) as conn:
+            for table in _SIGNATURE_TABLES:
+                conn.execute(f"DELETE FROM {table}")
+            self._invalidate_hash_cache()
             conn.execute(
                 "INSERT INTO db_version (version, updated_at) VALUES (?, ?)",
                 (target_version, now),
@@ -552,7 +701,27 @@ class SignatureDatabase:
                     "INSERT OR REPLACE INTO heuristic_extensions (extension) VALUES (?)",
                     (hext,),
                 )
+            # File-type priorities and behavioral indicators live in the core
+            # store as contextual indicators; mirror them into the legacy
+            # compatibility tables so neither side drifts.
+            for kind in store.indicator_kinds():
+                if kind.startswith("file_type_priorities:"):
+                    tier = kind.split(":", 1)[1]
+                    for ext in store.get_indicators(kind):
+                        conn.execute(
+                            "INSERT OR REPLACE INTO file_type_priorities (extension, priority) VALUES (?, ?)",
+                            (ext, tier),
+                        )
+                elif kind not in self._STRUCTURAL_INDICATOR_KINDS:
+                    for val in store.get_indicators(kind):
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO behavioral_signatures (type, value, description)
+                            VALUES (?, ?, ?)
+                            """,
+                            (kind, val, kind),
+                        )
             conn.commit()
 
-        self._load_yara_rules()
+        self._mark_yara_rules_dirty()
         return self.version
