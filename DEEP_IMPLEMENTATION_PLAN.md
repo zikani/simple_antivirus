@@ -1,0 +1,414 @@
+# Sentinel Deep Implementation Plan
+
+**Benchmark:** KicomAV  
+**Target:** Sentinel Core and Windows endpoint protection  
+**Baseline:** main branch, December 3, 2026  
+**Status:** Proposed engineering roadmap
+
+> This document describes work to implement and validate. It does not claim that listed capabilities are complete. Existing code and tests must be re-verified before tasks are marked done.
+
+## 1. Mission and engineering principles
+
+Evolve Sentinel from a desktop antivirus into a dependable endpoint security platform. Use KicomAV as a benchmark for file-format coverage, archive handling, scanning plugins, CLI and daemon workflows. Preserve Sentinel's strengths in structured evidence, secure quarantine, signed intelligence updates, behavioral monitoring and Windows integration.
+
+1. Unsupported, encrypted, truncated, timed-out or partially inspected content must never silently receive a clean verdict.
+2. Maintain one authoritative intelligence store.
+3. Keep parsers, YARA, Python and complex policy in user mode.
+4. Bound untrusted operations by size, depth, entry count, time, memory and cancellation.
+5. Make verdicts explainable and attributable to detector, rule and definition versions.
+6. Report actual protection health; never claim protection is active when a required source has failed.
+7. Require reproducible tests and benchmarks before claiming detection effectiveness.
+
+## 2. Target architecture
+
+```text
+PyQt6 Desktop / CLI / REST Client
+              |
+       Public Sentinel API
+              |
+     Local Service / Job Manager
+              |
+    Scan & Protection Orchestrator
+      /          |           \
+ File Scanning Event Pipeline Response Policy
+      |             |             |
+ Detector Registry ETW/Native  Quarantine
+      |             |          Remediation
+      +-------------+-------------+
+                    |
+           Definition / Policy Store
+                    |
+       Signed Updates + Provenance
+                    |
+           SQLite State / Cache
+```
+
+Retain current package names where practical. Keep clear boundaries for engine, intelligence, archive plugins, behavioral events, response, service, CLI and native Windows code. Avoid wholesale moves that create churn without improving interfaces.
+
+## 3. Workstream A — Core engine and detector contracts
+
+**Priority: P0**
+
+Inspect and standardize:
+- sentinel/engine/detection/base.py
+- sentinel/engine/orchestrator.py
+- sentinel/engine/models.py
+- sentinel/engine/api.py
+- sentinel/engine/config.py
+
+Required work:
+1. Give each detector a stable ID, version, capabilities and health state.
+2. Define initialization, execution, cancellation, timeout, reload and cleanup contracts.
+3. Standardize structured evidence and inspection-completeness reporting.
+4. Ensure detector exceptions cannot silently become clean verdicts.
+5. Record detector latency, errors, timeouts and detection counts.
+6. Test detector registration/removal and reload during active scans.
+
+Standardize verdict semantics:
+- **malicious:** sufficient positive evidence;
+- **suspicious:** supporting evidence requires review;
+- **clean:** all required inspection stages completed without detection;
+- **unknown/incomplete:** unsupported, encrypted, inaccessible, timed out or partially inspected;
+- **error:** engine failure prevented a trustworthy result.
+
+Every result should include file identity, digest where available, detector IDs/versions, definition version, evidence, stages completed/skipped, reasons for incomplete inspection and resource-limit outcomes.
+
+**Acceptance:** exceptions, timeouts and cancellation cannot yield false clean results; partial inspection is visible through API, CLI and GUI.
+
+## 4. Workstream B — Threat intelligence consolidation
+
+**Priority: P0**
+
+Inspect:
+- sentinel/engine/intelligence/definitions.py
+- sentinel/engine/intelligence/updater.py
+- sentinel/core/signature_db.py
+- all SignatureChecker consumers
+
+### B1. One authoritative store
+
+1. Inventory every reader, writer, schema and migration path.
+2. Map legacy fields into the DefinitionStore schema.
+3. Add a compatibility adapter for existing callers.
+4. Migrate consumers to the authoritative store.
+5. Remove duplicate write paths.
+6. Retire the legacy implementation only after migration and recovery tests pass.
+
+### B2. Definition lifecycle
+
+Each definition should include stable ID, indicator type/value, family/category, source/reference, collection timestamps, confidence, review state, expiry, revocation/supersession state and package provenance.
+
+Distinguish upstream-provided, locally curated, independently validated and test-only indicators. A feed label is not independent validation.
+
+### B3. Secure update pipeline
+
+Verify or implement:
+- HTTPS with strict certificate validation;
+- pinned trusted Ed25519 public keys;
+- signature over canonical manifest and package digest;
+- monotonic version and anti-rollback checks;
+- key rotation and emergency revocation;
+- atomic staging and activation;
+- last-known-good recovery;
+- feed freshness/health reporting;
+- update audit events.
+
+HMAC may protect local metadata but does not replace publisher signatures.
+
+### B4. Quality controls
+
+Detect malformed/duplicate indicators, invalid timestamps, expired records, contradictory classifications, untrusted sources and malformed YARA rules. Report counts by source, family, confidence, validation state and age.
+
+**Acceptance:** one authoritative write path; invalid signature, rollback, interrupted update, key rotation and recovery tests pass; revoked/expired definitions follow explicit policy.
+
+## 5. Workstream C — Detection and static analysis
+
+**Priority: P0/P1**
+
+### Hash and reputation
+- Keep SHA-256 as the primary exact identifier.
+- Support legacy hashes only as secondary lookups where justified.
+- Add optional TLSH/ssdeep similarity as supporting evidence, never as sole proof.
+- Add provenance, confidence and expiry to every match.
+- Test mutation during hashing and cache invalidation.
+
+### YARA
+- Import trusted external rules with provenance and license metadata.
+- Compile and execute rules in bounded workers.
+- Measure per-rule execution time and identify noisy/slow rules.
+- Support staged rollout, disable, expiry and revocation.
+- Maintain positive and benign regression samples per rule.
+- Record rule-set digest/version in scan results.
+
+### PE
+Extend current analysis with Authenticode verification, certificate-chain information, section/overlay/resource analysis, manifest inspection, import/export anomalies, embedded payload discovery and safe extraction. An unsigned file alone is not proof of malware.
+
+### ELF
+Add architecture/class validation, program headers, sections, interpreter, dependencies, symbols, relocations, RPATH/RUNPATH and suspicious capability analysis.
+
+### Documents and scripts
+Implement bounded parsers for PDF JavaScript/actions/attachments; OOXML macros and embedded OLE; OLE streams; RTF objects; PowerShell, JavaScript, VBScript, batch and shell obfuscation; MSI custom actions and embedded cabinets. Never execute macros or scripts during static inspection.
+
+### Detection corpus
+Maintain a controlled manifest with sample digest, source, label/confidence, expected evidence, format, size and handling notes. Use EICAR for smoke tests, representative benign software for false-positive tests and legally obtained labelled malware in an isolated environment.
+
+**Acceptance:** every detector has positive, negative, malformed and resource-exhaustion tests; report precision, recall and false-positive rates with corpus composition. IOC counts are not an efficacy metric.
+
+## 6. Workstream D — Archive and container inspection
+
+**Priority: P0 — major coverage workstream**
+
+Introduce a plugin registry and independent format handlers under:
+
+```text
+sentinel/engine/scanning/archive/
+    base.py
+    registry.py
+    result.py
+    limits.py
+    zip_plugin.py
+    rar_plugin.py
+    sevenzip_plugin.py
+    tar_plugin.py
+    cab_plugin.py
+    apk_plugin.py
+    office_plugin.py
+    onenote_plugin.py
+    pyinstaller_plugin.py
+```
+
+Each plugin must identify by content, enumerate metadata, stream safe extraction, report entry-level outcomes, expose encryption/unsupported states, consume a shared resource budget and clean up after cancellation.
+
+### Format order
+
+**P0**
+- ZIP: traversal, symlink, duplicate-name, malformed directory, encrypted-entry and nested archive tests.
+- RAR: full supported decompression using maintained libraries; explicitly report unsupported methods.
+- 7z: solid archives, encrypted headers, malformed metadata and resource exhaustion.
+
+**P1**
+- TAR, GZIP and XZ;
+- CAB;
+- APK including manifest, DEX and embedded libraries;
+- OOXML/OLE embedded objects;
+- OneNote attachments.
+
+**P2**
+- PyInstaller archives;
+- ALZ and EGG if maintained libraries provide safe support;
+- additional installer formats based on demand and testability.
+
+Do not advertise full support merely because a format header is recognized.
+
+### Unified resource budget
+
+Apply one shared budget to the complete recursive scan: nesting depth, entry count, total expanded bytes, per-entry bytes, compression ratio, wall-clock deadline, CPU/memory budget where enforceable and cancellation. Child archives must consume the parent's remaining budget.
+
+### Completeness and caching
+
+Report entries as scanned, detected, encrypted, unsupported, corrupt, skipped, limit-reached or error. Only cache a clean result when all required entries were inspected and engine, definitions, rules and scan profile match. Partial results must never be reused as complete clean results.
+
+**Acceptance:** adversarial ZIP/RAR/7z tests pass; archive bombs terminate within limits; extraction cannot escape the controlled root; temporary files are cleaned; encrypted/unsupported content is incomplete, not clean.
+
+## 7. Workstream E — Performance, cache and reliability
+
+**Priority: P1**
+
+Review sentinel/engine/scanning/cache.py and orchestrator scheduling.
+
+Benchmark cold/warm cache, many small files, large files, mixed trees, nested archives, packed files and removable/network drives where supported. Record wall time, CPU, peak memory, bytes/sec, files/sec, queue wait, detector latency, cache hit rate and incomplete/skipped counts.
+
+Improve:
+- cache identity with engine version, definition digest, YARA digest, scan profile and completeness;
+- file identity and mutation checks;
+- separate archive and regular-file cache semantics;
+- corruption recovery and concurrent writer behavior;
+- bounded I/O/CPU queues and backpressure;
+- priority classes for real-time, user and background scans;
+- cancellation propagation into archive and detector workers.
+
+Never cache errors, incomplete results or unsupported inspection as clean.
+
+**Acceptance:** bounded memory, observable queue overflow, reproducible benchmarks and no stale clean verdict after definition or policy changes.
+
+## 8. Workstream F — Behavioral monitoring
+
+**Priority: P1**
+
+Build a normalized event schema containing event ID/time, source/provider, process identity (PID plus creation time), parent identity, executable identity, event type, normalized attributes and event-loss indicators. PID alone is insufficient because Windows reuses process IDs.
+
+Implement event sources progressively:
+1. ETW process start/stop and image-load.
+2. Supported filesystem activity telemetry.
+3. Network connection/DNS telemetry.
+4. Native minifilter telemetry after driver gates pass.
+5. Persistence snapshots/change events.
+
+Correlate process, file, network and persistence events into time-bounded sequences. Rules need stable ID/version, prerequisites, time window, evidence, confidence, exclusions, test fixtures and response recommendation.
+
+Ransomware work:
+- benign file-operation simulators in temporary test roots;
+- detection latency and false-positive measurement;
+- canary integrity monitoring;
+- controlled process containment;
+- policy checks before suspend, terminate or quarantine;
+- audit and recovery records.
+
+A single weak signal must not trigger destructive action.
+
+**Acceptance:** event source health/loss is visible; PID reuse tests pass; behavioral scenarios are reproducible; false positives are measured against normal workloads.
+
+## 9. Workstream G — Real-time protection and Windows integration
+
+**Priority: P1, security-critical**
+
+Expose protection states: disabled, starting, active, degraded, stopping and failed. Derive state from service, event provider, queue, policy and driver health. A filesystem watcher running does not prove full protection.
+
+### Service and IPC
+- verify install/start/stop/restart/upgrade;
+- harden service identity and ACLs;
+- version negotiation and schema validation;
+- authenticate local clients and authorize each operation;
+- bound message sizes and queues;
+- handle disconnect, restart and partial messages;
+- audit security-relevant failures.
+
+### Minifilter gates
+1. Reproducible WDK build for supported Windows/architecture matrix.
+2. Static analysis and compiler warning review.
+3. VM install/uninstall and boot lifecycle.
+4. Driver Verifier.
+5. Filesystem compatibility and stress tests.
+6. Event-loss and service-disconnection tests.
+7. Performance overhead measurement.
+8. Signing and distribution compliance.
+9. Safe fallback and recovery procedure.
+
+Do not enable blocking until all gates pass. Keep parsers, YARA and complex policy in user mode.
+
+**Acceptance:** no unsupported production-readiness claims; clean VM lifecycle passes; no unresolved Driver Verifier failures; service loss cannot destabilize filesystem operations; degraded protection is clearly reported.
+
+## 10. Workstream H — Quarantine and remediation
+
+**Priority: P1**
+
+Extend the existing recoverable quarantine rather than creating a parallel service.
+
+Add configurable quarantine policy and confirmation, file/process identity revalidation immediately before action, safe handling of open/locked files, restore-time scanning with current definitions, destination collision handling, vault integrity and ACL checks, retention/purge policy, batch operations, audit trail and crash reconciliation.
+
+Create a remediation interface declaring prerequisites, reversibility, risk, authorization and rollback. Defer automatic disinfection until separately reviewed and format-specific tests are mature.
+
+## 11. Workstream I — CLI, daemon and integration API
+
+**Priority: P1/P2**
+
+The Python library API is not a substitute for a supported CLI and daemon.
+
+Suggested CLI:
+
+```bash
+sentinel version
+sentinel status
+sentinel scan <path>
+sentinel scan <path> --profile deep
+sentinel update
+sentinel quarantine list
+sentinel quarantine restore <item-id>
+```
+
+Requirements: stable exit codes, JSON output, progress, cancellation, profiles, incomplete-result reporting and zero GUI imports.
+
+Suggested API:
+
+```text
+GET  /api/v1/health
+GET  /api/v1/status
+POST /api/v1/scans
+GET  /api/v1/scans/{scan_id}
+POST /api/v1/scans/{scan_id}/cancel
+GET  /api/v1/threats
+GET  /api/v1/definitions
+POST /api/v1/definitions/update
+GET  /api/v1/quarantine
+POST /api/v1/quarantine/{id}/restore
+```
+
+Use authenticated local IPC by default. Remote access must be explicit opt-in, authenticated, authorized, rate-limited and protected by TLS. Bound job queues and audit sensitive operations.
+
+The PyQt6 application should consume stable engine/service contracts and must not duplicate scanning or policy logic.
+
+## 12. CI, release and supply-chain assurance
+
+**Priority: P0/P1**
+
+Required CI lanes:
+1. Python lint, type checks and unit tests.
+2. Engine integration tests.
+3. Safe-fixture detection regression.
+4. Archive adversarial tests.
+5. Performance benchmarks with stable thresholds.
+6. Windows service build/tests.
+7. WDK driver build on a correctly configured runner.
+8. Dependency and license audit.
+9. SBOM generation.
+10. Artifact signing and release provenance.
+
+Release rules: no release from a failing required lane; no silent skip for unavailable Windows/WDK tests; thresholds based on stable baselines; driver artifact hash/signing status recorded; definition package digest/signing identity recorded; release notes disclose incomplete features and supported OS versions.
+
+## 13. Delivery sequence
+
+| Phase | Deliverable | Dependency |
+|---|---|---|
+| 0 | Repository audit, baseline, threat model | None |
+| 1 | Detector contracts and verdict semantics | 0 |
+| 2 | Definition consolidation and secure lifecycle | 1 |
+| 3 | Archive plugins and completeness accounting | 1–2 |
+| 4 | Detection corpus and quality reporting | 1–3 |
+| 5 | Cache/performance hardening | 1–3 |
+| 6 | Behavioral event schema and ETW | 1 |
+| 7 | Correlation and controlled response | 6 |
+| 8 | Service/IPC and native telemetry reliability | 1, 6 |
+| 9 | Driver enforcement gates | 8 |
+| 10 | CLI and daemon | 1, 8 |
+| 11 | Desktop integration and release gates | 1–10 |
+
+Do not start kernel enforcement while event delivery, service lifecycle or fallback behavior remains unverified.
+
+## 14. Definition of done
+
+A task is complete only when implementation is reviewed, tests are added, malformed/adversarial inputs are covered, security/failure behavior is documented, health reporting exists, performance impact is measured where relevant, migration paths are tested and acceptance criteria are demonstrated in CI or a reproducible environment.
+
+Use statuses: **Not started**, **In progress**, **Implemented not validated**, **Validated**, **Blocked**, **Deferred**. Files or class names existing is not proof of completion.
+
+## 15. Immediate first sprint
+
+1. Capture exact main commit SHA and test baseline.
+2. Inventory all definition database readers/writers and migration paths.
+3. Trace detector construction through orchestration to final verdict.
+4. Trace archive outcomes through result serialization, cache and GUI.
+5. Reproduce current archive support with a format/fixture matrix.
+6. Run the existing suite and record failures without changing thresholds.
+7. Add tests proving unsupported/encrypted/timed-out archive results cannot become clean.
+8. Draft the authoritative DefinitionStore migration.
+9. Create P0 issues with owners, dependencies, file paths and acceptance criteria.
+
+**Sprint exit gate:** verified architecture map, reproducible baseline, definition migration proposal, archive coverage matrix and incomplete-inspection correctness tests.
+
+## 16. Benchmark positioning
+
+Use KicomAV as a functional benchmark, not an implementation template.
+
+| Capability | Sentinel target |
+|---|---|
+| File/archive coverage | Match and progressively exceed verified KicomAV coverage |
+| Plugin architecture | Independent, testable detector and format plugins |
+| CLI/daemon | First-class supported interfaces |
+| Intelligence | Signed, provenance-aware, revocable definitions |
+| Scan evidence | Explainable and reproducible |
+| Quarantine | Encrypted, recoverable and audited |
+| Behavioral monitoring | Correlated endpoint telemetry |
+| Windows integration | Carefully gated native service and driver |
+| Performance | Published repeatable benchmarks |
+| Product claims | Only verified capabilities advertised |
+
+**Final priority:** consolidate intelligence, make inspection completeness trustworthy, close archive gaps, establish measurable detection quality, then advance behavioral and kernel protection. This order avoids building advanced response features on top of incomplete or misleading scan results.
