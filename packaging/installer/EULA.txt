@@ -1,0 +1,28 @@
+Sentinel Security Suite — License & Scope Notice
+=================================================
+
+License: GNU General Public License v3.0 (GPL-3.0)
+
+Sentinel Security Suite is free, open-source software: you may redistribute it
+and/or modify it under the terms of the GNU General Public License as published
+by the Free Software Foundation, either version 3 of the License, or (at your
+option) any later version.
+
+This program is distributed in the hope that it will be useful, WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See https://www.gnu.org/licenses/gpl-3.0.html for details.
+
+Local Data & Privacy Notice
+---------------------------
+- File scanning, signature lookups, cache storage, and quarantine encryption
+  execute locally on your system.
+- User settings, scan history, definitions, and quarantined artifacts are stored
+  under %APPDATA%\Sentinel (Windows) or ~/Sentinel (Linux/macOS).
+- When uninstalling Sentinel, the Uninstall Wizard preserves your encrypted
+  Quarantine Vault by default unless you explicitly opt in to delete it.
+
+Kernel Driver Notice
+--------------------
+- User-mode protection works standalone without installing kernel drivers.
+- Experimental kernel minifilter artifacts require appropriate test/signing
+  configuration and validation prior to production deployment.

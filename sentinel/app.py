@@ -4,13 +4,14 @@ from pathlib import Path
 import sys
 
 from sentinel.utils.headless_display import ensure_display
+from sentinel.utils.paths import assets_dir
 
 
 def _load_app_icon():
     from PyQt6.QtGui import QIcon
 
     icon = QIcon()
-    icons_dir = Path(__file__).resolve().parent.parent / "assets" / "icons"
+    icons_dir = assets_dir() / "icons"
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
         candidate = icons_dir / f"sentinel_{size}.png"
         if candidate.exists():

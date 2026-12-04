@@ -2,6 +2,13 @@
 
 <div align="center">
 
+[![Sentinel CI](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml)
+[![Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
+[![Downloads](https://img.shields.io/github/downloads/zikani/simple_antivirus/total?color=1FE3A8&label=Downloads)](https://github.com/zikani/simple_antivirus/releases)
+[![Issues](https://img.shields.io/github/issues/zikani/simple_antivirus?color=FFB238&label=Issues)](https://github.com/zikani/simple_antivirus/issues)
+[![Forks](https://img.shields.io/github/forks/zikani/simple_antivirus?color=4C8DFF&label=Forks)](https://github.com/zikani/simple_antivirus/forks)
+[![Pull Requests](https://img.shields.io/github/issues-pr/zikani/simple_antivirus?color=9B7CFF&label=Pull%20Requests)](https://github.com/zikani/simple_antivirus/pulls)
+
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![PyQt6](https://img.shields.io/badge/PyQt6-6.8%2B-green)
 ![License](https://img.shields.io/badge/License-GPL--3.0-emerald)
@@ -9,9 +16,35 @@
 
 **An open-source, Windows-first desktop security suite featuring an independent Python malware-scanning engine (`Sentinel Core`) and a PyQt6 desktop interface.**
 
-[Installation](#-installation) • [Sentinel Core Engine](#-sentinel-core-engine) • [Documentation](#-documentation) • [Roadmap](plan.md) • [Contributing](#-contributing)
+[Released Files](#-released-files) • [Installation](#-installation) • [Sentinel Core Engine](#-sentinel-core-engine) • [Documentation](#-documentation) • [Community](#-repository--community)
 
 </div>
+
+---
+
+## Released Files
+
+Latest release builds and checksums are published on **[GitHub Releases](https://github.com/zikani/simple_antivirus/releases/latest)** via Nuitka native compilation and Inno Setup packaging:
+
+| Released File | Platform | Format & Compiler | Included Components | Download |
+| :--- | :--- | :--- | :--- | :--- |
+| **`SentinelAV-Setup-<version>-x64.exe`** | Windows 10/11 (x64) | Inno Setup 6 Installer & Uninstall Wizard (Nuitka) | `Sentinel.exe` (Desktop GUI), `sentinel-cli.exe`, `sentinel-service.exe`, Start Menu/Desktop shortcuts, optional PATH & Explorer `"Scan with Sentinel"` context menu, safe Quarantine-preserving Uninstaller | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
+| **`SentinelAV-windows-x64-portable.zip`** | Windows 10/11 (x64) | Portable ZIP Archive (Nuitka standalone + onefile) | Pre-staged `Sentinel.exe`, `sentinel-cli.exe`, `sentinel-service.exe`, definitions (`data/`), config (`config/`), icons (`assets/`), and docs | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
+| **`SentinelAV-linux-x64.tar.gz`** | Linux (x64) | Compressed Tarball (`tar.gz`, Nuitka) | `sentinel` (Desktop GUI), `sentinel-cli`, `sentinel-service`, definitions, config, icons, and docs | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
+| **`SHA256SUMS.txt`** | All Platforms | Plain-text SHA-256 Manifest | Cryptographic SHA-256 verification digests for all release binaries and archives | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
+| **`sentinel_minifilter.sys`** *(CI WDK Artifact)* | Windows (x64) | WDK 10 Kernel Minifilter Binary + `sentinel_minifilter.inf.in` | Unsigned experimental telemetry minifilter artifact built by **Sentinel CI** (`wdk-driver-build`) | [CI Artifacts](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml) |
+
+> **Verify Downloads**: Check downloaded installers and archives against `SHA256SUMS.txt` (`certutil -hashfile SentinelAV-Setup-<version>-x64.exe SHA256` on Windows or `sha256sum -c SHA256SUMS.txt` on Linux).
+
+---
+
+## Repository & Community
+
+- **Downloads & Releases**: [github.com/zikani/simple_antivirus/releases](https://github.com/zikani/simple_antivirus/releases)
+- **Issues & Bug Reports**: [github.com/zikani/simple_antivirus/issues](https://github.com/zikani/simple_antivirus/issues)
+- **Forks / Fork this Repository**: [github.com/zikani/simple_antivirus/forks](https://github.com/zikani/simple_antivirus/forks) ([Create Fork](https://github.com/zikani/simple_antivirus/fork))
+- **Pull Requests**: [github.com/zikani/simple_antivirus/pulls](https://github.com/zikani/simple_antivirus/pulls)
+- **GitHub Actions Workflows**: [Sentinel CI](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml) • [Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
 
 ---
 
@@ -50,12 +83,18 @@ for item in result.files:
 
 ## Installation
 
-### Prerequisites
+### Windows Installer (Recommended)
+
+Download **`SentinelAV-Setup-<version>-x64.exe`** from **[GitHub Releases](https://github.com/zikani/simple_antivirus/releases/latest)** and follow the setup wizard. To build the Nuitka executables and Inno Setup installer locally, run `python scripts/build_installer.py` (see [Installation Guide](docs/INSTALLATION.md)).
+
+### Run from Source
+
+#### Prerequisites
 
 - Python 3.11 or higher
 - Windows 10/11 (primary), Linux (X11/Wayland or headless Xvfb), or macOS
 
-### Quick Start
+#### Quick Start
 
 ```bash
 git clone https://github.com/zikani/simple_antivirus.git
@@ -65,7 +104,7 @@ python asset_generator.py
 python main.py
 ```
 
-For platform specifics and headless container display setup (`Xvfb` + `noVNC`), see [Installation Guide](docs/INSTALLATION.md).
+For platform specifics, Nuitka/Inno Setup builds, and headless container display setup (`Xvfb` + `noVNC`), see [Installation Guide](docs/INSTALLATION.md).
 
 ---
 

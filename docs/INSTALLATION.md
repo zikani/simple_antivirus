@@ -98,6 +98,35 @@ pip install pytest
 QT_QPA_PLATFORM=offscreen pytest -v
 ```
 
+## Building Standalone Binaries & Windows Installer (Nuitka + Inno Setup)
+
+### 1. Install Build Tooling
+
+```bash
+pip install -r requirements.txt -r packaging/requirements-build.txt
+python asset_generator.py
+```
+
+On Windows, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`choco install innosetup -y`) to compile the installer and uninstall wizard.
+
+### 2. Compile Native Executables with Nuitka
+
+```bash
+# Build GUI (standalone), CLI (onefile), and local API service (onefile) into dist/installer_staging
+python scripts/build_nuitka.py --targets all --mode auto --stage-dir dist/installer_staging
+```
+
+### 3. Build Windows Setup & Uninstall Wizard (`SentinelAV-Setup-<version>-x64.exe`)
+
+```bash
+python scripts/build_installer.py
+```
+
+The installer packages:
+- **Sentinel Desktop (`Sentinel.exe`)**, **Headless CLI (`sentinel-cli.exe`)**, and **Local API Daemon (`sentinel-service.exe`)**
+- Optional **PATH registration**, **Start Menu / Desktop shortcuts**, **Windows startup**, and Explorer **"Scan with Sentinel"** context menu integration
+- Interactive **Uninstall Wizard** (`packaging/installer/sentinel_setup.iss`) that cleanly stops active Sentinel processes, removes PATH/shell integrations, and preserves `%APPDATA%\Sentinel\quarantine` by default unless you explicitly confirm permanent deletion.
+
 ## Troubleshooting
 
 - **Missing `yara` or `libmagic` on Linux**: Reinstall `yara-python` inside your active virtual environment and ensure `libmagic1` is installed via your OS package manager.

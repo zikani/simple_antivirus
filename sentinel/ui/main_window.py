@@ -41,8 +41,9 @@ from sentinel.core.scanner import ScanEngine
 from sentinel.core.scheduler import ScanScheduler
 from sentinel.core.settings import SettingsStore
 from sentinel.ui.styles import STYLESHEET
+from sentinel.utils.paths import assets_dir
 
-ASSETS_DIR = Path(__file__).parent.parent.parent / "assets"
+ASSETS_DIR = assets_dir()
 
 if ASSETS_DIR.exists():
     sys.path.insert(0, str(ASSETS_DIR))

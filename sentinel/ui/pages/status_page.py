@@ -46,8 +46,9 @@ from sentinel.ui.widgets.common import (
 )
 from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
 from sentinel.ui.widgets.status_ring import StatusRing
+from sentinel.utils.paths import assets_dir
 
-ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
+ASSETS_DIR = assets_dir()
 
 if ASSETS_DIR.exists():
     sys.path.insert(0, str(ASSETS_DIR))

@@ -24,8 +24,9 @@ from sentinel.core.constants import (
     TEXT_FAINT,
 )
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch
+from sentinel.utils.paths import assets_dir
 
-ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
+ASSETS_DIR = assets_dir()
 
 HEX_TO_COLOR_NAME = {
     "#1FE3A8": "mint",

@@ -9,8 +9,9 @@ from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, MINT, TEXT, TEXT_DIM
+from sentinel.utils.paths import assets_dir
 
-ASSETS_DIR = Path(__file__).parent.parent.parent.parent / "assets"
+ASSETS_DIR = assets_dir()
 if ASSETS_DIR.exists():
     sys.path.insert(0, str(ASSETS_DIR))
     try:

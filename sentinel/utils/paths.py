@@ -1,12 +1,68 @@
 """Application path helpers."""
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 
+def is_frozen() -> bool:
+    """Return True when running from a compiled (Nuitka) or frozen bundle."""
+    return bool(
+        getattr(sys, "frozen", False)
+        or hasattr(sys, "_MEIPASS")
+        or "__compiled__" in globals()
+    )
+
+
+def _has_bundled_resources(candidate: Path) -> bool:
+    return (
+        (candidate / "data" / "signatures.json").exists()
+        or (candidate / "config" / "default_config.json").exists()
+        or (candidate / "assets").is_dir()
+    )
+
+
+def _candidate_resource_roots() -> list[Path]:
+    candidates: list[Path] = []
+    override = os.environ.get("SENTINEL_RESOURCE_ROOT", "").strip()
+    if override:
+        candidates.append(Path(override).expanduser().resolve())
+
+    if hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(getattr(sys, "_MEIPASS")).resolve())
+
+    compiled_info = globals().get("__compiled__")
+    if compiled_info is not None:
+        containing_dir = getattr(compiled_info, "containing_dir", None)
+        if containing_dir:
+            candidates.append(Path(containing_dir).resolve())
+
+    if is_frozen():
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir)
+        candidates.append(exe_dir / "_internal")
+        candidates.append(Path(__file__).resolve().parent.parent.parent)
+    else:
+        candidates.append(Path(__file__).resolve().parent.parent.parent)
+
+    deduped: list[Path] = []
+    for path in candidates:
+        if path not in deduped:
+            deduped.append(path)
+    return deduped
+
+
 def project_root() -> Path:
-    return Path(__file__).resolve().parent.parent.parent
+    candidates = _candidate_resource_roots()
+    for candidate in candidates:
+        if _has_bundled_resources(candidate):
+            return candidate
+    return candidates[0]
+
+
+def assets_dir() -> Path:
+    return project_root() / "assets"
 
 
 def app_data_dir() -> Path:

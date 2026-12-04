@@ -51,6 +51,7 @@ import os
 import sys
 import urllib.request
 import urllib.error
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,22 +77,30 @@ USER_AGENT = "sentinel-ioc-updater/1.0 (+https://github.com/)"
 _SHA256_LEN = 64
 
 
+def _assert_https_url(url: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise ValueError(f"Only HTTPS URLs are permitted: {url!r}")
+
+
 def _http_get(url: str, *, timeout: float = 30.0, headers: Optional[dict] = None) -> bytes:
+    _assert_https_url(url)
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
         return resp.read()
 
 
 def _http_post_json(url: str, payload: dict, *, timeout: float = 30.0, headers: Optional[dict] = None) -> dict:
+    _assert_https_url(url)
     body = json.dumps(payload).encode("utf-8")
     req_headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
         return json.loads(resp.read().decode("utf-8"))
 
 
