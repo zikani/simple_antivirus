@@ -24,17 +24,17 @@
 
 ## Released Files
 
-Latest release builds and checksums are published on **[GitHub Releases](https://github.com/zikani/simple_antivirus/releases/latest)** via Nuitka native compilation and Inno Setup packaging:
+Latest release builds and checksums are published on **[GitHub Releases](https://github.com/zikani/simple_antivirus/releases/latest)** via Nuitka native compilation and Inno Setup packaging *(replace `v1.0.0` in the URLs below with any target release tag)*:
 
-| Released File | Platform | Format & Compiler | Included Components | Download |
-| :--- | :--- | :--- | :--- | :--- |
-| **`SentinelAV-Setup-<version>-x64.exe`** | Windows 10/11 (x64) | Inno Setup 6 Installer & Uninstall Wizard (Nuitka) | `Sentinel.exe` (Desktop GUI), `sentinel-cli.exe`, `sentinel-service.exe`, Start Menu/Desktop shortcuts, optional PATH & Explorer `"Scan with Sentinel"` context menu, safe Quarantine-preserving Uninstaller | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
-| **`SentinelAV-windows-x64-portable.zip`** | Windows 10/11 (x64) | Portable ZIP Archive (Nuitka standalone + onefile) | Pre-staged `Sentinel.exe`, `sentinel-cli.exe`, `sentinel-service.exe`, definitions (`data/`), config (`config/`), icons (`assets/`), and docs | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
-| **`SentinelAV-linux-x64.tar.gz`** | Linux (x64) | Compressed Tarball (`tar.gz`, Nuitka) | `sentinel` (Desktop GUI), `sentinel-cli`, `sentinel-service`, definitions, config, icons, and docs | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
-| **`SHA256SUMS.txt`** | All Platforms | Plain-text SHA-256 Manifest | Cryptographic SHA-256 verification digests for all release binaries and archives | [Latest Release](https://github.com/zikani/simple_antivirus/releases/latest) |
-| **`sentinel_minifilter.sys`** *(CI WDK Artifact)* | Windows (x64) | WDK 10 Kernel Minifilter Binary + `sentinel_minifilter.inf.in` | Unsigned experimental telemetry minifilter artifact built by **Sentinel CI** (`wdk-driver-build`) | [CI Artifacts](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml) |
+| Platform | Package | Direct Release Asset URL (`v1.0.0` example) | Checksum |
+| :--- | :--- | :--- | :--- |
+| **Windows (x64)** | Inno Setup 6 Installer (`Sentinel.exe` + CLI + Service + Uninstaller) | [`SentinelAV-Setup-1.0.0-x64.exe`](https://github.com/zikani/simple_antivirus/releases/download/v1.0.0/SentinelAV-Setup-1.0.0-x64.exe) | [`.sha256`](https://github.com/zikani/simple_antivirus/releases/download/v1.0.0/SentinelAV-Setup-1.0.0-x64.exe.sha256) |
+| **Windows (Portable)** | `.zip` (`Sentinel.exe` + `sentinel-cli.exe` + `sentinel-service.exe` + definitions/config) | [`SentinelAV-windows-x64-portable.zip`](https://github.com/zikani/simple_antivirus/releases/download/v1.0.0/SentinelAV-windows-x64-portable.zip) | [`.sha256`](https://github.com/zikani/simple_antivirus/releases/download/v1.0.0/SentinelAV-windows-x64-portable.zip.sha256) |
+| **Linux (x64)** | Compressed Nuitka bundle (`.tar.gz`) | [`SentinelAV-linux-x64.tar.gz`](https://github.com/zikani/simple_antivirus/releases/download/v1.0.0/SentinelAV-linux-x64.tar.gz) | [`.sha256`](https://github.com/zikani/simple_antivirus/releases/download/v1.0.0/SentinelAV-linux-x64.tar.gz.sha256) |
+| **Windows Kernel (CI)** | WDK 10 Minifilter (`sentinel_minifilter.sys` + `.inf.in`, unsigned telemetry artifact) | [`sentinel-minifilter-wdk-x64`](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml) | — |
+| **All Platforms** | Combined SHA-256 checksums | [`SHA256SUMS.txt`](https://github.com/zikani/simple_antivirus/releases/download/v1.0.0/SHA256SUMS.txt) | — |
 
-> **Verify Downloads**: Check downloaded installers and archives against `SHA256SUMS.txt` (`certutil -hashfile SentinelAV-Setup-<version>-x64.exe SHA256` on Windows or `sha256sum -c SHA256SUMS.txt` on Linux).
+> **Verify Downloads**: Check downloaded installers and archives against `SHA256SUMS.txt` or per-file `.sha256` manifests (`certutil -hashfile SentinelAV-Setup-1.0.0-x64.exe SHA256` on Windows or `sha256sum -c SHA256SUMS.txt` on Linux).
 
 ---
 

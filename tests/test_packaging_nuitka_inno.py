@@ -221,17 +221,47 @@ def test_build_installer_dry_run_and_checksums(tmp_path: Path) -> None:
     assert exit_code == 0
 
 
-def test_readme_and_workflows_consistency() -> None:
-    import yaml
+def _validate_workflow_file(workflow_path: Path, expected_jobs: tuple[str, ...]) -> str:
+    text = workflow_path.read_text(encoding="utf-8")
+    assert "\t" not in text, f"{workflow_path.name} contains illegal YAML tab indentation"
+    lines = text.splitlines()
+    for top_key in ("name:", "on:", "jobs:"):
+        assert any(line.startswith(top_key) for line in lines), (
+            f"{workflow_path.name} missing top-level key {top_key!r}"
+        )
+    for job_name in expected_jobs:
+        assert any(line.startswith(f"  {job_name}:") for line in lines), (
+            f"{workflow_path.name} missing job definition {job_name!r}"
+        )
 
+    try:
+        import yaml  # type: ignore[import-not-found]
+    except ImportError:
+        yaml = None
+
+    if yaml is not None:
+        doc = yaml.safe_load(text)
+        assert isinstance(doc, dict) and isinstance(doc.get("jobs"), dict)
+        for job_name in expected_jobs:
+            assert job_name in doc["jobs"], f"{workflow_path.name} YAML missing job {job_name!r}"
+
+    return text
+
+
+def test_readme_and_workflows_consistency() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     for expected in (
         "## Released Files",
-        "SentinelAV-Setup-<version>-x64.exe",
+        "| Platform | Package | Direct Release Asset URL",
+        "SentinelAV-Setup-1.0.0-x64.exe",
+        "SentinelAV-Setup-1.0.0-x64.exe.sha256",
         "SentinelAV-windows-x64-portable.zip",
+        "SentinelAV-windows-x64-portable.zip.sha256",
         "SentinelAV-linux-x64.tar.gz",
+        "SentinelAV-linux-x64.tar.gz.sha256",
         "SHA256SUMS.txt",
+        "/releases/download/v1.0.0/",
         "/releases",
         "/issues",
         "/forks",
@@ -239,13 +269,36 @@ def test_readme_and_workflows_consistency() -> None:
     ):
         assert expected in readme, f"README.md missing expected marker: {expected}"
 
-    ci_doc = yaml.safe_load((repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-    release_doc = yaml.safe_load((repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
-    assert "jobs" in ci_doc and "package-smoke" in ci_doc["jobs"]
-    assert "jobs" in release_doc and "build-windows" in release_doc["jobs"] and "publish-release" in release_doc["jobs"]
+    ci_text = _validate_workflow_file(
+        repo_root / ".github" / "workflows" / "ci.yml",
+        (
+            "lint-and-security",
+            "native-service-and-protocol",
+            "wdk-driver-build",
+            "test",
+            "package-smoke",
+        ),
+    )
+    assert "scripts/build_installer.py" in ci_text
+    assert "scripts/build_nuitka.py" in ci_text
+    assert "ilammy/msvc-dev-cmd@v1" in ci_text
+    assert "SentinelAV-Setup-*.exe" in ci_text
 
-    release_text = (repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    release_text = _validate_workflow_file(
+        repo_root / ".github" / "workflows" / "release.yml",
+        ("verify-release", "build-windows", "build-linux", "publish-release"),
+    )
     assert "SentinelAV-Setup-*.exe" in release_text
     assert "SentinelAV-windows-x64-portable.zip" in release_text
     assert "SentinelAV-linux-x64.tar.gz" in release_text
     assert "sha256sum Sentinel*" in release_text
+    assert "${f}.sha256" in release_text
+    assert "ilammy/msvc-dev-cmd@v1" in release_text
+
+
+def test_workflow_validation_runs_without_pyyaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    test_readme_and_workflows_consistency()
+

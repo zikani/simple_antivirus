@@ -213,9 +213,14 @@ jobs:
           name: linux-release-assets
           path: release-bundle
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate SHA-256 checksums (.sha256 & SHA256SUMS.txt)
         working-directory: release-bundle
-        run: sha256sum Sentinel* > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: |
+          sha256sum Sentinel* > SHA256SUMS.txt
+          for f in Sentinel*; do
+            sha256sum "$f" > "${f}.sha256"
+          done
+          cat SHA256SUMS.txt
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
