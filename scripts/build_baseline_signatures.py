@@ -23,7 +23,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SIGNATURES_PATH = PROJECT_ROOT / "data" / "signatures.json"
-NEW_VERSION = "1.2.0"
+NEW_VERSION = "1.3.1"
 
 # ---------------------------------------------------------------------------
 # Curated YARA rules (raw strings; '\n' handled by json.dump)
@@ -1288,6 +1288,1582 @@ rule Linux_Cron_Persistence_Dropper {
         any of ($c*) and any of ($d*)
 }
 """,
+    # -- PE behavioral & API integrity clusters (Batch 1) -------------------
+    r"""
+rule PE_TLS_Callback_Memory_Alloc {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Trojan.PE.TLSCallback"
+        rationale = "Detects PE binaries combining TLS callback artifacts with executable memory allocation APIs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $t1 = ".tls" ascii
+        $t2 = "TlsAlloc" ascii wide
+        $t3 = "TlsSetValue" ascii wide
+        $m1 = "VirtualAlloc" ascii wide
+        $m2 = "VirtualProtect" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and any of ($t*) and all of ($m*)
+}
+""",
+    r"""
+rule PE_Section_Packer_Markers_Extended {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Packer.PE.AnomalousSection"
+        rationale = "Detects uncommon commercial/malicious packer section markers paired with dynamic API resolution"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $s1 = ".enigma" ascii
+        $s2 = ".petite" ascii
+        $s3 = ".yP" ascii fullword
+        $s4 = ".pec1" ascii
+        $s5 = ".nsp0" ascii
+        $s6 = "PECompact2" ascii
+        $a1 = "LoadLibraryA" ascii
+        $a2 = "GetProcAddress" ascii
+    condition:
+        uint16(0) == 0x5A4D and any of ($s*) and all of ($a*)
+}
+""",
+    r"""
+rule DotNet_InMemory_Stream_Loader {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Trojan.DotNet.MemoryLoader"
+        rationale = "Detects .NET compressed stream extraction chained to dynamic Assembly.Load invocation"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $a1 = "System.Reflection.Assembly" ascii wide
+        $a2 = "FromBase64String" ascii wide
+        $s1 = "GZipStream" ascii wide
+        $s2 = "DeflateStream" ascii wide
+        $s3 = "MemoryStream" ascii wide
+        $i1 = "InvokeMember" ascii wide
+    condition:
+        $a1 and $a2 and ($s1 or $s2) and $s3 and $i1
+}
+""",
+    r"""
+rule PE_Dynamic_Resolver_Memory_Chain {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Loader.DynamicImport"
+        rationale = "Detects binaries resolving runtime imports alongside RWX virtual memory transition APIs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r1 = "LoadLibraryA" ascii
+        $r2 = "GetProcAddress" ascii
+        $m1 = "VirtualAllocEx" ascii
+        $m2 = "WriteProcessMemory" ascii
+        $m3 = "VirtualProtectEx" ascii
+    condition:
+        uint16(0) == 0x5A4D and $r1 and $r2 and 2 of ($m*)
+}
+""",
+    r"""
+rule PE_Resource_Payload_Execution {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Dropper.ResourceSection"
+        rationale = "Detects PE resource extraction API chains terminating in thread execution or file drop"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r1 = "FindResource" ascii wide
+        $r2 = "LoadResource" ascii wide
+        $r3 = "LockResource" ascii wide
+        $r4 = "SizeofResource" ascii wide
+        $x1 = "VirtualAlloc" ascii wide
+        $x2 = "CreateThread" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and 3 of ($r*) and all of ($x*)
+}
+""",
+    r"""
+rule PE_Service_Installer_API_Cluster {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.ServiceAPI"
+        rationale = "Detects native Windows service creation and configuration modification API clusters"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $s1 = "OpenSCManager" ascii wide
+        $s2 = "CreateService" ascii wide
+        $s3 = "StartService" ascii wide
+        $s4 = "ChangeServiceConfig" ascii wide
+        $s5 = "SERVICE_KERNEL_DRIVER" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and 3 of ($s1, $s2, $s3, $s4) and $s5
+}
+""",
+    r"""
+rule COM_Hijack_Registry_Artifacts {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.COMHijack"
+        rationale = "Detects InprocServer32 or TreatAs COM hijacking registry manipulation patterns"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $c1 = "InprocServer32" nocase
+        $c2 = "TreatAs" nocase
+        $c3 = "LocalServer32" nocase
+        $k1 = "Software\\Classes\\CLSID\\" nocase
+        $w1 = "RegSetValueEx" ascii wide
+        $w2 = "reg add" nocase
+    condition:
+        $k1 and any of ($c*) and ($w1 or $w2)
+}
+""",
+    r"""
+rule Token_Privilege_Impersonation_Chain {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "PrivilegeEscalation.TokenAbuse"
+        rationale = "Detects SeDebugPrivilege enabling paired with token duplication and impersonation APIs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p1 = "SeDebugPrivilege" ascii wide
+        $p2 = "SeImpersonatePrivilege" ascii wide
+        $a1 = "AdjustTokenPrivileges" ascii wide
+        $a2 = "OpenProcessToken" ascii wide
+        $a3 = "DuplicateTokenEx" ascii wide
+        $a4 = "CreateProcessWithTokenW" ascii wide
+    condition:
+        ($p1 or $p2) and 3 of ($a*)
+}
+""",
+    r"""
+rule Credential_LSASS_Dump_Artifacts {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.LSASSDump"
+        rationale = "Detects MiniDumpWriteDump and comsvcs/procdump patterns targeting lsass.exe"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $l1 = "lsass.exe" nocase
+        $l2 = "comsvcs.dll" nocase
+        $l3 = "MiniDumpWriteDump" ascii wide
+        $l4 = "MiniDump" nocase
+        $l5 = "SeDebugPrivilege" ascii wide
+    condition:
+        $l1 and (($l2 and $l4) or ($l3 and $l5))
+}
+""",
+    r"""
+rule Credential_SAM_Hive_Backup_Command {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.SAMHive"
+        rationale = "Detects registry export commands targeting SAM, SECURITY, and SYSTEM credential hives"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $r1 = "reg save" nocase
+        $r2 = "reg.exe save" nocase
+        $h1 = "hklm\\sam" nocase
+        $h2 = "hklm\\system" nocase
+        $h3 = "hklm\\security" nocase
+    condition:
+        ($r1 or $r2) and 2 of ($h*)
+}
+""",
+    r"""
+rule Credential_NTDS_IFM_Extraction {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.NTDS"
+        rationale = "Detects ntdsutil IFM or ntds.dit domain database exfiltration commands"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $n1 = "ntdsutil" nocase
+        $n2 = "activate instance ntds" nocase
+        $n3 = "create full" nocase
+        $n4 = "ntds.dit" nocase
+        $n5 = "vssadmin" nocase
+    condition:
+        ($n1 and $n2 and $n3) or ($n4 and $n5)
+}
+""",
+    r"""
+rule Credential_Vault_DPAPI_Access {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.VaultDPAPI"
+        rationale = "Detects Windows Vault and Credential Manager enumeration paired with DPAPI decryption"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $c1 = "CredEnumerate" ascii wide
+        $c2 = "CryptUnprotectData" ascii wide
+        $c3 = "vaultcli.dll" nocase
+        $c4 = "VaultOpenVault" ascii wide
+        $c5 = "VaultEnumerateItems" ascii wide
+    condition:
+        3 of them
+}
+""",
+    r"""
+rule Spyware_Screen_Capture_Cluster {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Spyware.ScreenCapture"
+        rationale = "Detects covert GDI screen-capture API sequences combined with HTTP or socket upload markers"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $g1 = "CreateCompatibleBitmap" ascii wide
+        $g2 = "GetDIBits" ascii wide
+        $g3 = "BitBlt" ascii wide
+        $n1 = "WinHttpSendRequest" ascii wide
+        $n2 = "HttpSendRequest" ascii wide
+        $n3 = "send" ascii fullword
+    condition:
+        uint16(0) == 0x5A4D and all of ($g*) and any of ($n*)
+}
+""",
+    r"""
+rule Spyware_Audio_Capture_APIs {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Spyware.AudioSurveillance"
+        rationale = "Detects Windows waveform microphone capture API chains paired with network transport"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $w1 = "waveInOpen" ascii wide
+        $w2 = "waveInStart" ascii wide
+        $w3 = "waveInPrepareHeader" ascii wide
+        $w4 = "waveInAddBuffer" ascii wide
+        $n1 = "WSAStartup" ascii wide
+        $n2 = "WinHttpConnect" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and 3 of ($w*) and any of ($n*)
+}
+""",
+    r"""
+rule NamedPipe_Impersonation_Privilege_Pattern {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "PrivilegeEscalation.NamedPipe"
+        rationale = "Detects named-pipe server creation combined with client token impersonation APIs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p1 = "CreateNamedPipe" ascii wide
+        $p2 = "ConnectNamedPipe" ascii wide
+        $p3 = "ImpersonateNamedPipeClient" ascii wide
+        $p4 = "SetThreadToken" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and all of them
+}
+""",
+    r"""
+rule CrossPlatform_Go_Reverse_Exec_Combo {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Backdoor.Golang.Implant"
+        rationale = "Detects Go binaries combining net/http or raw TCP dialing with interactive shell execution"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $g1 = "Go build ID:" ascii
+        $g2 = "os/exec.(*Cmd)" ascii
+        $s1 = "/bin/sh" ascii
+        $s2 = "cmd.exe" nocase
+        $r1 = "net.(*Dialer).DialContext" ascii
+    condition:
+        $g1 and $g2 and $r1 and ($s1 or $s2)
+}
+""",
+    r"""
+rule CrossPlatform_Rust_Stager_Combo {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Dropper.Rust.Stager"
+        rationale = "Detects Rust binaries pairing panic runtime markers with hidden child process execution and temp staging"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r1 = "rust_panic" ascii
+        $r2 = "CREATE_NO_WINDOW" ascii
+        $c1 = "powershell" nocase
+        $c2 = "cmd.exe" nocase
+        $d1 = "VirtualAlloc" ascii
+    condition:
+        $r1 and $r2 and $d1 and ($c1 or $c2)
+}
+""",
+    r"""
+rule Delphi_WinInet_Dropper_Pattern {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDownloader.Delphi"
+        rationale = "Detects classic Delphi WinInet downloaders calling URLDownloadToFile and ShellExecute"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $d1 = "Embarcadero" ascii
+        $d2 = "Borland\\Delphi" ascii
+        $a1 = "URLDownloadToFile" ascii wide
+        $a2 = "ShellExecute" ascii wide
+        $a3 = "InternetOpenUrl" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and ($d1 or $d2) and $a1 and ($a2 or $a3)
+}
+""",
+    r"""
+rule AutoIt_Dropper_Artifacts {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDropper.AutoIt"
+        rationale = "Detects AutoIt compiled payloads staging executables in Temp or AppData directories"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $au1 = "AU3!EA06" ascii
+        $au2 = "AutoIt v3" ascii wide
+        $s1 = "@TempDir" nocase
+        $s2 = "@AppDataDir" nocase
+        $x1 = "ShellExecute" nocase
+        $x2 = "RunWait" nocase
+    condition:
+        ($au1 or $au2) and ($s1 or $s2) and ($x1 or $x2)
+}
+""",
+    r"""
+rule NSIS_Installer_Abuse_TempExec {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Dropper.NSIS.Abuse"
+        rationale = "Detects Nullsoft installer packages executing hidden scripting interpreters"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $n1 = "NullsoftInst" ascii
+        $n2 = "NSIS Error" ascii
+        $s1 = "powershell" nocase
+        $s2 = "mshta" nocase
+        $s3 = "wscript" nocase
+        $t1 = "-ExecutionPolicy Bypass" nocase
+    condition:
+        ($n1 or $n2) and any of ($s*) and $t1
+}
+""",
+    r"""
+rule MSI_CustomAction_Inline_Script {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDropper.MSI"
+        rationale = "Detects Windows Installer packages invoking script interpreters inside CustomAction records"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $m1 = "CustomAction" ascii wide
+        $m2 = "Windows Installer" ascii wide
+        $s1 = "WScript.Shell" nocase
+        $s2 = "mshta.exe" nocase
+        $s3 = "-EncodedCommand" nocase
+    condition:
+        $m1 and $m2 and any of ($s*)
+}
+""",
+    r"""
+rule LNK_Weaponized_Command_Launcher {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDropper.LNK"
+        rationale = "Detects Windows shortcut (.lnk) headers carrying scripted download or encoded PowerShell arguments"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $hdr = { 4C 00 00 00 01 14 02 00 }
+        $s1 = "powershell" nocase ascii wide
+        $s2 = "mshta" nocase ascii wide
+        $s3 = "cmd.exe" nocase ascii wide
+        $c1 = "DownloadString" nocase ascii wide
+        $c2 = "-EncodedCommand" nocase ascii wide
+        $c3 = "http://" nocase ascii wide
+        $c4 = "https://" nocase ascii wide
+    condition:
+        $hdr at 0 and any of ($s*) and any of ($c*)
+}
+""",
+    r"""
+rule Container_ISO_VHD_Script_Lure {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDropper.ContainerImage"
+        rationale = "Detects optical disc or VHD disk images carrying hidden script or LNK downloaders"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $iso = "CD001" ascii
+        $vhd = "conectix" ascii
+        $p1 = "WScript.Shell" nocase
+        $p2 = "DownloadString" nocase
+        $p3 = "-EncodedCommand" nocase
+        $p4 = "mshta " nocase
+    condition:
+        ($iso or $vhd) and any of ($p*)
+}
+""",
+    r"""
+rule HTML_Smuggling_Blob_Stager {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Phish.HTMLSmuggling"
+        rationale = "Detects HTML smuggling scripts assembling base64 binary blobs for forced browser download"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $b1 = "atob(" nocase
+        $b2 = "Uint8Array" nocase
+        $b3 = "new Blob(" nocase
+        $b4 = "createObjectURL" nocase
+        $d1 = "msSaveOrOpenBlob" nocase
+        $d2 = ".download" nocase
+    condition:
+        $b1 and $b2 and $b3 and ($b4 or $d1) and ($d1 or $d2)
+}
+""",
+    r"""
+rule SVG_Inline_Script_Redirect_Smuggle {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Phish.SVGSmuggling"
+        rationale = "Detects SVG documents embedding script decoders or suspicious archive/ISO payload references"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $s1 = "<svg" nocase
+        $s2 = "<script" nocase
+        $d1 = "atob(" nocase
+        $d2 = "fromCharCode" nocase
+        $p1 = "Uint8Array" nocase
+        $p2 = "createObjectURL" nocase
+    condition:
+        $s1 and $s2 and ($d1 or $d2) and ($p1 or $p2)
+}
+""",
+    r"""
+rule OneNote_Embedded_Script_Attachment {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDropper.OneNote"
+        rationale = "Detects OneNote binary packages containing embedded script hosts or batch execution lures"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $hdr = { E4 52 5C 7B 8C D8 A7 4D AE B1 53 78 D0 29 96 D3 }
+        $s1 = "WScript.Shell" nocase
+        $s2 = "powershell" nocase
+        $s3 = "mshta" nocase
+        $s4 = "Invoke-Expression" nocase
+    condition:
+        $hdr at 0 and 2 of ($s*)
+}
+""",
+    r"""
+rule PDF_OpenAction_EmbeddedFile_Trigger {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Exploit.PDF.Dropper"
+        rationale = "Detects PDF files combining automatic OpenAction triggers with embedded files and JS/Launch actions"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p = "%PDF-"
+        $o = "/OpenAction"
+        $e = "/EmbeddedFile"
+        $l1 = "/Launch"
+        $l2 = "/JavaScript"
+    condition:
+        $p at 0 and $o and $e and ($l1 or $l2)
+}
+""",
+    r"""
+rule PDF_Launch_Command_Interpreter {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Exploit.PDF.Launch"
+        rationale = "Detects PDF /Launch actions referencing OS command interpreters"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $p = "%PDF-"
+        $l = "/Launch"
+        $o1 = "/Win"
+        $o2 = "/Unix"
+        $c1 = "cmd.exe" nocase
+        $c2 = "powershell" nocase
+        $c3 = "/bin/sh" nocase
+    condition:
+        $p at 0 and $l and ($o1 or $o2) and any of ($c*)
+}
+""",
+    r"""
+rule RTF_OLE_Equation_Editor_Exploit {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Exploit.Office.RTF"
+        rationale = "Detects RTF files carrying embedded OLE object payloads targeting Equation Editor or Package objects"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r = "{\\rtf" nocase
+        $o = "\\objdata" nocase
+        $e1 = "Equation.3" nocase
+        $e2 = "4571756174696f6e" nocase
+        $e3 = "5061636b616765" nocase
+    condition:
+        $r at 0 and $o and any of ($e*)
+}
+""",
+    r"""
+rule Office_Remote_Template_Injection {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDownloader.OfficeTemplate"
+        rationale = "Detects OOXML relationship XML pointing attachedTemplate targets to external HTTP resources"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $t1 = "attachedTemplate" nocase
+        $t2 = "TargetMode=\"External\"" nocase
+        $u1 = "http://" nocase
+        $u2 = "https://" nocase
+    condition:
+        $t1 and $t2 and ($u1 or $u2)
+}
+""",
+    r"""
+rule Excel_XLL_Addin_Loader {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDropper.XLL"
+        rationale = "Detects native Excel add-in PE files exporting xlAutoOpen paired with downloader or injection APIs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $x = "xlAutoOpen" ascii
+        $d1 = "URLDownloadToFile" ascii wide
+        $d2 = "WinHttpSendRequest" ascii wide
+        $e1 = "VirtualAlloc" ascii wide
+        $e2 = "CreateThread" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and $x and (($d1 or $d2) or ($e1 and $e2))
+}
+""",
+    r"""
+rule Windows_SCF_SearchConnector_NTLM_Harvest {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.NTLMLeak"
+        rationale = "Detects weaponized SCF or searchConnector-ms files pointing to remote UNC SMB shares"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $s1 = "IconFile=\\\\" nocase
+        $s2 = "[Shell]" nocase
+        $x1 = "<searchConnectorDescription" nocase
+        $x2 = "<url>file://\\\\" nocase
+    condition:
+        ($s1 and $s2) or ($x1 and $x2)
+}
+""",
+    r"""
+rule Remote_Execution_WinRM_ScriptBlock {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "LateralMovement.WinRM"
+        rationale = "Detects Invoke-Command or WinRM remote script execution chained to encoded commands"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r1 = "Invoke-Command" nocase
+        $r2 = "-ComputerName" nocase
+        $r3 = "-ScriptBlock" nocase
+        $e1 = "FromBase64String" nocase
+        $e2 = "DownloadString" nocase
+    condition:
+        $r1 and $r2 and $r3 and ($e1 or $e2)
+}
+""",
+    r"""
+rule Bitsadmin_Job_Execution_Chain {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "LivingOffTheLand.Bitsadmin"
+        rationale = "Detects bitsadmin transfer job creation with SetNotifyCmdLine persistence abuse"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $b1 = "bitsadmin" nocase
+        $b2 = "/SetNotifyCmdLine" nocase
+        $b3 = "/create" nocase
+        $b4 = "/addfile" nocase
+    condition:
+        $b1 and $b2 and ($b3 or $b4)
+}
+""",
+    r"""
+rule Unix_Curl_Wget_Pipe_Interpreter {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Dropper.Unix.PipeExec"
+        rationale = "Detects shell pipelines fetching remote scripts and immediately executing them via sh, bash, or python"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $d1 = "curl " nocase
+        $d2 = "wget " nocase
+        $p1 = "| sh" nocase
+        $p2 = "| bash" nocase
+        $p3 = "| /bin/sh" nocase
+        $p4 = "| python" nocase
+    condition:
+        ($d1 or $d2) and any of ($p*)
+}
+""",
+    r"""
+rule Certutil_Base64_Decode_Dropper {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "LivingOffTheLand.Certutil"
+        rationale = "Detects certutil decoding obfuscated payloads into executable or script artifacts"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $c1 = "certutil" nocase
+        $c2 = "-decode" nocase
+        $t1 = ".exe" nocase
+        $t2 = ".dll" nocase
+        $t3 = ".ps1" nocase
+        $t4 = ".bat" nocase
+    condition:
+        $c1 and $c2 and any of ($t*)
+}
+""",
+    r"""
+rule Esentutl_Credential_Database_Copy {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.Esentutl"
+        rationale = "Detects esentutl volume shadow copy copying of protected Active Directory or WebCache databases"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $e1 = "esentutl" nocase
+        $t1 = "ntds.dit" nocase
+        $t2 = "GlobalRoot\\Device\\HarddiskVolumeShadowCopy" nocase
+        $t3 = "WebCacheV01.dat" nocase
+    condition:
+        $e1 and any of ($t*)
+}
+""",
+    r"""
+rule Regsvr32_Squiblydoo_Scriptlet {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "LivingOffTheLand.Regsvr32"
+        rationale = "Detects regsvr32 Squiblydoo AppLocker bypass executing remote COM scriptlets via scrobj.dll"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $r1 = "regsvr32" nocase
+        $s1 = "scrobj.dll" nocase
+        $u1 = "/i:http" nocase
+    condition:
+        $r1 and ($s1 or $u1)
+}
+""",
+    r"""
+rule Rundll32_Advpack_INF_Execution {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "LivingOffTheLand.Rundll32INF"
+        rationale = "Detects rundll32 invoking advpack/ieadvpack LaunchINFSection scriptlet execution"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $r1 = "rundll32" nocase
+        $d1 = "advpack.dll" nocase
+        $d2 = "ieadvpack.dll" nocase
+        $f1 = "LaunchINFSection" nocase
+    condition:
+        $r1 and ($d1 or $d2) and $f1
+}
+""",
+    r"""
+rule WMIC_Remote_XSL_Script_Exec {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "LivingOffTheLand.WMICXSL"
+        rationale = "Detects wmic process/os invocations pulling remote XSL stylesheets for script execution"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $w1 = "wmic" nocase
+        $f1 = "/format:" nocase
+        $u1 = "http://" nocase
+        $u2 = "https://" nocase
+        $x1 = ".xsl" nocase
+    condition:
+        $w1 and $f1 and ($u1 or $u2) and $x1
+}
+""",
+    r"""
+rule MSIExec_Remote_URL_Installer {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "LivingOffTheLand.MsiexecRemote"
+        rationale = "Detects silent msiexec execution loading packages directly from remote HTTP/HTTPS URLs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $m1 = "msiexec" nocase
+        $q1 = "/quiet" nocase
+        $q2 = "/passive" nocase
+        $q3 = "/qn " nocase
+        $u1 = "http://" nocase
+        $u2 = "https://" nocase
+    condition:
+        $m1 and ($q1 or $q2 or $q3) and ($u1 or $u2)
+}
+""",
+    r"""
+rule Forfiles_Indirect_Process_Launch {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "DefenseEvasion.ForfilesExec"
+        rationale = "Detects forfiles indirect child execution paired with PowerShell or encoded commands"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $f1 = "forfiles" nocase
+        $f2 = "/c \"cmd" nocase
+        $p1 = "powershell" nocase
+        $p2 = "mshta" nocase
+        $p3 = "-enc" nocase
+    condition:
+        $f1 and $f2 and any of ($p*)
+}
+""",
+    # -- Linux / macOS / Cloud & Supply-Chain Integrity (Batch 2) -----------
+    r"""
+rule Linux_LD_Preload_Hijack_Artifact {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.LinuxLDPreload"
+        rationale = "Detects LD_PRELOAD or /etc/ld.so.preload persistence combined with dlsym API hooking"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $l1 = "ld.so.preload" nocase
+        $l2 = "LD_PRELOAD" ascii
+        $d1 = "dlsym" ascii
+        $d2 = "RTLD_NEXT" ascii
+        $h1 = "__libc_start_main" ascii
+        $h2 = "readdir" ascii
+    condition:
+        ($l1 or $l2) and $d1 and ($d2 or $h1 or $h2)
+}
+""",
+    r"""
+rule Linux_Systemd_Service_Dropper {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.SystemdService"
+        rationale = "Detects droppers writing malicious systemd unit files referencing temporary staging paths"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $s1 = "/etc/systemd/system/" nocase
+        $s2 = "ExecStart=" nocase
+        $s3 = "systemctl enable" nocase
+        $t1 = "/tmp/" nocase
+        $t2 = "/dev/shm/" nocase
+        $t3 = "/var/tmp/" nocase
+    condition:
+        ($s1 or $s3) and $s2 and any of ($t*)
+}
+""",
+    r"""
+rule Linux_SSH_Authorized_Keys_Backdoor {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.SSHBackdoor"
+        rationale = "Detects scripts appending unauthorized ssh-rsa or ssh-ed25519 keys into authorized_keys"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $k1 = "authorized_keys" nocase
+        $k2 = "ssh-rsa " ascii
+        $k3 = "ssh-ed25519 " ascii
+        $c1 = "chmod 600" nocase
+        $c2 = "mkdir -p ~/.ssh" nocase
+        $c3 = "/root/.ssh" nocase
+    condition:
+        $k1 and ($k2 or $k3) and any of ($c*)
+}
+""",
+    r"""
+rule Linux_eBPF_Filter_Hide_Artifacts {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Rootkit.Linux.eBPF"
+        rationale = "Detects ELF binaries combining eBPF syscall/kprobe attachment markers with socket filtering"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $e1 = "bpf_probe_read" ascii
+        $e2 = "bpf_override_return" ascii
+        $e3 = "kprobe/" ascii
+        $e4 = "tracepoint/syscalls" ascii
+        $s1 = "bpf_prog_load" ascii
+    condition:
+        uint16(0) == 0x457f and 2 of ($e*) and $s1
+}
+""",
+    r"""
+rule Linux_Memfd_Create_Fileless_Exec {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Loader.Linux.Memfd"
+        rationale = "Detects Linux ELF or script loaders allocating anonymous memory descriptors via memfd_create and execveat"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $m1 = "memfd_create" ascii
+        $m2 = "/proc/self/fd/" ascii
+        $e1 = "fexecve" ascii
+        $e2 = "execveat" ascii
+        $p1 = "MFD_CLOEXEC" ascii
+    condition:
+        ($m1 or $m2) and ($e1 or $e2) and ($p1 or uint16(0) == 0x457f)
+}
+""",
+    r"""
+rule Container_Escape_Cgroup_ReleaseAgent {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "PrivilegeEscalation.ContainerEscape"
+        rationale = "Detects cgroup release_agent / notify_on_release container breakout primitives"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $c1 = "release_agent" ascii
+        $c2 = "notify_on_release" ascii
+        $c3 = "cgroup" ascii
+        $m1 = "mount -t cgroup" nocase
+        $m2 = "/proc/1/root" ascii
+    condition:
+        $c1 and $c2 and $c3 and ($m1 or $m2)
+}
+""",
+    r"""
+rule Kubernetes_ServiceAccount_Token_Harvest {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.KubernetesToken"
+        rationale = "Detects scripts reading Kubernetes serviceaccount tokens combined with pod/secret API queries"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $k1 = "/var/run/secrets/kubernetes.io/serviceaccount/token" ascii
+        $k2 = "KUBERNETES_SERVICE_HOST" ascii
+        $a1 = "/api/v1/secrets" ascii
+        $a2 = "/api/v1/namespaces" ascii
+        $c1 = "Authorization: Bearer" nocase
+    condition:
+        ($k1 or $k2) and ($a1 or $a2) and $c1
+}
+""",
+    r"""
+rule Cloud_IMDS_Metadata_Credential_Theft {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.CloudMetadata"
+        rationale = "Detects direct queries to cloud instance metadata IAM security-credentials endpoints"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $m1 = "169.254.169.254" ascii
+        $e1 = "iam/security-credentials" ascii
+        $e2 = "computeMetadata/v1" ascii
+        $e3 = "identity/oauth2/token" ascii
+    condition:
+        $m1 and any of ($e*)
+}
+""",
+    r"""
+rule MacOS_LaunchAgent_Plist_Persistence {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.macOSLaunchAgent"
+        rationale = "Detects droppers installing RunAtLoad LaunchAgents or LaunchDaemons via launchctl"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $l1 = "LaunchAgents" nocase
+        $l2 = "LaunchDaemons" nocase
+        $k1 = "RunAtLoad" nocase
+        $k2 = "ProgramArguments" nocase
+        $c1 = "launchctl load" nocase
+        $c2 = "launchctl bootstrap" nocase
+    condition:
+        ($l1 or $l2) and ($k1 or $k2) and ($c1 or $c2)
+}
+""",
+    r"""
+rule MacOS_Keychain_Dump_Utility {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.macOSKeychain"
+        rationale = "Detects security command abuse dumping macOS login Keychain secrets"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $s1 = "dump-keychain" nocase
+        $s2 = "find-generic-password" nocase
+        $s3 = "find-internet-password" nocase
+        $k1 = "login.keychain" nocase
+        $k2 = "/usr/bin/security" nocase
+    condition:
+        ($s1 and $k1) or ($k2 and ($s2 or $s3))
+}
+""",
+    r"""
+rule SupplyChain_NPM_Preinstall_Exfil {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Trojan.SupplyChain.NPM"
+        rationale = "Detects package lifecycle scripts reading sensitive environment tokens and exfiltrating over HTTP"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p1 = "process.env" ascii
+        $e1 = "NPM_TOKEN" ascii
+        $e2 = "GITHUB_TOKEN" ascii
+        $e3 = "AWS_SECRET_ACCESS_KEY" ascii
+        $n1 = "https.request(" ascii
+        $n2 = "child_process" ascii
+    condition:
+        $p1 and any of ($e*) and $n1 and $n2
+}
+""",
+    r"""
+rule SupplyChain_Python_Setup_Exfil {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Trojan.SupplyChain.PyPI"
+        rationale = "Detects malicious setup/install hooks decoding staged payloads or harvesting home directory keys"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $s1 = "setuptools" ascii
+        $s2 = "install.run(" ascii
+        $d1 = "base64.b64decode" ascii
+        $d2 = "exec(" ascii
+        $t1 = "urllib.request" ascii
+        $t2 = "os.environ" ascii
+    condition:
+        ($s1 and $s2) and $d1 and $d2 and ($t1 or $t2)
+}
+""",
+    r"""
+rule Kerberos_Ticket_Abuse_Cluster {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.Kerberos"
+        rationale = "Detects Kerberoasting, AS-REP roasting, or Golden Ticket manipulation command markers"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $k1 = "kerberos::golden" nocase
+        $k2 = "kerberos::ptt" nocase
+        $k3 = "lsadump::dcsync" nocase
+        $r1 = "RequestSecurityToken" ascii
+        $r2 = "Invoke-Kerberoast" nocase
+    condition:
+        any of ($k*) or ($r1 and $r2)
+}
+""",
+    r"""
+rule Mimikatz_Sekurlsa_Artifacts {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "HackTool.CredentialDumper"
+        rationale = "Detects module command strings unique to credential-dumping toolkits"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $m1 = "sekurlsa::logonpasswords" nocase
+        $m2 = "sekurlsa::wdigest" nocase
+        $m3 = "lsadump::sam" nocase
+        $m4 = "privilege::debug" nocase
+        $m5 = "gentilkiwi" nocase
+    condition:
+        any of them
+}
+""",
+    r"""
+rule Network_Reverse_SOCKS_Proxy_Artifacts {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Proxyware.ReverseSocks"
+        rationale = "Detects embedded SOCKS5/Chisel/Ligolo reverse-tunneling flags inside standalone binaries"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p1 = "socks5" nocase
+        $p2 = "R:socks" nocase
+        $p3 = "--reverse" nocase
+        $p4 = "chisel" nocase fullword
+        $p5 = "ligolo" nocase
+        $n1 = "net.Dial" ascii
+    condition:
+        ($p2 and $p3) or (($p4 or $p5) and ($p1 or $n1))
+}
+""",
+    r"""
+rule Firewall_Rule_Disable_Tampering {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "DefenseEvasion.FirewallTamper"
+        rationale = "Detects scripts disabling host firewall profiles or adding permissive inbound C2 rules"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $f1 = "netsh advfirewall set allprofiles state off" nocase
+        $f2 = "Set-NetFirewallProfile" nocase
+        $f3 = "-Enabled False" nocase
+        $f4 = "ufw disable" nocase
+        $f5 = "iptables -F" nocase
+    condition:
+        $f1 or ($f2 and $f3) or $f4 or $f5
+}
+""",
+    r"""
+rule Windows_Recovery_Boot_Sabotage {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Impact.BootSabotage"
+        rationale = "Detects bcdedit and wbadmin commands inhibiting Windows recovery and system state backups"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $b1 = "bcdedit" nocase
+        $b2 = "recoveryenabled no" nocase
+        $b3 = "bootstatuspolicy ignoreallfailures" nocase
+        $w1 = "wbadmin delete systemstatebackup" nocase
+        $w2 = "wbadmin delete catalog" nocase
+    condition:
+        ($b1 and ($b2 or $b3)) or $w1 or $w2
+}
+""",
+    r"""
+rule Browser_Session_Cookie_Stealer_Paths {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Infostealer.SessionCookies"
+        rationale = "Detects scripts reading Chromium Local State encryption keys paired with Login Data or Cookies SQLite files"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $l1 = "Local State" ascii wide
+        $l2 = "os_crypt" ascii wide
+        $l3 = "encrypted_key" ascii wide
+        $d1 = "Login Data" ascii wide
+        $d2 = "Network\\Cookies" ascii wide
+    condition:
+        $l1 and $l2 and $l3 and ($d1 or $d2)
+}
+""",
+    r"""
+rule Rclone_Mega_Exfiltration_Combo {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Exfiltration.CloudSync"
+        rationale = "Detects double-extortion exfiltration invocations bundling rclone or mega-cmd with silent flags"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r1 = "rclone" nocase
+        $r2 = "megacmd" nocase
+        $f1 = "--transfers" nocase
+        $f2 = "--no-check-certificate" nocase
+        $f3 = "copy " nocase
+        $t1 = "mega:" nocase
+    condition:
+        ($r1 and $f1 and ($f2 or $f3 or $t1)) or ($r2 and $f3)
+}
+""",
+    r"""
+rule Linux_Rootkit_Proc_Hide_Strings {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Rootkit.Linux.ProcHide"
+        rationale = "Detects Linux userland or LKM rootkit hooks hiding PIDs via /proc/net/tcp and getdents64"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p1 = "/proc/net/tcp" ascii
+        $p2 = "getdents64" ascii
+        $p3 = "getdents" ascii
+        $s1 = "sys_call_table" ascii
+        $s2 = "hide_pid" ascii
+    condition:
+        uint16(0) == 0x457f and $p1 and ($p2 or $p3) and ($s1 or $s2)
+}
+""",
+    r"""
+rule Webshell_JSP_Runtime_Exec {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Backdoor.Webshell.JSP"
+        rationale = "Detects JSP webshells executing request parameters via Runtime.getRuntime().exec or ProcessBuilder"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $r1 = "Runtime.getRuntime().exec(" nocase
+        $r2 = "new ProcessBuilder(" nocase
+        $q1 = "request.getParameter(" nocase
+        $q2 = "request.getHeader(" nocase
+    condition:
+        ($r1 or $r2) and ($q1 or $q2)
+}
+""",
+    r"""
+rule Webshell_PHP_CreateFunction_Obfuscated {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Backdoor.Webshell.PHP"
+        rationale = "Detects obfuscated PHP webshells chaining base64/gzinflate/str_rot13 into dynamic execution"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $p = "<?php" nocase
+        $d1 = "gzinflate(" nocase
+        $d2 = "base64_decode(" nocase
+        $d3 = "str_rot13(" nocase
+        $e1 = "eval(" nocase
+        $e2 = "preg_replace(" nocase
+        $e3 = "create_function(" nocase
+    condition:
+        $p and 2 of ($d*) and any of ($e*)
+}
+""",
+    r"""
+rule PowerShell_WMIC_Shadow_Persistence_Chain {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "DefenseEvasion.PowerShellWMI"
+        rationale = "Detects PowerShell Get-CimInstance / Get-WmiObject chained to anti-forensics deletion"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $w1 = "Get-WmiObject" nocase
+        $w2 = "Get-CimInstance" nocase
+        $c1 = "Win32_ShadowCopy" nocase
+        $a1 = ".Delete()" nocase
+        $a2 = "Remove-CimInstance" nocase
+    condition:
+        ($w1 or $w2) and $c1 and ($a1 or $a2)
+}
+""",
+    r"""
+rule PowerShell_ClipBoard_Monitor_Script {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Spyware.PowerShellClipboard"
+        rationale = "Detects PowerShell polling loops harvesting Get-Clipboard contents and posting over WebClient"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $c1 = "Get-Clipboard" nocase
+        $c2 = "[Windows.Forms.Clipboard]::GetText" nocase
+        $n1 = "UploadString" nocase
+        $n2 = "Invoke-RestMethod" nocase
+        $l1 = "while ($true)" nocase
+    condition:
+        ($c1 or $c2) and ($n1 or $n2) and $l1
+}
+""",
+    r"""
+rule PowerShell_LSASS_Comsvcs_Dump {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "CredentialAccess.PowerShellComsvcs"
+        rationale = "Detects rundll32 comsvcs MiniDump invocations wrapped in script cradles"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $r1 = "rundll32" nocase
+        $c1 = "comsvcs" nocase
+        $m1 = "MiniDump" nocase
+        $l1 = "lsass" nocase
+    condition:
+        $r1 and $c1 and $m1 and $l1
+}
+""",
+    r"""
+rule PowerShell_Firewall_Defender_Combo_Disable {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "DefenseEvasion.SecuritySuiteDisable"
+        rationale = "Detects multi-control tampering disabling Defender monitoring and adding SystemDrive exclusions"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $d1 = "DisableBehaviorMonitoring" nocase
+        $d2 = "DisableIOAVProtection" nocase
+        $d3 = "DisableScriptScanning" nocase
+        $d4 = "DisableBlockAtFirstSeen" nocase
+        $p1 = "Set-MpPreference" nocase
+    condition:
+        $p1 and 2 of ($d*)
+}
+""",
+    r"""
+rule Registry_Accessibility_Backdoor_Hijack {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.AccessibilityBinary"
+        rationale = "Detects sethc/utilman/osk debugger hijack commands granting pre-auth SYSTEM shells"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $k = "Image File Execution Options" nocase
+        $t1 = "sethc.exe" nocase
+        $t2 = "utilman.exe" nocase
+        $t3 = "narrator.exe" nocase
+        $t4 = "magnify.exe" nocase
+        $d = "cmd.exe" nocase
+    condition:
+        $k and any of ($t*) and $d
+}
+""",
+    r"""
+rule Registry_Winlogon_Helper_Hijack {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.WinlogonHijack"
+        rationale = "Detects reg add or script modifications appending binaries to Winlogon Userinit or Shell"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $w = "Winlogon" nocase
+        $u1 = "Userinit" nocase
+        $u2 = "userinit.exe," nocase
+        $r1 = "reg add" nocase
+        $r2 = "Set-ItemProperty" nocase
+    condition:
+        $w and $u1 and $u2 and ($r1 or $r2)
+}
+""",
+    r"""
+rule Registry_AppInit_DLL_Persistence {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.AppInitDLLs"
+        rationale = "Detects LoadAppInit_DLLs and AppInit_DLLs injection persistence modifications"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $a1 = "AppInit_DLLs" nocase
+        $a2 = "LoadAppInit_DLLs" nocase
+        $r1 = "reg add" nocase
+        $r2 = "Set-ItemProperty" nocase
+        $d = ".dll" nocase
+    condition:
+        ($a1 and $a2) and ($r1 or $r2) and $d
+}
+""",
+    r"""
+rule Registry_PrintMonitor_PortMonitor_Persistence {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.PrintMonitor"
+        rationale = "Detects Print Monitors registry persistence registering arbitrary System32 DLL drivers"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $k = "CurrentControlSet\\Control\\Print\\Monitors" nocase
+        $d = "Driver" nocase
+        $r1 = "reg add" nocase
+        $r2 = "AddMonitor" ascii wide
+    condition:
+        $k and $d and ($r1 or $r2)
+}
+""",
+    r"""
+rule Ransom_Conti_LockBit_Mutex_Pattern {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Ransom.ThreadMutex"
+        rationale = "Detects ransomware restart-manager termination calls paired with shadow-copy inhibition"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r1 = "RmStartSession" ascii wide
+        $r2 = "RmRegisterResources" ascii wide
+        $r3 = "RmShutdown" ascii wide
+        $s1 = "CryptGenRandom" ascii wide
+        $s2 = "BCryptGenRandom" ascii wide
+    condition:
+        uint16(0) == 0x5A4D and 2 of ($r*) and ($s1 or $s2)
+}
+""",
+    r"""
+rule Malware_Suspicious_UserAgent_Downloader {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDownloader.HardcodedUA"
+        rationale = "Detects binaries embedding WinHTTP/WinINet download chains paired with raw IP C2 URLs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $w1 = "InternetOpen" ascii wide
+        $w2 = "HttpOpenRequest" ascii wide
+        $w3 = "InternetReadFile" ascii wide
+        $ip = /https?:\/\/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}[:\/]/
+    condition:
+        uint16(0) == 0x5A4D and all of ($w*) and $ip
+}
+""",
+    r"""
+rule Dropper_VBS_ADODB_Stream_SaveToFile {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDownloader.VBSStream"
+        rationale = "Detects VBScript or JScript ADODB.Stream binary drop-and-execute chains"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $a1 = "ADODB.Stream" nocase
+        $a2 = "SaveToFile" nocase
+        $h1 = "MSXML2.XMLHTTP" nocase
+        $h2 = "WinHttp.WinHttpRequest" nocase
+        $s1 = "WScript.Shell" nocase
+    condition:
+        $a1 and $a2 and ($h1 or $h2) and $s1
+}
+""",
+    r"""
+rule Dropper_Batch_Certutil_Execute_Chain {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDownloader.BatchCertutil"
+        rationale = "Detects batch droppers using certutil urlcache download followed by immediate payload execution"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $c1 = "certutil" nocase
+        $c2 = "-urlcache" nocase
+        $c3 = "-split" nocase
+        $u1 = "http://" nocase
+        $u2 = "https://" nocase
+        $x1 = "start " nocase
+    condition:
+        $c1 and $c2 and ($c3 or $x1) and ($u1 or $u2)
+}
+""",
+    r"""
+rule Dropper_CURL_Windows_Batch_Stager {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDownloader.BatchCurl"
+        rationale = "Detects Windows batch scripts silently downloading executables into ProgramData or Public folders"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $c1 = "curl.exe" nocase
+        $d1 = "%PROGRAMDATA%" nocase
+        $d2 = "%PUBLIC%" nocase
+        $d3 = "%TEMP%" nocase
+        $e1 = ".exe" nocase
+        $s1 = "--silent" nocase
+    condition:
+        $c1 and any of ($d*) and $e1 and ($s1 or / -s /)
+}
+""",
+    r"""
+rule Stealer_Browser_Discord_LevelDB_Pattern {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Infostealer.TokenHarvester"
+        rationale = "Detects scripts targeting Discord, Lightcord, or Vencord Local Storage leveldb directories"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p1 = "\\discord\\Local Storage\\leveldb" nocase
+        $p2 = "\\discordcanary\\Local Storage\\leveldb" nocase
+        $p3 = "\\discordptb\\Local Storage\\leveldb" nocase
+        $t1 = "dQw4w9WgXcQ:" ascii
+        $w1 = "discord.com/api/webhooks/" nocase
+    condition:
+        any of ($p*) and ($t1 or $w1)
+}
+""",
+    r"""
+rule Telegram_Bot_Exfil_Zip_Staging {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Exfiltration.TelegramZip"
+        rationale = "Detects stealers compressing harvested files and posting archives to Telegram sendDocument API"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $t1 = "api.telegram.org/bot" nocase
+        $t2 = "sendDocument" nocase
+        $z1 = "Compress-Archive" nocase
+        $z2 = "zipfile" nocase
+        $z3 = ".zip" nocase
+    condition:
+        $t1 and $t2 and any of ($z*)
+}
+""",
+    r"""
+rule Hidden_PS_WindowStyle_Bypass_Exec {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "DefenseEvasion.HiddenPowerShell"
+        rationale = "Detects PowerShell invocation flags combining WindowStyle Hidden, ExecutionPolicy Bypass, and download"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $p1 = "-WindowStyle Hidden" nocase
+        $p2 = "-w hidden" nocase
+        $e1 = "-ExecutionPolicy Bypass" nocase
+        $e2 = "-ep bypass" nocase
+        $d1 = "DownloadString" nocase
+        $d2 = "-EncodedCommand" nocase
+    condition:
+        ($p1 or $p2) and ($e1 or $e2) and ($d1 or $d2)
+}
+""",
+    r"""
+rule Archive_DoubleExtension_Polyglot_Dropper {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "TrojanDropper.ArchiveLure"
+        rationale = "Detects ZIP central-directory headers containing masqueraded executable extensions"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $zip = { 50 4B 03 04 }
+        $e1 = ".pdf.exe" nocase
+        $e2 = ".docx.exe" nocase
+        $e3 = ".xlsx.exe" nocase
+        $e4 = ".pdf.scr" nocase
+        $e5 = ".jpg.vbs" nocase
+    condition:
+        $zip at 0 and any of ($e*)
+}
+""",
+    r"""
+rule DotNet_Disable_ETW_Patch_Bytes {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "DefenseEvasion.ETWPatch"
+        rationale = "Detects .NET or native utilities pairing EtwEventWrite lookup with direct memory patching calls"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $e1 = "EtwEventWrite" ascii wide
+        $e2 = "ntdll.dll" nocase ascii wide
+        $p1 = "VirtualProtect" ascii wide
+        $m1 = "Marshal.Copy" ascii wide
+        $m2 = "WriteProcessMemory" ascii wide
+    condition:
+        $e1 and $e2 and $p1 and ($m1 or $m2)
+}
+""",
+    r"""
+rule Reflective_DLL_Injection_Exports {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Loader.ReflectiveDLL"
+        rationale = "Detects ReflectiveLoader exports paired with VirtualAlloc/FlushInstructionCache loader stubs"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $r1 = "ReflectiveLoader" ascii
+        $r2 = "_ReflectiveLoader" ascii
+        $a1 = "VirtualAlloc" ascii
+        $a2 = "FlushInstructionCache" ascii
+    condition:
+        uint16(0) == 0x5A4D and ($r1 or $r2) and ($a1 or $a2)
+}
+""",
+    r"""
+rule AMSI_Context_Corrupt_Powershell {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "DefenseEvasion.AMSICorrupt"
+        rationale = "Detects reflection-based AmsiUtils/amsiContext memory corruption techniques"
+        review_status = "verified"
+        severity = "malicious"
+    strings:
+        $a1 = "amsiContext" nocase
+        $a2 = "amsiSession" nocase
+        $a3 = "AmsiUtils" nocase
+        $m1 = "GetField(" nocase
+        $m2 = "SetValue(" nocase
+    condition:
+        ($a1 or $a2) and $a3 and $m1 and $m2
+}
+""",
+    r"""
+rule ScheduledTask_XML_Hidden_Action {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "Persistence.ScheduledTaskXML"
+        rationale = "Detects exported Windows Scheduled Task XML definitions invoking hidden script interpreters"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $t1 = "<Task " nocase
+        $t2 = "<Exec>" nocase
+        $t3 = "<Command>" nocase
+        $e1 = "powershell" nocase
+        $e2 = "mshta" nocase
+        $e3 = "wscript" nocase
+        $h1 = "<Hidden>true</Hidden>" nocase
+    condition:
+        $t1 and $t2 and $t3 and $h1 and any of ($e*)
+}
+""",
+    r"""
+rule Network_DNS_Tunnel_Exfil_Marker {
+    meta:
+        source = "Sentinel Curated YARA Collection"
+        family = "C2.DNSTunneling"
+        rationale = "Detects script loops encoding stolen host telemetry into nslookup/Resolve-DnsName TXT queries"
+        review_status = "verified"
+        severity = "suspicious"
+    strings:
+        $d1 = "Resolve-DnsName" nocase
+        $d2 = "nslookup" nocase
+        $q1 = "-Type TXT" nocase
+        $q2 = "-querytype=TXT" nocase
+        $e1 = "ToBase64String" nocase
+        $e2 = "whoami" nocase
+    condition:
+        ($d1 or $d2) and ($q1 or $q2) and ($e1 or $e2)
+}
+""",
 ]
 
 # ---------------------------------------------------------------------------
@@ -1305,7 +2881,8 @@ NEW_SUSPICIOUS_EXTENSIONS = [
     ".setting", ".sh", ".bash", ".shb", ".shs", ".slk", ".themepack",
     ".theme", ".url", ".website", ".ws", ".wsc", ".xll", ".z",
     ".zip", ".7z", ".001", ".scpt", ".applescript", ".command",
-    ".workflow", ".scptd",
+    ".workflow", ".scptd", ".iso", ".img", ".vhd", ".vhdx", ".onepkg",
+    ".svg", ".mht", ".mhtml", ".vxd", ".drv", ".cpl",
 ]
 
 NEW_DOUBLE_EXTENSION_PATTERNS = [
@@ -1317,6 +2894,7 @@ NEW_DOUBLE_EXTENSION_PATTERNS = [
     ".mp3.vbs", ".mp4.js", ".mp4.scr", ".txt.vbs", ".txt.js",
     ".docm.exe", ".xlsm.exe", ".zip.vbs", ".rar.js", ".iso.exe",
     ".img.exe", ".pdf.exe.js", ".pdf.scpt", ".doc.scpt", ".jpg.scpt",
+    ".docx.lnk", ".pdf.iso", ".xlsx.iso", ".png.lnk", ".txt.lnk",
 ]
 
 NEW_HEURISTIC_FOLDERS = [
@@ -1329,6 +2907,10 @@ NEW_HEURISTIC_FOLDERS = [
     "AppData\\Roaming\\Microsoft\\Windows\\Recent",
     "AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
     "ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp",
+    "Users\\Public\\Downloads",
+    "Users\\Public\\Documents",
+    "/dev/shm",
+    "/var/tmp",
 ]
 
 NEW_HEURISTIC_EXTENSIONS = [
@@ -1337,7 +2919,7 @@ NEW_HEURISTIC_EXTENSIONS = [
     ".setting", ".searchconnector-ms", ".library-ms", ".application",
     ".appref-ms", ".theme", ".themepack", ".ws", ".wsc", ".xll",
     ".iqy", ".slk", ".prn", ".ins", ".isp", ".its", ".job",
-    ".scpt", ".applescript", ".command",
+    ".scpt", ".applescript", ".command", ".iso", ".vhdx", ".one",
 ]
 
 NEW_FILE_TYPE_PRIORITIES = {
@@ -1373,11 +2955,33 @@ NEW_BEHAVIORAL = {
         "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ShellIconOverlayIdentifiers",
         "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
         "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+        "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Print\\Monitors",
+        "HKCU\\Software\\Classes\\ms-settings\\Shell\\Open\\command",
     ],
     "suspicious_network_ports": [
-        5900, 6000, 8080, 8443, 9001, 9050, 9051, 9999,
+        4444, 4445, 5555, 5900, 6000, 6667, 7777, 8080, 8443, 9001, 9050, 9051, 9999, 1337, 31337,
     ],
-    "suspicious_process_names": [],
+    "suspicious_process_names": [
+        "mimikatz.exe",
+        "procdump.exe",
+        "procdump64.exe",
+        "psexesvc.exe",
+        "vssadmin.exe",
+        "wmic.exe",
+        "mshta.exe",
+        "regsvr32.exe",
+        "certutil.exe",
+        "bitsadmin.exe",
+        "rundll32.exe",
+        "cmstp.exe",
+        "installutil.exe",
+        "msbuild.exe",
+        "rclone.exe",
+        "xmrig.exe",
+        "chisel.exe",
+        "nc.exe",
+        "ncat.exe",
+    ],
 }
 
 _RULE_NAME_RE = re.compile(r"^\s*rule\s+([A-Za-z0-9_]+)", re.MULTILINE)

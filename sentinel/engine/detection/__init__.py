@@ -7,6 +7,7 @@ from sentinel.engine.detection.hash_engine import HashDetector
 from sentinel.engine.detection.heuristic_engine import HeuristicDetector
 from sentinel.engine.detection.script_analyzer import ScriptStaticAnalyzer
 from sentinel.engine.detection.signature_engine import SignatureIndicatorDetector
+from sentinel.engine.detection.similarity import SimilarityDetector
 from sentinel.engine.detection.static_analyzer import PEStaticAnalyzer
 from sentinel.engine.detection.yara_engine import YaraDetector
 
@@ -21,5 +22,6 @@ __all__ = [
     "PEStaticAnalyzer",
     "ScriptStaticAnalyzer",
     "SignatureIndicatorDetector",
+    "SimilarityDetector",
     "YaraDetector",
 ]

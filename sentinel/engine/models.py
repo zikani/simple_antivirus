@@ -71,9 +71,53 @@ class DetectorCapability(str, Enum):
     STATIC_ELF = "static_elf"
     STATIC_DOCUMENT = "static_document"
     STATIC_SCRIPT = "static_script"
+    SIMILARITY = "similarity"
     ARCHIVE = "archive"
     BEHAVIORAL = "behavioral"
     CUSTOM = "custom"
+
+
+class ProtectionState(str, Enum):
+    """Honest overall protection health states derived from engine, definitions, and telemetry."""
+
+    DISABLED = "disabled"
+    STARTING = "starting"
+    ACTIVE = "active"
+    DEGRADED = "degraded"
+    STOPPING = "stopping"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class ProtectionHealth:
+    """Consolidated protection health report (Deep Implementation Plan §9)."""
+
+    state: ProtectionState
+    engine_version: str
+    definition_version: str
+    definition_freshness: str
+    detectors_ready: int
+    detectors_total: int
+    degraded_detectors: list[str] = field(default_factory=list)
+    failed_detectors: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    cache_entries: int = 0
+    kernel_mode_verified: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state.value,
+            "engine_version": self.engine_version,
+            "definition_version": self.definition_version,
+            "definition_freshness": self.definition_freshness,
+            "detectors_ready": self.detectors_ready,
+            "detectors_total": self.detectors_total,
+            "degraded_detectors": list(self.degraded_detectors),
+            "failed_detectors": list(self.failed_detectors),
+            "reasons": list(self.reasons),
+            "cache_entries": self.cache_entries,
+            "kernel_mode_verified": self.kernel_mode_verified,
+        }
 
 
 class DetectorHealthState(str, Enum):

@@ -726,10 +726,32 @@ class DefinitionStore:
                     """,
                     (version, now),
                 )
+                sha_rows = []
                 for h in validated_hashes:
                     is_revoked = 1 if (h["revoked"] or h["review_status"] == "revoked") else 0
                     enabled = 0 if (h["review_status"] in ("disabled", "revoked") or is_revoked) else 1
-                    conn.execute(
+                    sha_rows.append(
+                        (
+                            h["sha256"],
+                            h["category"],
+                            h["family"],
+                            h["source"],
+                            h["identifier"],
+                            h["version"],
+                            h["added_at"] or now,
+                            h["review_status"],
+                            enabled,
+                            h["definition_id"],
+                            h["confidence"],
+                            h["validation_tier"],
+                            h["expires_at"],
+                            is_revoked,
+                            h["superseded_by"],
+                            h["reference"],
+                        )
+                    )
+                if sha_rows:
+                    conn.executemany(
                         """
                         INSERT INTO sha256_definitions (
                             sha256, category, family, source, identifier, version, added_at,
@@ -754,27 +776,11 @@ class DefinitionStore:
                             superseded_by = excluded.superseded_by,
                             reference = excluded.reference
                         """,
-                        (
-                            h["sha256"],
-                            h["category"],
-                            h["family"],
-                            h["source"],
-                            h["identifier"],
-                            h["version"],
-                            h["added_at"] or now,
-                            h["review_status"],
-                            enabled,
-                            h["definition_id"],
-                            h["confidence"],
-                            h["validation_tier"],
-                            h["expires_at"],
-                            is_revoked,
-                            h["superseded_by"],
-                            h["reference"],
-                        ),
+                        sha_rows,
                     )
-                for y in parsed_yara:
-                    conn.execute(
+
+                if parsed_yara:
+                    conn.executemany(
                         """
                         INSERT INTO yara_definitions (
                             rule_name, rule_content, source, rationale, version, review_status,
@@ -793,9 +799,10 @@ class DefinitionStore:
                             definition_id = excluded.definition_id,
                             validation_tier = excluded.validation_tier
                         """,
-                        (*y, now),
+                        [(*y, now) for y in parsed_yara],
                     )
 
+                ind_rows: list[tuple[str, str, str]] = []
                 for kind_key in (
                     "suspicious_extensions",
                     "double_extension_patterns",
@@ -803,10 +810,7 @@ class DefinitionStore:
                     "heuristic_extensions",
                 ):
                     for val in data.get(kind_key, []):
-                        conn.execute(
-                            "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
-                            (kind_key, str(val), kind_key),
-                        )
+                        ind_rows.append((kind_key, str(val), kind_key))
 
                 behavioral = data.get("behavioral_signatures", {}) or {}
                 if isinstance(behavioral, dict):
@@ -814,10 +818,7 @@ class DefinitionStore:
                         if not isinstance(values, (list, tuple)):
                             continue
                         for val in values:
-                            conn.execute(
-                                "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
-                                (str(sig_type), str(val), str(sig_type)),
-                            )
+                            ind_rows.append((str(sig_type), str(val), str(sig_type)))
 
                 file_prios = data.get("file_type_priorities", {}) or {}
                 if isinstance(file_prios, dict):
@@ -825,14 +826,15 @@ class DefinitionStore:
                         if not isinstance(exts, (list, tuple)):
                             continue
                         for ext in exts:
-                            conn.execute(
-                                "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
-                                (
-                                    f"file_type_priorities:{tier}",
-                                    str(ext).lower(),
-                                    str(tier),
-                                ),
+                            ind_rows.append(
+                                (f"file_type_priorities:{tier}", str(ext).lower(), str(tier))
                             )
+
+                if ind_rows:
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
+                        ind_rows,
+                    )
                 conn.commit()
                 self.clear_caches()
             except Exception as exc:

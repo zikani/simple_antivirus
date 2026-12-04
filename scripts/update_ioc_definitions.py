@@ -36,9 +36,9 @@ Local apply:
 
 Usage:
     python scripts/update_ioc_definitions.py --dry-run
-    python scripts/update_ioc_definitions.py --version 1.3.0
+    python scripts/update_ioc_definitions.py --version 1.3.1
     python scripts/update_ioc_definitions.py --gen-key keys/
-    python scripts/update_ioc_definitions.py --emit-manifest updates/v1.3.0.json \
+    python scripts/update_ioc_definitions.py --emit-manifest updates/v1.3.1.json \
         --private-key keys/sentinel_signing_key.pem --apply
 """
 
@@ -71,9 +71,23 @@ SIGNATURES_PATH = PROJECT_ROOT / "data" / "signatures.json"
 ESET_REPO_API = "https://api.github.com/repos/eset/malware-ioc/git/trees/master?recursive=1"
 ESET_RAW_BASE = "https://raw.githubusercontent.com/eset/malware-ioc/master/"
 ESET_TREE_BASE = "https://github.com/eset/malware-ioc/tree/master/"
+SOPHOS_REPO_API = "https://api.github.com/repos/sophoslabs/IoCs/git/trees/master?recursive=1"
+SOPHOS_RAW_BASE = "https://raw.githubusercontent.com/sophoslabs/IoCs/master/"
+SOPHOS_TREE_BASE = "https://github.com/sophoslabs/IoCs/blob/master/"
+NEXTRON_HASH_URL = "https://raw.githubusercontent.com/Neo23x0/signature-base/master/iocs/hash-iocs.txt"
+NEXTRON_HASH_REF = "https://github.com/Neo23x0/signature-base/blob/master/iocs/hash-iocs.txt"
+UNIT42_REPO_API = "https://api.github.com/repos/PaloAltoNetworks/Unit42-timely-threat-intel/git/trees/main?recursive=1"
+UNIT42_RAW_BASE = "https://raw.githubusercontent.com/PaloAltoNetworks/Unit42-timely-threat-intel/main/"
+UNIT42_TREE_BASE = "https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/"
+STRANGE_REPO_API = "https://api.github.com/repos/StrangerealIntel/CyberThreatIntel/git/trees/master?recursive=1"
+STRANGE_RAW_BASE = "https://raw.githubusercontent.com/StrangerealIntel/CyberThreatIntel/master/"
+STRANGE_TREE_BASE = "https://github.com/StrangerealIntel/CyberThreatIntel/blob/master/"
+AMNESTY_REPO_API = "https://api.github.com/repos/AmnestyTech/investigations/git/trees/master?recursive=1"
+AMNESTY_RAW_BASE = "https://raw.githubusercontent.com/AmnestyTech/investigations/master/"
+AMNESTY_TREE_BASE = "https://github.com/AmnestyTech/investigations/blob/master/"
 MB_API_URL = "https://mb-api.abuse.ch/api/v1/"
 
-USER_AGENT = "sentinel-ioc-updater/1.0 (+https://github.com/)"
+USER_AGENT = "sentinel-ioc-updater/1.3.1 (+https://github.com/)"
 _SHA256_LEN = 64
 
 
@@ -199,6 +213,227 @@ def fetch_eset_malware_ioc(
                 seen.discard(e["sha256"])
 
     return entries, warnings
+
+
+def _extract_sha256_tokens(text: str) -> list[str]:
+    import re
+
+    return re.findall(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])", text)
+
+
+def fetch_github_sha256_feed(
+    *,
+    source_name: str,
+    tree_api: str,
+    raw_base: str,
+    tree_base: str,
+    path_filter: Any,
+    max_per_file: int,
+    max_total: int,
+    version: str,
+    workers: int = 10,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Fetch SHA-256 indicators from a curated public GitHub threat-intel repository."""
+    entries: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    seen: set[str] = set()
+
+    try:
+        tree = json.loads(_http_get(tree_api, timeout=60.0))
+    except Exception as exc:
+        return [], [f"{source_name}: failed to list repository tree: {exc}"]
+
+    target_files = [
+        item["path"]
+        for item in tree.get("tree", [])
+        if item.get("type") == "blob" and path_filter(str(item.get("path", "")))
+    ]
+    if not target_files:
+        return [], [f"{source_name}: no matching indicator files found."]
+
+    added_at = _now_iso()
+
+    def _fetch(rel_path: str) -> tuple[str, bytes]:
+        encoded_path = "/".join(urllib.parse.quote(seg) for seg in rel_path.split("/"))
+        return rel_path, _http_get(raw_base + encoded_path, timeout=30.0)
+
+    def _parse(rel_path: str, raw: bytes) -> list[dict[str, Any]]:
+        stem = Path(rel_path).parent.as_posix().replace("/", " ").strip()
+        if not stem or stem == ".":
+            stem = Path(rel_path).stem
+        family = stem[:80] or "malware"
+        reference = tree_base + "/".join(urllib.parse.quote(seg) for seg in rel_path.split("/"))
+        out: list[dict[str, Any]] = []
+        count = 0
+        for raw_line in raw.decode("utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            low_line = line.lower()
+            if any(skip in low_line for skip in ("false positive", "allowlist", "whitelist", "benign")):
+                continue
+            for token in _extract_sha256_tokens(line):
+                digest = token.lower()
+                if digest in seen:
+                    continue
+                seen.add(digest)
+                out.append(
+                    {
+                        "sha256": digest,
+                        "category": "malware",
+                        "family": family,
+                        "source": source_name,
+                        "identifier": rel_path,
+                        "version": version,
+                        "added_at": added_at,
+                        "review_status": "verified",
+                        "confidence": "high",
+                        "reference": reference,
+                    }
+                )
+                count += 1
+                if count >= max_per_file:
+                    return out
+        return out
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_fetch, p): p for p in target_files}
+        for fut in as_completed(futures):
+            rel_path = futures[fut]
+            if len(entries) >= max_total:
+                break
+            try:
+                _, raw = fut.result()
+            except Exception as exc:
+                warnings.append(f"{source_name}: failed to fetch {rel_path}: {exc}")
+                continue
+            room = max_total - len(entries)
+            batch = _parse(rel_path, raw)
+            entries.extend(batch[:room])
+            for e in batch[room:]:
+                seen.discard(e["sha256"])
+
+    return entries, warnings
+
+
+def fetch_nextron_signature_base(
+    *,
+    max_total: int,
+    version: str,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Fetch verified malware SHA-256 entries from Nextron Neo23x0/signature-base."""
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    added_at = _now_iso()
+    try:
+        raw = _http_get(NEXTRON_HASH_URL, timeout=45.0)
+    except Exception as exc:
+        return [], [f"Nextron signature-base: fetch failed: {exc}"]
+
+    for raw_line in raw.decode("utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        low = line.lower()
+        if any(skip in low for skip in ("false positive", "allowlist", "clean", "benign")):
+            continue
+        parts = line.split(";", 1)
+        token = parts[0].strip().lower()
+        if len(token) != _SHA256_LEN or token in seen:
+            continue
+        desc = parts[1].strip() if len(parts) > 1 and parts[1].strip() else "SignatureBase.IOC"
+        seen.add(token)
+        entries.append(
+            {
+                "sha256": token,
+                "category": "malware",
+                "family": desc[:80],
+                "source": "Nextron signature-base",
+                "identifier": "iocs/hash-iocs.txt",
+                "version": version,
+                "added_at": added_at,
+                "review_status": "verified",
+                "confidence": "high",
+                "reference": NEXTRON_HASH_REF,
+            }
+        )
+        if len(entries) >= max_total:
+            break
+    return entries, []
+
+
+def fetch_sophos_iocs(
+    *, max_per_file: int, max_total: int, version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    return fetch_github_sha256_feed(
+        source_name="SophosLabs IoCs",
+        tree_api=SOPHOS_REPO_API,
+        raw_base=SOPHOS_RAW_BASE,
+        tree_base=SOPHOS_TREE_BASE,
+        path_filter=lambda p: (
+            (p.endswith(".csv") or p.endswith(".txt") or p.endswith(".sha256"))
+            and "cert" not in p.lower()
+            and "readme" not in p.lower()
+        ),
+        max_per_file=max_per_file,
+        max_total=max_total,
+        version=version,
+    )
+
+
+def fetch_unit42_iocs(
+    *, max_per_file: int, max_total: int, version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    return fetch_github_sha256_feed(
+        source_name="Unit42 Timely Threat Intel",
+        tree_api=UNIT42_REPO_API,
+        raw_base=UNIT42_RAW_BASE,
+        tree_base=UNIT42_TREE_BASE,
+        path_filter=lambda p: (
+            (p.endswith(".txt") or p.endswith(".csv"))
+            and "readme" not in p.lower()
+        ),
+        max_per_file=max_per_file,
+        max_total=max_total,
+        version=version,
+    )
+
+
+def fetch_strangereal_iocs(
+    *, max_per_file: int, max_total: int, version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    return fetch_github_sha256_feed(
+        source_name="StrangerealIntel CTI",
+        tree_api=STRANGE_REPO_API,
+        raw_base=STRANGE_RAW_BASE,
+        tree_base=STRANGE_TREE_BASE,
+        path_filter=lambda p: (
+            (p.endswith(".csv") or p.endswith(".txt") or p.endswith(".sha256"))
+            and "readme" not in p.lower()
+        ),
+        max_per_file=max_per_file,
+        max_total=max_total,
+        version=version,
+    )
+
+
+def fetch_amnesty_iocs(
+    *, max_per_file: int, max_total: int, version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    return fetch_github_sha256_feed(
+        source_name="AmnestyTech Investigations",
+        tree_api=AMNESTY_REPO_API,
+        raw_base=AMNESTY_RAW_BASE,
+        tree_base=AMNESTY_TREE_BASE,
+        path_filter=lambda p: (
+            (p.endswith(".csv") or p.endswith(".txt") or p.endswith(".sha256"))
+            and "package_cert" not in p.lower()
+            and "readme" not in p.lower()
+        ),
+        max_per_file=max_per_file,
+        max_total=max_total,
+        version=version,
+    )
 
 
 def fetch_malwarebazaar(
@@ -408,6 +643,7 @@ def main() -> int:
     parser.add_argument("--version", help="Baseline version to write (default: auto-bump minor, e.g. 1.2.0 -> 1.3.0)")
     parser.add_argument("--dry-run", action="store_true", help="Fetch and validate but do not write signatures.json")
     parser.add_argument("--no-eset", action="store_true", help="Skip the ESET malware-ioc source")
+    parser.add_argument("--no-vendors", action="store_true", help="Skip SophosLabs/Nextron/Unit42/StrangerealIntel/AmnestyTech sources")
     parser.add_argument("--extra-hashes", action="append", default=[], metavar="PATH", help="Additional IOC file (repeatable)")
     parser.add_argument("--max-per-file", type=int, default=5000, help="Max hashes taken per upstream file (default 5000)")
     parser.add_argument("--max-total", type=int, default=50000, help="Max total hashes per source run (default 50000)")
@@ -451,6 +687,21 @@ def main() -> int:
         all_candidates.extend(entries)
         all_warnings.extend(warnings)
         print(f"  ESET malware-ioc: {len(entries)} candidate hashes")
+
+    if not args.no_vendors:
+        vendor_fetchers = (
+            ("Nextron signature-base", lambda: fetch_nextron_signature_base(max_total=args.max_total, version=new_version)),
+            ("SophosLabs IoCs", lambda: fetch_sophos_iocs(max_per_file=args.max_per_file, max_total=args.max_total, version=new_version)),
+            ("Unit42 Timely Threat Intel", lambda: fetch_unit42_iocs(max_per_file=args.max_per_file, max_total=args.max_total, version=new_version)),
+            ("StrangerealIntel CTI", lambda: fetch_strangereal_iocs(max_per_file=args.max_per_file, max_total=args.max_total, version=new_version)),
+            ("AmnestyTech Investigations", lambda: fetch_amnesty_iocs(max_per_file=args.max_per_file, max_total=args.max_total, version=new_version)),
+        )
+        for label, fetcher in vendor_fetchers:
+            print(f"Fetching {label}...")
+            entries, warnings = fetcher()
+            all_candidates.extend(entries)
+            all_warnings.extend(warnings)
+            print(f"  {label}: {len(entries)} candidate hashes")
 
     mb_key_set = bool(os.environ.get("MALWAREBAZAAR_AUTH_KEY", "").strip())
     if mb_key_set:

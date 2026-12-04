@@ -68,6 +68,8 @@ def _cmd_status(args: argparse.Namespace) -> int:
     try:
         detectors = [d.to_dict() for d in engine.get_detector_health()]
         def_health = engine.get_definition_health()
+        protection_health = engine.get_protection_health().to_dict()
+        update_history = engine.get_update_history(limit=10)
         audit = engine.audit_definitions()
         cache_stats = engine.get_cache_stats()
 
@@ -80,10 +82,13 @@ def _cmd_status(args: argparse.Namespace) -> int:
         except Exception as exc:
             q_error = str(exc)
 
+        freshness = def_health.get("freshness", "unknown")
         payload: dict[str, Any] = {
             "engine_version": ENGINE_VERSION,
+            "protection_health": protection_health,
             "definitions": def_health,
             "definition_audit": audit,
+            "update_history": update_history,
             "detectors": detectors,
             "cache": cache_stats,
             "quarantine_active_count": q_count,
@@ -92,9 +97,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps(payload, indent=2))
         else:
-            print(f"Engine:      Sentinel Core {ENGINE_VERSION}")
-            print(f"Definitions: v{def_health['version']} (health={def_health['health']})")
-            print(f"Detectors:   {len(detectors)} registered")
+            print(f"Engine:      Sentinel Core {ENGINE_VERSION} (state={protection_health['state']})")
+            print(f"Definitions: v{def_health['version']} (freshness={freshness})")
+            print(f"Detectors:   {protection_health['detectors_ready']}/{protection_health['detectors_total']} ready")
             print(f"Cache:       {cache_stats['entries']} entries (hits={cache_stats['hits']}, misses={cache_stats['misses']})")
             if q_error:
                 print(f"Quarantine:  ERROR ({q_error})")
@@ -166,6 +171,24 @@ def _cmd_update(args: argparse.Namespace) -> int:
         if args.pubkey:
             pubkey = _load_ed25519_pubkey(Path(args.pubkey))
 
+        if getattr(args, "verify_only", False):
+            if not args.file:
+                raise ValueError("--verify-only currently requires --file <manifest.json>.")
+            summary = engine.verify_update_manifest(
+                Path(args.file),
+                public_key=pubkey,
+                allow_rollback=args.allow_rollback,
+            )
+            if args.json:
+                print(json.dumps(summary, indent=2))
+            else:
+                print(
+                    f"Manifest VERIFIED (dry-run): {summary['previous_version']} -> "
+                    f"v{summary['target_version']} (entries={summary['entries_count']}, "
+                    f"yara={summary['yara_rules_count']}, key_id={summary['key_id']})"
+                )
+            return EXIT_CLEAN
+
         if args.file:
             res = engine.update_definitions_from_file(
                 Path(args.file),
@@ -198,6 +221,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
             "source": res.source,
             "entries_applied": res.entries_applied,
             "yara_rules_applied": res.yara_rules_applied,
+            "revocations_applied": res.revocations_applied,
             "message": res.message,
         }
         if args.json:
@@ -205,7 +229,8 @@ def _cmd_update(args: argparse.Namespace) -> int:
         else:
             print(
                 f"Updated definitions {res.previous_version} -> v{res.active_version} "
-                f"(entries={res.entries_applied}, yara={res.yara_rules_applied})"
+                f"(entries={res.entries_applied}, yara={res.yara_rules_applied}, "
+                f"revocations={res.revocations_applied})"
             )
         return EXIT_CLEAN if res.success else EXIT_ERROR
     except Exception as exc:
@@ -333,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_upd.add_argument("--file", help="Path to local signed definition manifest JSON.")
     p_upd.add_argument("--url", help="Remote HTTPS manifest URL.")
     p_upd.add_argument("--pubkey", help="Path to pinned Ed25519 public key PEM.")
+    p_upd.add_argument("--verify-only", action="store_true", help="Cryptographically verify manifest without modifying definitions DB.")
     p_upd.add_argument("--allow-rollback", action="store_true", help="Allow same/older manifest version.")
     p_upd.add_argument("--force-sync", action="store_true", help="Force baseline sync when no file/url provided.")
     p_upd.set_defaults(func=_cmd_update)

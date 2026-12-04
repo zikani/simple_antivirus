@@ -42,9 +42,13 @@ class AutomatedDefinitionUpdater:
         store: DefinitionStore,
         *,
         public_key: Optional[Ed25519PublicKey] = None,
+        trusted_keys: Optional[dict[str, Ed25519PublicKey]] = None,
+        revoked_key_ids: Optional[set[str]] = None,
         hmac_secret: Optional[bytes] = None,
         feed_url: Optional[str] = None,
         local_manifest_dir: Optional[Path] = None,
+        backup_dir: Optional[Path] = None,
+        allow_rollback: bool = False,
         interval_seconds: float = 3600.0,
         max_backoff_seconds: float = 900.0,
         on_updated: Optional[Callable[[UpdateResult], None]] = None,
@@ -52,10 +56,16 @@ class AutomatedDefinitionUpdater:
     ) -> None:
         self.store = store
         self.updater = updater or DefinitionUpdater(
-            store, public_key=public_key, hmac_secret=hmac_secret
+            store,
+            public_key=public_key,
+            trusted_keys=trusted_keys,
+            revoked_key_ids=revoked_key_ids,
+            hmac_secret=hmac_secret,
+            backup_dir=backup_dir,
         )
         self.feed_url = feed_url.strip() if feed_url else None
         self.local_manifest_dir = Path(local_manifest_dir) if local_manifest_dir else None
+        self.allow_rollback = bool(allow_rollback)
         self.interval_seconds = max(1.0, float(interval_seconds))
         self.max_backoff_seconds = max(5.0, float(max_backoff_seconds))
         self.on_updated = on_updated
@@ -111,7 +121,9 @@ class AutomatedDefinitionUpdater:
         )
         return candidates[0] if candidates else None
 
-    def check_now(self, *, session: Optional[Any] = None) -> Optional[UpdateResult]:
+    def check_now(
+        self, *, session: Optional[Any] = None, verify_only: bool = False
+    ) -> Optional[UpdateResult]:
         """Run a single immediate definition check & signed update cycle."""
         now_iso = datetime.now(timezone.utc).isoformat()
         with self._lock:
@@ -120,12 +132,43 @@ class AutomatedDefinitionUpdater:
         try:
             result: Optional[UpdateResult] = None
             if self.feed_url:
-                result = self.updater.fetch_and_apply(self.feed_url, session=session)
+                if verify_only:
+                    manifest = self.updater.fetch_manifest(self.feed_url, session=session)
+                    summary = self.updater.verify_manifest(
+                        manifest, allow_rollback=self.allow_rollback
+                    )
+                    return UpdateResult(
+                        success=True,
+                        previous_version=str(summary["previous_version"]),
+                        active_version=str(summary["target_version"]),
+                        entries_applied=0,
+                        yara_rules_applied=0,
+                        source=self.feed_url,
+                        message="Manifest verified (verify-only mode; not applied)",
+                    )
+                result = self.updater.fetch_and_apply(
+                    self.feed_url, allow_rollback=self.allow_rollback, session=session
+                )
             else:
                 local_file = self._select_latest_local_manifest()
                 if local_file is None:
                     return None
-                result = self.updater.apply_manifest_file(local_file)
+                if verify_only:
+                    summary = self.updater.verify_manifest_file(
+                        local_file, allow_rollback=self.allow_rollback
+                    )
+                    return UpdateResult(
+                        success=True,
+                        previous_version=str(summary["previous_version"]),
+                        active_version=str(summary["target_version"]),
+                        entries_applied=0,
+                        yara_rules_applied=0,
+                        source=str(local_file),
+                        message="Manifest verified (verify-only mode; not applied)",
+                    )
+                result = self.updater.apply_manifest_file(
+                    local_file, allow_rollback=self.allow_rollback
+                )
 
             if result is not None and self.on_updated is not None:
                 try:

@@ -249,19 +249,29 @@ def _validate_workflow_file(workflow_path: Path, expected_jobs: tuple[str, ...])
 
 
 def test_readme_and_workflows_consistency() -> None:
+    import json
+    from sentinel.version import __version__
+
+    assert __version__ == "1.3.1"
     repo_root = Path(__file__).resolve().parent.parent
+    iss_text = (repo_root / "packaging" / "installer" / "sentinel_setup.iss").read_text(encoding="utf-8")
+    assert '#define MyAppVersion "1.3.1"' in iss_text
+
+    sig_meta = json.loads((repo_root / "data" / "signatures.json").read_text(encoding="utf-8"))
+    assert sig_meta["version"] == "1.3.1"
+
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     for expected in (
         "## Released Files",
         "| Platform | Package | Direct Release Asset URL",
-        "SentinelAV-Setup-1.0.0-x64.exe",
-        "SentinelAV-Setup-1.0.0-x64.exe.sha256",
+        "SentinelAV-Setup-1.3.1-x64.exe",
+        "SentinelAV-Setup-1.3.1-x64.exe.sha256",
         "SentinelAV-windows-x64-portable.zip",
         "SentinelAV-windows-x64-portable.zip.sha256",
         "SentinelAV-linux-x64.tar.gz",
         "SentinelAV-linux-x64.tar.gz.sha256",
         "SHA256SUMS.txt",
-        "/releases/download/v1.0.0/",
+        "/releases/download/v1.3.1/",
         "/releases",
         "/issues",
         "/forks",
@@ -281,6 +291,7 @@ def test_readme_and_workflows_consistency() -> None:
     )
     assert "scripts/build_installer.py" in ci_text
     assert "scripts/build_nuitka.py" in ci_text
+    assert "scripts/generate_sbom.py" in ci_text
     assert "ilammy/msvc-dev-cmd@v1" in ci_text
     assert "SentinelAV-Setup-*.exe" in ci_text
 
@@ -288,6 +299,7 @@ def test_readme_and_workflows_consistency() -> None:
         repo_root / ".github" / "workflows" / "release.yml",
         ("verify-release", "build-windows", "build-linux", "publish-release"),
     )
+    assert 'default: "v1.3.1"' in release_text
     assert "SentinelAV-Setup-*.exe" in release_text
     assert "SentinelAV-windows-x64-portable.zip" in release_text
     assert "SentinelAV-linux-x64.tar.gz" in release_text
@@ -301,4 +313,22 @@ def test_workflow_validation_runs_without_pyyaml(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setitem(sys.modules, "yaml", None)
     test_readme_and_workflows_consistency()
+
+
+def test_generate_sbom_cyclonedx(tmp_path: Path) -> None:
+    import json
+    from scripts import generate_sbom
+
+    out_path = tmp_path / "sbom-cyclonedx.json"
+    exit_code = generate_sbom.main(["--output", str(out_path)])
+    assert exit_code == 0
+    payload = json.loads(out_path.read_text(encoding="utf-8"))
+    assert payload["bomFormat"] == "CycloneDX"
+    assert payload["specVersion"] == "1.5"
+    assert payload["metadata"]["component"]["version"] == "1.3.1"
+    names = {comp["name"] for comp in payload["components"]}
+    assert "cryptography" in names
+    assert "yara-python" in names
+    assert "sentinel-baseline-definitions" in names
+
 

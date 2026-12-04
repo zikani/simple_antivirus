@@ -43,12 +43,16 @@ class YaraDetector(BaseDetector):
         self.definition_store = definition_store
         self._lock = threading.RLock()
         self._compiled_rules: Optional["yara.Rules"] = None
+        self._compiled_individual: dict[str, "yara.Rules"] = {}
         self._rule_meta: dict[str, YaraRuleDefinition] = {}
         self.compile_errors: list[str] = []
         self._loaded_version: Optional[str] = None
         self._rules_digest: str = ""
         self._last_scan_ms: float = 0.0
         self._slow_scans: int = 0
+        self._slow_threshold_ms: float = 250.0
+        self._rule_hits: dict[str, int] = {}
+        self._slow_rules: dict[str, float] = {}
         if definition_store is not None:
             self.reload()
 
@@ -64,6 +68,7 @@ class YaraDetector(BaseDetector):
     def cleanup(self) -> None:
         with self._lock:
             self._compiled_rules = None
+            self._compiled_individual.clear()
             self._rule_meta.clear()
             self._rules_digest = ""
 
@@ -84,24 +89,29 @@ class YaraDetector(BaseDetector):
                 "rules_digest": self._rules_digest,
                 "loaded_version": self._loaded_version,
                 "compile_errors": list(self.compile_errors),
+                "last_scan_ms": round(self._last_scan_ms, 3),
                 "slow_scans": self._slow_scans,
+                "slow_rules": dict(sorted(self._slow_rules.items(), key=lambda kv: kv[1], reverse=True)[:10]),
+                "rule_hits": dict(sorted(self._rule_hits.items(), key=lambda kv: kv[1], reverse=True)[:25]),
             }
 
     def reload(self) -> None:
         if not YARA_AVAILABLE or yara is None or self.definition_store is None:
             with self._lock:
                 self._compiled_rules = None
+                self._compiled_individual.clear()
                 self._rule_meta.clear()
                 self._rules_digest = ""
             return
 
         rules = self.definition_store.get_yara_rules(only_enabled=True)
         loaded_ver = self.definition_store.version
-        compiled, meta_map, errs, digest = self._compile_valid_rules(
+        compiled, indiv, meta_map, errs, digest = self._compile_valid_rules(
             {r.rule_name: r for r in rules}
         )
         with self._lock:
             self._compiled_rules = compiled
+            self._compiled_individual = indiv
             self._rule_meta = meta_map
             self.compile_errors = errs
             self._loaded_version = loaded_ver
@@ -112,6 +122,7 @@ class YaraDetector(BaseDetector):
         if not YARA_AVAILABLE or yara is None:
             with self._lock:
                 self._compiled_rules = None
+                self._compiled_individual.clear()
                 self._rule_meta.clear()
                 self._rules_digest = ""
             return
@@ -120,19 +131,27 @@ class YaraDetector(BaseDetector):
             for name, rule_def in rules.items()
             if rule_def.enabled and rule_def.review_status != "disabled"
         }
-        compiled, meta_map, errs, digest = self._compile_valid_rules(active)
+        compiled, indiv, meta_map, errs, digest = self._compile_valid_rules(active)
         with self._lock:
             self._compiled_rules = compiled
+            self._compiled_individual = indiv
             self._rule_meta = meta_map
             self.compile_errors = errs
             self._rules_digest = digest
 
     def _compile_valid_rules(
         self, rules: dict[str, YaraRuleDefinition]
-    ) -> tuple[Optional["yara.Rules"], dict[str, YaraRuleDefinition], list[str], str]:
+    ) -> tuple[
+        Optional["yara.Rules"],
+        dict[str, "yara.Rules"],
+        dict[str, YaraRuleDefinition],
+        list[str],
+        str,
+    ]:
         if not YARA_AVAILABLE or yara is None:
-            return None, {}, [], ""
+            return None, {}, {}, [], ""
         valid_sources: dict[str, str] = {}
+        valid_individual: dict[str, "yara.Rules"] = {}
         valid_meta: dict[str, YaraRuleDefinition] = {}
         errors: list[str] = []
         hasher = hashlib.sha256()
@@ -140,7 +159,9 @@ class YaraDetector(BaseDetector):
         for name in sorted(rules.keys()):
             rule_def = rules[name]
             try:
-                yara.compile(sources={name: rule_def.rule_content}, externals=_DEFAULT_EXTERNALS)
+                valid_individual[name] = yara.compile(
+                    sources={name: rule_def.rule_content}, externals=_DEFAULT_EXTERNALS
+                )
                 valid_sources[name] = rule_def.rule_content
                 valid_meta[name] = rule_def
                 hasher.update(name.encode("utf-8"))
@@ -160,7 +181,7 @@ class YaraDetector(BaseDetector):
                 errors.append(f"combined_compile: {exc}")
                 compiled = None
         digest = hasher.hexdigest()[:16] if valid_sources else ""
-        return compiled, valid_meta, errors, digest
+        return compiled, valid_individual, valid_meta, errors, digest
 
     def _build_evidence_from_matches(
         self,
@@ -289,8 +310,10 @@ class YaraDetector(BaseDetector):
 
         with self._lock:
             compiled = self._compiled_rules
+            indiv = dict(self._compiled_individual)
             rule_meta = dict(self._rule_meta)
             loaded_ver = self._loaded_version
+            slow_thresh = self._slow_threshold_ms
 
         if compiled is None:
             return []
@@ -303,6 +326,7 @@ class YaraDetector(BaseDetector):
             "filesize": int(context.size_bytes),
         }
 
+        payload = b""
         t0 = time.perf_counter()
         try:
             if context.content is not None and (
@@ -318,8 +342,27 @@ class YaraDetector(BaseDetector):
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             with self._lock:
                 self._last_scan_ms = elapsed_ms
-                if elapsed_ms > 250.0:
+                if elapsed_ms > slow_thresh:
                     self._slow_scans += 1
+            if elapsed_ms > slow_thresh and payload and indiv:
+                for rname, rcompiled in indiv.items():
+                    rt0 = time.perf_counter()
+                    try:
+                        rcompiled.match(data=payload, externals=externals, timeout=2)
+                    except Exception:
+                        continue
+                    relapsed = round((time.perf_counter() - rt0) * 1000.0, 3)
+                    if relapsed >= 25.0:
+                        with self._lock:
+                            prev = self._slow_rules.get(rname, 0.0)
+                            if relapsed > prev:
+                                self._slow_rules[rname] = relapsed
+
+        if matches:
+            with self._lock:
+                for match in matches:
+                    rname = str(getattr(match, "rule", "unknown"))
+                    self._rule_hits[rname] = self._rule_hits.get(rname, 0) + 1
 
         return self._build_evidence_from_matches(
             matches,

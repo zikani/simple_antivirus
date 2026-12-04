@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
+from sentinel.engine.detection.similarity import compute_pe_imphash
 from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 SUSPICIOUS_API_IMPORTS = (
@@ -71,8 +72,13 @@ class PEInfo:
     virtual_expansion_sections: list[str] = field(default_factory=list)
     imported_dlls: list[str] = field(default_factory=list)
     imported_apis: list[str] = field(default_factory=list)
+    imphash: str = ""
+    export_dll_name: str = ""
+    export_count: int = 0
     has_tls_callbacks: bool = False
     suspicious_section_names: list[str] = field(default_factory=list)
+    win_cert_valid: Optional[bool] = None
+    overlay_bytes: int = 0
 
 
 def shannon_entropy(data: bytes) -> float:
@@ -123,13 +129,14 @@ def _parse_imports(
     is_64bit: bool,
     section_layout: list[tuple[str, int, int, int, int, int]],
     size_of_headers: int,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[tuple[str, str]]]:
     imp_off = _rva_to_offset(import_rva, section_layout, size_of_headers)
     if imp_off is None:
-        return [], []
+        return [], [], []
 
     dlls: list[str] = []
     apis: list[str] = []
+    pairs: list[tuple[str, str]] = []
     seen_apis: set[str] = set()
     ordinal_flag = 1 << 63 if is_64bit else 1 << 31
     thunk_size = 8 if is_64bit else 4
@@ -146,6 +153,7 @@ def _parse_imports(
             break
 
         name_off = _rva_to_offset(name_rva, section_layout, size_of_headers)
+        dll_name = ""
         if name_off is not None:
             dll_name = _read_cstr(data, name_off, 128).strip()
             if dll_name:
@@ -164,16 +172,22 @@ def _parse_imports(
             if val == 0:
                 break
             if val & ordinal_flag:
+                ord_num = val & 0xFFFF
+                if dll_name:
+                    pairs.append((dll_name, f"ord{ord_num}"))
                 continue
             hint_off = _rva_to_offset(val & 0x7FFFFFFF, section_layout, size_of_headers)
             if hint_off is None or hint_off + 2 >= len(data):
                 continue
             sym = _read_cstr(data, hint_off + 2, 160).strip()
-            if sym and sym not in seen_apis:
-                seen_apis.add(sym)
-                apis.append(sym)
+            if sym:
+                if dll_name:
+                    pairs.append((dll_name, sym))
+                if sym not in seen_apis:
+                    seen_apis.add(sym)
+                    apis.append(sym)
 
-    return dlls, apis
+    return dlls, apis, pairs
 
 
 def parse_pe_bytes(data: bytes) -> PEInfo:
@@ -226,6 +240,12 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
         raw_rvas = struct.unpack_from("<I", data, opt_offset + (108 if is_64bit else 92))[0]
         num_rvas = min(16, raw_rvas) if raw_rvas else 0
 
+    export_rva = 0
+    if (num_rvas == 0 or num_rvas > 0) and opt_size >= (dd_base - opt_offset) + 8:
+        exp_va, exp_sz = struct.unpack_from("<II", data, dd_base)
+        if exp_va > 0 and exp_sz >= 40:
+            export_rva = exp_va
+
     import_rva = 0
     if (num_rvas == 0 or num_rvas > 1) and opt_size >= (dd_base - opt_offset) + 16:
         import_rva, import_sz = struct.unpack_from("<II", data, dd_base + 8)
@@ -233,6 +253,8 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
             import_rva = 0
 
     has_sec_dir = False
+    sec_va = 0
+    sec_size = 0
     if (num_rvas == 0 or num_rvas > 4) and opt_size >= (dd_base - opt_offset) + 40:
         sec_va, sec_size = struct.unpack_from("<II", data, dd_base + 32)
         has_sec_dir = sec_va > 0 and sec_size >= 8
@@ -322,10 +344,43 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
 
     imported_dlls: list[str] = []
     imported_apis: list[str] = []
+    import_pairs: list[tuple[str, str]] = []
     if import_rva > 0:
-        imported_dlls, imported_apis = _parse_imports(
+        imported_dlls, imported_apis, import_pairs = _parse_imports(
             data, import_rva, is_64bit, section_layout, size_of_headers
         )
+    imphash = compute_pe_imphash(import_pairs)
+
+    export_dll_name = ""
+    export_count = 0
+    if export_rva > 0:
+        exp_off = _rva_to_offset(export_rva, section_layout, size_of_headers)
+        if exp_off is not None and exp_off + 40 <= len(data):
+            exp_name_rva = struct.unpack_from("<I", data, exp_off + 12)[0]
+            export_count = struct.unpack_from("<I", data, exp_off + 20)[0]
+            exp_name_off = _rva_to_offset(exp_name_rva, section_layout, size_of_headers)
+            if exp_name_off is not None:
+                export_dll_name = _read_cstr(data, exp_name_off, 128).strip()
+
+    win_cert_valid: Optional[bool] = None
+    if has_sec_dir:
+        # Security directory holds a file offset (not RVA) pointing to WIN_CERTIFICATE
+        if sec_va >= len(data) or sec_va + 8 > len(data):
+            win_cert_valid = False
+        else:
+            cert_len, cert_rev, cert_type = struct.unpack_from("<IHH", data, sec_va)
+            win_cert_valid = (
+                cert_len >= 8
+                and cert_len <= sec_size
+                and sec_va + cert_len <= len(data)
+                and cert_rev in (0x0100, 0x0200)
+                and cert_type in (0x0001, 0x0002, 0x0003, 0x0004)
+            )
+
+    last_raw_end = max([size_of_headers] + [end for _start, end in raw_ranges])
+    if has_sec_dir and sec_va >= last_raw_end and sec_va + sec_size <= len(data):
+        last_raw_end = max(last_raw_end, sec_va + sec_size)
+    overlay_bytes = max(0, len(data) - last_raw_end)
 
     has_tls_callbacks = False
     if tls_rva > 0:
@@ -351,8 +406,13 @@ def parse_pe_bytes(data: bytes) -> PEInfo:
         virtual_expansion_sections=virtual_expansion_sections,
         imported_dlls=imported_dlls,
         imported_apis=imported_apis,
+        imphash=imphash,
+        export_dll_name=export_dll_name,
+        export_count=export_count,
         has_tls_callbacks=has_tls_callbacks,
         suspicious_section_names=suspicious_section_names,
+        win_cert_valid=win_cert_valid,
+        overlay_bytes=overlay_bytes,
     )
 
 
@@ -392,6 +452,9 @@ class PEStaticAnalyzer(BaseDetector):
                 )
             return evidence
 
+        if info.imphash:
+            context.extra["pe_imphash"] = info.imphash
+
         if not info.has_security_directory:
             evidence.append(
                 DetectionEvidence(
@@ -402,6 +465,32 @@ class PEStaticAnalyzer(BaseDetector):
                     strength=EvidenceStrength.WEAK_CONTEXT,
                     description="PE executable does not carry an Authenticode security directory.",
                     file_hash=context.sha256,
+                )
+            )
+        elif info.win_cert_valid is False:
+            evidence.append(
+                DetectionEvidence(
+                    engine=self.name,
+                    engine_version=self.version,
+                    identifier="pe_malformed_authenticode",
+                    category="pe_signature",
+                    strength=EvidenceStrength.WEAK_CONTEXT,
+                    description="PE Authenticode security directory points to malformed or truncated WIN_CERTIFICATE.",
+                    file_hash=context.sha256,
+                )
+            )
+
+        if info.overlay_bytes >= 1024 * 1024 and not info.has_security_directory:
+            evidence.append(
+                DetectionEvidence(
+                    engine=self.name,
+                    engine_version=self.version,
+                    identifier="pe_large_unsigned_overlay",
+                    category="pe_structure",
+                    strength=EvidenceStrength.WEAK_CONTEXT,
+                    description=f"Unsigned PE carries large trailing overlay ({info.overlay_bytes} bytes).",
+                    file_hash=context.sha256,
+                    metadata={"overlay_bytes": info.overlay_bytes},
                 )
             )
 

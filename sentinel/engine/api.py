@@ -15,8 +15,10 @@ from sentinel.engine.detection.hash_engine import HashDetector
 from sentinel.engine.detection.heuristic_engine import HeuristicDetector
 from sentinel.engine.detection.script_analyzer import ScriptStaticAnalyzer
 from sentinel.engine.detection.signature_engine import SignatureIndicatorDetector
+from sentinel.engine.detection.similarity import SimilarityDetector
 from sentinel.engine.detection.static_analyzer import PEStaticAnalyzer
 from sentinel.engine.detection.yara_engine import YaraDetector
+from sentinel.engine.intelligence.auto_updater import AutomatedDefinitionUpdater
 from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.updater import DefinitionUpdater, UpdateResult
 from sentinel.engine.models import (
@@ -26,6 +28,8 @@ from sentinel.engine.models import (
     FileScanResult,
     InspectionCompleteness,
     ProgressCallback,
+    ProtectionHealth,
+    ProtectionState,
     ScanProfile,
     ScanRequest,
     ScanResult,
@@ -67,6 +71,7 @@ class SentinelEngine:
                 SignatureIndicatorDetector(self.definition_store),
                 HeuristicDetector(self.definition_store),
                 PEStaticAnalyzer(),
+                SimilarityDetector(self.definition_store),
                 ELFStaticAnalyzer(),
                 DocumentStaticAnalyzer(),
                 ScriptStaticAnalyzer(),
@@ -197,6 +202,56 @@ class SentinelEngine:
         self.reload_definitions()
         return result
 
+    def verify_update_manifest(
+        self,
+        manifest_path: Path,
+        *,
+        public_key: Optional[Ed25519PublicKey] = None,
+        trusted_keys: Optional[dict[str, Ed25519PublicKey]] = None,
+        revoked_key_ids: Optional[set[str]] = None,
+        hmac_secret: Optional[bytes] = None,
+        allow_rollback: bool = False,
+    ) -> dict[str, object]:
+        """Verify a local signed manifest file without modifying the active database."""
+        updater = DefinitionUpdater(
+            self.definition_store,
+            public_key=public_key,
+            trusted_keys=trusted_keys,
+            revoked_key_ids=revoked_key_ids,
+            hmac_secret=hmac_secret,
+            backup_dir=self.definition_store.db_path.parent / "definitions_lkg",
+        )
+        return updater.verify_manifest_file(Path(manifest_path), allow_rollback=allow_rollback)
+
+    def get_update_history(self, limit: int = 20) -> list[dict[str, str]]:
+        """Return recent definition update and revocation audit events."""
+        return self.definition_store.get_update_history(limit=limit)
+
+    def create_auto_updater(
+        self,
+        *,
+        public_key: Optional[Ed25519PublicKey] = None,
+        trusted_keys: Optional[dict[str, Ed25519PublicKey]] = None,
+        revoked_key_ids: Optional[set[str]] = None,
+        hmac_secret: Optional[bytes] = None,
+        feed_url: Optional[str] = None,
+        local_manifest_dir: Optional[Path] = None,
+        interval_seconds: float = 3600.0,
+    ) -> AutomatedDefinitionUpdater:
+        """Construct a background/on-demand AutomatedDefinitionUpdater wired to reload_definitions."""
+        return AutomatedDefinitionUpdater(
+            self.definition_store,
+            public_key=public_key,
+            trusted_keys=trusted_keys,
+            revoked_key_ids=revoked_key_ids,
+            hmac_secret=hmac_secret,
+            feed_url=feed_url,
+            local_manifest_dir=local_manifest_dir,
+            backup_dir=self.definition_store.db_path.parent / "definitions_lkg",
+            interval_seconds=interval_seconds,
+            on_updated=lambda _res: self.reload_definitions(),
+        )
+
     def get_definition_health(self, *, max_age_days: int = 30) -> dict[str, object]:
         """Return feed freshness and lifecycle health statistics for authoritative definitions."""
         return self.definition_store.health_report(max_age_days=max_age_days)
@@ -204,6 +259,59 @@ class SentinelEngine:
     def audit_definitions(self) -> dict[str, object]:
         """Run integrity, expiry, revocation, and provenance quality checks across stored definitions."""
         return self.definition_store.quality_audit()
+
+    def get_protection_health(
+        self,
+        *,
+        behavioral_summary: Optional[dict[str, object]] = None,
+        kernel_verified: bool = False,
+        max_age_days: int = 30,
+    ) -> ProtectionHealth:
+        """Aggregate detector states, definition freshness, cache metrics, and telemetry into one status."""
+        detectors = self.get_detector_health()
+        degraded = [d.name for d in detectors if d.state == DetectorHealthState.DEGRADED]
+        failed = [d.name for d in detectors if d.state == DetectorHealthState.FAILED]
+        ready_count = sum(1 for d in detectors if d.state == DetectorHealthState.READY)
+
+        def_health = self.get_definition_health(max_age_days=max_age_days)
+        freshness = str(def_health.get("freshness", "empty"))
+        cache_stats = self.get_cache_stats()
+
+        reasons: list[str] = []
+        state = ProtectionState.ACTIVE
+        if not detectors or ready_count == 0 or freshness == "empty":
+            state = ProtectionState.FAILED
+            if not detectors or ready_count == 0:
+                reasons.append("No ready detectors registered")
+            if freshness == "empty":
+                reasons.append("Definition database is empty")
+        else:
+            if failed:
+                reasons.append(f"Failed detector(s): {', '.join(failed)}")
+                state = ProtectionState.DEGRADED
+            if degraded:
+                reasons.append(f"Degraded detector(s): {', '.join(degraded)}")
+                state = ProtectionState.DEGRADED
+            if freshness != "fresh":
+                reasons.append(f"Definitions freshness is {freshness}")
+                state = ProtectionState.DEGRADED
+            if isinstance(behavioral_summary, dict) and behavioral_summary.get("degraded"):
+                reasons.append("Behavioral monitor telemetry degraded")
+                state = ProtectionState.DEGRADED
+
+        return ProtectionHealth(
+            state=state,
+            engine_version=self.config.engine_version,
+            definition_version=str(def_health.get("version", "0.0.0")),
+            definition_freshness=freshness,
+            detectors_ready=ready_count,
+            detectors_total=len(detectors),
+            degraded_detectors=degraded,
+            failed_detectors=failed,
+            reasons=reasons,
+            cache_entries=int(cache_stats.get("entries", 0)),
+            kernel_mode_verified=bool(kernel_verified),
+        )
 
     def restore_definitions_lkg(self) -> bool:
         """Restore the last-known-good definition database snapshot and reload detectors."""
@@ -299,6 +407,7 @@ class SentinelEngine:
 
 
 __all__ = [
+    "AutomatedDefinitionUpdater",
     "CancellationToken",
     "DetectorHealth",
     "DetectorHealthState",
@@ -307,8 +416,11 @@ __all__ = [
     "InspectionCompleteness",
     "IntegrityReport",
     "ProgressCallback",
+    "ProtectionHealth",
+    "ProtectionState",
     "ScanProfile",
     "ScanRequest",
     "ScanResult",
     "SentinelEngine",
+    "UpdateResult",
 ]

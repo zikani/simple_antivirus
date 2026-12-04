@@ -65,6 +65,16 @@ jobs:
       - name: Bandit static security scan
         run: bandit -r sentinel/ scripts/ -ll -q
 
+      - name: Generate CycloneDX SBOM & audit dependencies
+        run: python scripts/generate_sbom.py --output sbom-cyclonedx.json
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-sbom-cyclonedx
+          path: sbom-cyclonedx.json
+          retention-days: 14
+
   native-service-and-protocol:
     name: Native Service & Minifilter Contracts (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

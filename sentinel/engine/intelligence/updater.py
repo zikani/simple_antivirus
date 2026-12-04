@@ -66,6 +66,9 @@ class UpdateResult:
     yara_rules_applied: int
     source: str
     message: str
+    revocations_applied: int = 0
+    hashes_added: int = 0
+    rules_added: int = 0
 
 
 class DefinitionUpdater:
@@ -190,6 +193,79 @@ class DefinitionUpdater:
             allow_rollback=allow_rollback,
             now=now,
         )
+
+    def verify_manifest(
+        self,
+        manifest: DefinitionManifest,
+        *,
+        allow_rollback: bool = False,
+        now: Optional[datetime] = None,
+    ) -> dict[str, Any]:
+        """
+        Perform non-mutating pre-flight cryptographic, schema, key-revocation, and
+        anti-rollback verification on a DefinitionManifest without modifying active DB.
+        """
+        previous_version = self.store.version
+        if manifest.key_id in self._revoked_key_ids or self.store.is_key_revoked(manifest.key_id):
+            raise SignatureVerificationError(
+                f"Signing key {manifest.key_id!r} has been emergency-revoked."
+            )
+
+        verify_pub = (
+            self._resolve_verification_key(manifest.key_id)
+            if manifest.algorithm == "ed25519"
+            else self.public_key
+        )
+        manifest.verify_signature(public_key=verify_pub, hmac_secret=self.hmac_secret)
+        manifest.validate_schema(now=now)
+
+        if manifest.key_id in manifest.revoked_keys:
+            raise SignatureVerificationError(
+                f"Manifest signed by key {manifest.key_id!r} attempts self-revocation without alternate active key."
+            )
+
+        current_tuple = parse_version(previous_version)
+        target_tuple = parse_version(manifest.version)
+        rollback_detected = target_tuple < current_tuple
+        if rollback_detected and not allow_rollback:
+            raise RollbackProtectionError(
+                f"Rollback rejected: manifest version {manifest.version} is older "
+                f"than active version {previous_version}."
+            )
+
+        return {
+            "valid": True,
+            "previous_version": previous_version,
+            "target_version": manifest.version,
+            "key_id": manifest.key_id,
+            "algorithm": manifest.algorithm,
+            "created_at": manifest.created_at,
+            "expires_at": manifest.expires_at,
+            "payload_sha256": manifest.payload_sha256,
+            "entries_count": len(manifest.entries),
+            "yara_rules_count": len(manifest.yara_rules),
+            "revoked_entries_count": len(manifest.revoked_entries),
+            "revoked_rules_count": len(manifest.revoked_rules),
+            "revoked_keys_count": len(manifest.revoked_keys),
+            "rollback_detected": rollback_detected,
+        }
+
+    def verify_manifest_file(
+        self,
+        manifest_path: Path,
+        *,
+        allow_rollback: bool = False,
+        now: Optional[datetime] = None,
+    ) -> dict[str, Any]:
+        """Parse and run non-mutating verification checks against a local manifest JSON file."""
+        try:
+            data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise ValidationError(f"Could not parse manifest JSON: {exc}") from exc
+        manifest = DefinitionManifest.from_dict(data)
+        summary = self.verify_manifest(manifest, allow_rollback=allow_rollback, now=now)
+        summary["source"] = str(manifest_path)
+        return summary
 
     def apply_manifest(
         self,
@@ -323,6 +399,11 @@ class DefinitionUpdater:
                 raise
             raise UpdateError(f"Failed staging definition update: {exc}") from exc
 
+        rev_count = (
+            len(manifest.revoked_entries)
+            + len(manifest.revoked_rules)
+            + len(manifest.revoked_keys)
+        )
         return UpdateResult(
             success=True,
             previous_version=previous_version,
@@ -331,6 +412,9 @@ class DefinitionUpdater:
             yara_rules_applied=len(manifest.yara_rules),
             source=source,
             message=f"Definitions updated to {self.store.version}",
+            revocations_applied=rev_count,
+            hashes_added=len(manifest.entries),
+            rules_added=len(manifest.yara_rules),
         )
 
     def apply_manifest_file(

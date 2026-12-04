@@ -129,6 +129,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     {
                         "health": service.engine.get_definition_health(),
                         "audit": service.engine.audit_definitions(),
+                        "history": service.engine.get_update_history(limit=20),
                     },
                 )
                 return
@@ -308,7 +309,9 @@ class SentinelLocalService:
     def get_status_payload(self) -> dict[str, Any]:
         return {
             "engine_version": ENGINE_VERSION,
+            "protection_health": self.engine.get_protection_health().to_dict(),
             "definitions": self.engine.get_definition_health(),
+            "update_history": self.engine.get_update_history(limit=10),
             "detectors": [d.to_dict() for d in self.engine.get_detector_health()],
             "cache": self.engine.get_cache_stats(),
             "queue_depth": self.jobs.queue_depth(),
@@ -358,6 +361,15 @@ class SentinelLocalService:
             pubkey = loaded
 
         allow_rollback = bool(body.get("allow_rollback", False))
+        verify_only = bool(body.get("verify_only", False))
+        if verify_only:
+            if not (isinstance(body.get("file"), str) and body["file"].strip()):
+                raise ValueError("verify_only requires a 'file' manifest path")
+            return self.engine.verify_update_manifest(
+                Path(body["file"]),
+                public_key=pubkey,
+                allow_rollback=allow_rollback,
+            )
         if isinstance(body.get("file"), str) and body["file"].strip():
             res = self.engine.update_definitions_from_file(
                 Path(body["file"]),
@@ -383,6 +395,7 @@ class SentinelLocalService:
             "version": res.active_version,
             "entries_applied": res.entries_applied,
             "yara_rules_applied": res.yara_rules_applied,
+            "revocations_applied": res.revocations_applied,
             "source": res.source,
             "message": res.message,
         }
