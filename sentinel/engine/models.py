@@ -103,6 +103,9 @@ class ProtectionHealth:
     reasons: list[str] = field(default_factory=list)
     cache_entries: int = 0
     kernel_mode_verified: bool = False
+    tamper_protection_enabled: bool = False
+    self_defense_healthy: bool = True
+    defender_parity_mode: str = "user_mode_bridge"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -117,6 +120,9 @@ class ProtectionHealth:
             "reasons": list(self.reasons),
             "cache_entries": self.cache_entries,
             "kernel_mode_verified": self.kernel_mode_verified,
+            "tamper_protection_enabled": self.tamper_protection_enabled,
+            "self_defense_healthy": self.self_defense_healthy,
+            "defender_parity_mode": self.defender_parity_mode,
         }
 
 
@@ -244,6 +250,9 @@ class ScanRequest:
     behavioral_enabled: bool = True
     heuristic_sensitivity: str = "medium"
     max_workers: int = 4
+    io_workers: int = 2
+    batch_size: int = 16
+    low_priority: bool = False
     queue_maxsize: int = 256
     use_cache: bool = True
     cancellation_token: Optional[CancellationToken] = None
@@ -279,6 +288,8 @@ class ScanRequest:
             self.detector_timeout_seconds, 0.02, 60.0
         )
         self.max_workers = clamp_int(self.max_workers, 1, MAX_WORKERS_CEILING)
+        self.io_workers = clamp_int(self.io_workers, 1, MAX_WORKERS_CEILING)
+        self.batch_size = clamp_int(self.batch_size, 1, 128)
         self.queue_maxsize = clamp_int(self.queue_maxsize, 8, QUEUE_MAXSIZE_CEILING)
 
         sens = str(self.heuristic_sensitivity).lower()

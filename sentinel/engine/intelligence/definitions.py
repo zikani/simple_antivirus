@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections import OrderedDict
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -13,12 +14,15 @@ from typing import Any, Optional
 
 from sentinel.engine.errors import DefinitionError, ValidationError
 from sentinel.engine.intelligence.validator import (
+    DISALLOWED_TRIVIAL_SHA256,
+    YARA_AVAILABLE,
     parse_version,
     parse_yara_metadata,
     validate_definition_entry,
     validate_iso_timestamp,
     validate_sha256,
     validate_yara_rule,
+    yara,
 )
 
 
@@ -73,6 +77,209 @@ class YaraRuleDefinition:
     superseded_by: str = ""
 
 
+_BASELINE_JSON_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
+_BASELINE_PARSED_CACHE: OrderedDict[
+    tuple[str, int, int],
+    tuple[
+        str,
+        tuple[dict[str, Any], ...],
+        tuple[tuple[str, str, str, str, str, str, str, int, str, str, str], ...],
+        tuple[tuple[str, str, str], ...],
+        frozenset[int],
+    ],
+] = OrderedDict()
+_BASELINE_CACHE_LOCK = threading.Lock()
+_MAX_BASELINE_CACHE = 2
+_MAX_SHA_LOOKUP_CACHE = 4096
+
+
+def load_cached_baseline_json(json_path: Path) -> dict[str, Any]:
+    """Load and lightly cache baseline definitions JSON keyed by (path, mtime_ns, size)."""
+    resolved = json_path.resolve()
+    st = resolved.stat()
+    key = (str(resolved), int(st.st_mtime_ns), int(st.st_size))
+    with _BASELINE_CACHE_LOCK:
+        cached = _BASELINE_JSON_CACHE.get(key)
+        if cached is not None:
+            _BASELINE_JSON_CACHE.move_to_end(key)
+            return cached
+    with resolved.open("r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    with _BASELINE_CACHE_LOCK:
+        _BASELINE_JSON_CACHE[key] = data
+        _BASELINE_JSON_CACHE.move_to_end(key)
+        while len(_BASELINE_JSON_CACHE) > _MAX_BASELINE_CACHE:
+            _BASELINE_JSON_CACHE.popitem(last=False)
+    return data
+
+
+def _load_prepared_baseline(json_path: Path) -> tuple[
+    str,
+    tuple[dict[str, Any], ...],
+    tuple[tuple[str, str, str, str, str, str, str, int, str, str, str], ...],
+    tuple[tuple[str, str, str], ...],
+    frozenset[int],
+]:
+    resolved = json_path.resolve()
+    st = resolved.stat()
+    key = (str(resolved), int(st.st_mtime_ns), int(st.st_size))
+    with _BASELINE_CACHE_LOCK:
+        cached = _BASELINE_PARSED_CACHE.get(key)
+        if cached is not None:
+            _BASELINE_PARSED_CACHE.move_to_end(key)
+            return cached
+
+    data = load_cached_baseline_json(resolved)
+    version = str(data.get("version", "1.0.0"))
+    validated_hashes = [
+        validate_definition_entry(entry)
+        for entry in data.get("verified_definitions", [])
+    ]
+
+    baseline_source = "Sentinel Baseline"
+    baseline_version = version
+
+    def _baseline_hash_entry(raw_hash: Any, category: str) -> Optional[dict[str, Any]]:
+        digest = str(raw_hash).strip().lower()
+        if len(digest) != 64:
+            return None
+        try:
+            return validate_definition_entry(
+                {
+                    "sha256": digest,
+                    "category": category or "malware",
+                    "family": category or "malware",
+                    "source": baseline_source,
+                    "identifier": digest[:16],
+                    "version": baseline_version,
+                    "review_status": "verified",
+                    "confidence": "medium",
+                    "validation_tier": "upstream_feed",
+                }
+            )
+        except ValidationError:
+            return None
+
+    for raw_hash in data.get("hash_blacklist", []) or []:
+        entry = _baseline_hash_entry(raw_hash, "blacklist")
+        if entry is not None:
+            validated_hashes.append(entry)
+
+    known_hashes = data.get("known_malware_hashes", {}) or {}
+    if isinstance(known_hashes, dict):
+        for category, hashes in known_hashes.items():
+            for raw_hash in hashes or []:
+                entry = _baseline_hash_entry(raw_hash, str(category))
+                if entry is not None:
+                    validated_hashes.append(entry)
+
+    parsed_yara: list[tuple[str, str, str, str, str, str, str, int, str, str, str]] = []
+    batch_sources: dict[str, str] = {}
+    for idx, rule_content in enumerate(data.get("yara_rules", [])):
+        rule_text = str(rule_content)
+        rule_name = f"builtin_rule_{idx}"
+        meta = parse_yara_metadata(rule_text)
+        for line in rule_text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("rule "):
+                rule_name = stripped.split()[1].rstrip("{").strip()
+                break
+        severity = meta.get("severity", "suspicious").lower()
+        if severity not in ("test_artifact", "malicious", "high", "suspicious"):
+            severity = "suspicious"
+        source = meta.get("source") or "Sentinel Builtin"
+        rationale = meta.get("rationale") or f"Validated builtin rule {rule_name}"
+        family = meta.get("family") or rule_name
+        batch_sources[rule_name] = rule_text
+        tier = "test_only" if "eicar" in rule_name.lower() else "locally_curated"
+        if "eicar" in rule_name.lower():
+            severity = "test_artifact"
+        parsed_yara.append(
+            (
+                rule_name,
+                rule_text,
+                source,
+                rationale,
+                version,
+                "verified",
+                severity,
+                1,
+                family,
+                f"yara:{rule_name}",
+                tier,
+            )
+        )
+
+    if batch_sources:
+        from sentinel.engine.intelligence.validator import YARA_AVAILABLE, yara as _yara_mod
+
+        batch_ok = False
+        if YARA_AVAILABLE and _yara_mod is not None:
+            try:
+                _yara_mod.compile(sources=batch_sources)
+                batch_ok = True
+            except Exception:
+                batch_ok = False
+        if not batch_ok:
+            for row in parsed_yara:
+                rname, rtext = row[0], row[1]
+                rmeta = parse_yara_metadata(rtext)
+                validate_yara_rule(
+                    rname,
+                    rtext,
+                    require_provenance=bool(rmeta.get("source") and rmeta.get("rationale")),
+                )
+
+    ind_rows: list[tuple[str, str, str]] = []
+    for kind_key in (
+        "suspicious_extensions",
+        "double_extension_patterns",
+        "heuristic_folders",
+        "heuristic_extensions",
+    ):
+        for val in data.get(kind_key, []):
+            ind_rows.append((kind_key, str(val), kind_key))
+
+    behavioral = data.get("behavioral_signatures", {}) or {}
+    if isinstance(behavioral, dict):
+        for sig_type, values in behavioral.items():
+            if not isinstance(values, (list, tuple)):
+                continue
+            for val in values:
+                ind_rows.append((str(sig_type), str(val), str(sig_type)))
+
+    file_prios = data.get("file_type_priorities", {}) or {}
+    if isinstance(file_prios, dict):
+        for tier, exts in file_prios.items():
+            if not isinstance(exts, (list, tuple)):
+                continue
+            for ext in exts:
+                ind_rows.append(
+                    (f"file_type_priorities:{tier}", str(ext).lower(), str(tier))
+                )
+
+    prefix_set = frozenset(
+        int(h["sha256"][:16], 16)
+        for h in validated_hashes
+        if not (h["revoked"] or h["review_status"] in ("disabled", "revoked"))
+        and not _is_expired_iso(h["expires_at"])
+    )
+
+    prepared = (
+        version,
+        tuple(validated_hashes),
+        tuple(parsed_yara),
+        tuple(ind_rows),
+        prefix_set,
+    )
+    with _BASELINE_CACHE_LOCK:
+        _BASELINE_PARSED_CACHE[key] = prepared
+        _BASELINE_PARSED_CACHE.move_to_end(key)
+        while len(_BASELINE_PARSED_CACHE) > _MAX_BASELINE_CACHE:
+            _BASELINE_PARSED_CACHE.popitem(last=False)
+    return prepared
+
+
 class DefinitionStore:
     """Thread-safe, validated authoritative definition repository stored in SQLite."""
 
@@ -81,8 +288,9 @@ class DefinitionStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._indicator_cache: dict[str, tuple[str, ...]] = {}
-        self._sha_cache: dict[str, Optional[HashDefinition]] = {}
-        self._sha_cache_loaded = False
+        self._sha_cache: OrderedDict[str, Optional[HashDefinition]] = OrderedDict()
+        self._sha_prefix_set: Optional[frozenset[int]] = None
+        self._baseline_prefix_set: Optional[frozenset[int]] = None
         self._version_cache: Optional[str] = None
         self._init_schema()
         if json_seed_path is not None and json_seed_path.exists():
@@ -199,7 +407,8 @@ class DefinitionStore:
         with self._lock:
             self._indicator_cache.clear()
             self._sha_cache.clear()
-            self._sha_cache_loaded = False
+            self._sha_prefix_set = None
+            self._baseline_prefix_set = None
             self._version_cache = None
 
     def is_empty(self) -> bool:
@@ -308,11 +517,13 @@ class DefinitionStore:
                 ),
             )
             conn.commit()
-            if self._sha_cache_loaded:
-                inactive = enabled == 0 or _is_expired_iso(record.expires_at)
-                self._sha_cache[record.sha256] = None if inactive else record
-            else:
-                self._sha_cache.pop(record.sha256, None)
+            if self._sha_prefix_set is not None:
+                self._sha_prefix_set = None
+            inactive = enabled == 0 or _is_expired_iso(record.expires_at)
+            self._sha_cache[record.sha256] = None if inactive else record
+            self._sha_cache.move_to_end(record.sha256)
+            while len(self._sha_cache) > _MAX_SHA_LOOKUP_CACHE:
+                self._sha_cache.popitem(last=False)
         return record
 
     def _row_to_hash_def(self, r: sqlite3.Row) -> HashDefinition:
@@ -345,24 +556,57 @@ class DefinitionStore:
         if normalized in DISALLOWED_TRIVIAL_SHA256:
             return None
 
+        prefix = int(normalized[:16], 16)
         with self._lock:
-            if not self._sha_cache_loaded:
-                with closing(self._connect()) as conn:
-                    rows = conn.execute(
-                        """
-                        SELECT sha256, category, family, source, identifier, version, added_at,
-                               review_status, definition_id, confidence, validation_tier,
-                               expires_at, revoked, superseded_by, reference
-                        FROM sha256_definitions
-                        WHERE enabled = 1 AND revoked = 0 AND review_status NOT IN ('disabled', 'revoked')
-                        """
-                    ).fetchall()
-                self._sha_cache = {
-                    str(row["sha256"]): self._row_to_hash_def(row)
-                    for row in rows
-                }
-                self._sha_cache_loaded = True
-            hit = self._sha_cache.get(normalized)
+            if normalized in self._sha_cache:
+                self._sha_cache.move_to_end(normalized)
+                hit = self._sha_cache[normalized]
+                if hit is None:
+                    return None
+                if hit.revoked or _is_expired_iso(hit.expires_at, now=now):
+                    return None
+                return hit
+
+            if self._sha_prefix_set is None:
+                if self._baseline_prefix_set is not None:
+                    self._sha_prefix_set = self._baseline_prefix_set
+                else:
+                    with closing(self._connect()) as conn:
+                        rows = conn.execute(
+                            """
+                            SELECT sha256
+                            FROM sha256_definitions
+                            WHERE enabled = 1 AND revoked = 0 AND review_status NOT IN ('disabled', 'revoked')
+                            """
+                        ).fetchall()
+                    self._sha_prefix_set = frozenset(
+                        int(str(row["sha256"])[:16], 16) for row in rows if len(str(row["sha256"])) >= 16
+                    )
+
+            if prefix not in self._sha_prefix_set:
+                self._sha_cache[normalized] = None
+                self._sha_cache.move_to_end(normalized)
+                while len(self._sha_cache) > _MAX_SHA_LOOKUP_CACHE:
+                    self._sha_cache.popitem(last=False)
+                return None
+
+            with closing(self._connect()) as conn:
+                row = conn.execute(
+                    """
+                    SELECT sha256, category, family, source, identifier, version, added_at,
+                           review_status, definition_id, confidence, validation_tier,
+                           expires_at, revoked, superseded_by, reference
+                    FROM sha256_definitions
+                    WHERE sha256 = ? AND enabled = 1 AND revoked = 0 AND review_status NOT IN ('disabled', 'revoked')
+                    LIMIT 1
+                    """,
+                    (normalized,),
+                ).fetchone()
+            hit = self._row_to_hash_def(row) if row is not None else None
+            self._sha_cache[normalized] = hit
+            self._sha_cache.move_to_end(normalized)
+            while len(self._sha_cache) > _MAX_SHA_LOOKUP_CACHE:
+                self._sha_cache.popitem(last=False)
             if hit is None:
                 return None
             if hit.revoked or _is_expired_iso(hit.expires_at, now=now):
@@ -627,93 +871,18 @@ class DefinitionStore:
     def import_json_baseline(self, json_path: Path) -> None:
         """Atomically import a validated JSON definition set without partial state."""
         try:
-            data = json.loads(json_path.read_text(encoding="utf-8"))
+            version, validated_hashes, parsed_yara, ind_rows, prefix_set = _load_prepared_baseline(json_path)
         except Exception as exc:
+            if isinstance(exc, ValidationError):
+                raise
             raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
 
-        version = str(data.get("version", "1.0.0"))
         now = datetime.now(timezone.utc).isoformat()
-
-        validated_hashes = [
-            validate_definition_entry(entry)
-            for entry in data.get("verified_definitions", [])
-        ]
-
-        baseline_source = "Sentinel Baseline"
-        baseline_version = version
-
-        def _baseline_hash_entry(raw_hash: Any, category: str) -> Optional[dict[str, Any]]:
-            digest = str(raw_hash).strip().lower()
-            if len(digest) != 64:
-                return None
-            try:
-                return validate_definition_entry(
-                    {
-                        "sha256": digest,
-                        "category": category or "malware",
-                        "family": category or "malware",
-                        "source": baseline_source,
-                        "identifier": digest[:16],
-                        "version": baseline_version,
-                        "review_status": "verified",
-                        "confidence": "medium",
-                        "validation_tier": "upstream_feed",
-                    }
-                )
-            except ValidationError:
-                return None
-
-        for raw_hash in data.get("hash_blacklist", []) or []:
-            entry = _baseline_hash_entry(raw_hash, "blacklist")
-            if entry is not None:
-                validated_hashes.append(entry)
-
-        known_hashes = data.get("known_malware_hashes", {}) or {}
-        if isinstance(known_hashes, dict):
-            for category, hashes in known_hashes.items():
-                for raw_hash in hashes or []:
-                    entry = _baseline_hash_entry(raw_hash, str(category))
-                    if entry is not None:
-                        validated_hashes.append(entry)
-
-        parsed_yara: list[tuple[str, str, str, str, str, str, str, int, str, str, str]] = []
-        for idx, rule_content in enumerate(data.get("yara_rules", [])):
-            rule_text = str(rule_content)
-            rule_name = f"builtin_rule_{idx}"
-            meta = parse_yara_metadata(rule_text)
-            for line in rule_text.splitlines():
-                stripped = line.strip()
-                if stripped.startswith("rule "):
-                    rule_name = stripped.split()[1].rstrip("{").strip()
-                    break
-            severity = meta.get("severity", "suspicious").lower()
-            if severity not in ("test_artifact", "malicious", "high", "suspicious"):
-                severity = "suspicious"
-            source = meta.get("source") or "Sentinel Builtin"
-            rationale = meta.get("rationale") or f"Validated builtin rule {rule_name}"
-            family = meta.get("family") or rule_name
-            validate_yara_rule(rule_name, rule_text, require_provenance=bool(meta.get("source") and meta.get("rationale")))
-            tier = "test_only" if "eicar" in rule_name.lower() else "locally_curated"
-            if "eicar" in rule_name.lower():
-                severity = "test_artifact"
-            parsed_yara.append(
-                (
-                    rule_name,
-                    rule_text,
-                    source,
-                    rationale,
-                    version,
-                    "verified",
-                    severity,
-                    1,
-                    family,
-                    f"yara:{rule_name}",
-                    tier,
-                )
-            )
 
         with self._lock, closing(self._connect()) as conn:
             try:
+                conn.execute("PRAGMA synchronous = NORMAL")
+                conn.execute("PRAGMA temp_store = MEMORY")
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("DELETE FROM sha256_definitions")
                 conn.execute("DELETE FROM yara_definitions")
@@ -802,34 +971,6 @@ class DefinitionStore:
                         [(*y, now) for y in parsed_yara],
                     )
 
-                ind_rows: list[tuple[str, str, str]] = []
-                for kind_key in (
-                    "suspicious_extensions",
-                    "double_extension_patterns",
-                    "heuristic_folders",
-                    "heuristic_extensions",
-                ):
-                    for val in data.get(kind_key, []):
-                        ind_rows.append((kind_key, str(val), kind_key))
-
-                behavioral = data.get("behavioral_signatures", {}) or {}
-                if isinstance(behavioral, dict):
-                    for sig_type, values in behavioral.items():
-                        if not isinstance(values, (list, tuple)):
-                            continue
-                        for val in values:
-                            ind_rows.append((str(sig_type), str(val), str(sig_type)))
-
-                file_prios = data.get("file_type_priorities", {}) or {}
-                if isinstance(file_prios, dict):
-                    for tier, exts in file_prios.items():
-                        if not isinstance(exts, (list, tuple)):
-                            continue
-                        for ext in exts:
-                            ind_rows.append(
-                                (f"file_type_priorities:{tier}", str(ext).lower(), str(tier))
-                            )
-
                 if ind_rows:
                     conn.executemany(
                         "INSERT OR IGNORE INTO contextual_indicators (kind, value, description) VALUES (?, ?, ?)",
@@ -837,6 +978,7 @@ class DefinitionStore:
                     )
                 conn.commit()
                 self.clear_caches()
+                self._baseline_prefix_set = prefix_set
             except Exception as exc:
                 conn.rollback()
                 if isinstance(exc, ValidationError):
@@ -847,7 +989,7 @@ class DefinitionStore:
         if not json_path.exists():
             return False
         try:
-            data = json.loads(json_path.read_text(encoding="utf-8"))
+            data = load_cached_baseline_json(json_path)
         except Exception as exc:
             raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
 
@@ -1033,7 +1175,6 @@ class DefinitionStore:
     def quality_audit(self, *, now: Optional[datetime] = None) -> dict[str, Any]:
         """Inspect all stored indicators and rules for provenance, expiry, revocation, and anomalies."""
         check_now = now or datetime.now(timezone.utc)
-        all_hashes = self.get_sha256_definitions(only_enabled=False, include_expired=True)
         all_yara = self.get_yara_rules(only_enabled=False, include_expired=True)
 
         by_source: dict[str, int] = {}
@@ -1047,33 +1188,73 @@ class DefinitionStore:
         invalid_timestamps = 0
         untrusted_source_count = 0
         malformed_hashes = 0
-        family_buckets: dict[str, set[str]] = {}
+        total_hashes = 0
+        contradictory = 0
 
-        for item in all_hashes:
-            by_source[item.source] = by_source.get(item.source, 0) + 1
-            by_family[item.family] = by_family.get(item.family, 0) + 1
-            by_confidence[item.confidence] = by_confidence.get(item.confidence, 0) + 1
-            by_review_status[item.review_status] = by_review_status.get(item.review_status, 0) + 1
-            by_validation_tier[item.validation_tier] = by_validation_tier.get(item.validation_tier, 0) + 1
+        trivial_placeholders = ",".join("?" for _ in DISALLOWED_TRIVIAL_SHA256)
+        trivial_params = tuple(sorted(DISALLOWED_TRIVIAL_SHA256))
 
-            family_buckets.setdefault(item.sha256, set()).add(item.category.lower())
-            if not item.source.strip():
-                untrusted_source_count += 1
-            if item.revoked or item.review_status == "revoked":
-                revoked_count += 1
-            if item.expires_at:
-                try:
-                    datetime.fromisoformat(item.expires_at.replace("Z", "+00:00"))
-                    if _is_expired_iso(item.expires_at, now=check_now):
-                        expired_count += 1
-                except ValueError:
-                    invalid_timestamps += 1
+        with self._lock, closing(self._connect()) as conn:
+            conn.row_factory = None
+            row_stats = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN revoked = 1 OR review_status = 'revoked' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN TRIM(COALESCE(source, '')) = '' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE
+                        WHEN sha256 IS NULL
+                          OR LENGTH(TRIM(sha256)) != 64
+                          OR GLOB('*[^0-9a-fA-F]*', TRIM(sha256))
+                          OR LOWER(TRIM(sha256)) IN ({trivial_placeholders})
+                        THEN 1 ELSE 0 END), 0)
+                FROM sha256_definitions
+                """,
+                trivial_params,
+            ).fetchone()
+            if row_stats is not None:
+                total_hashes = int(row_stats[0] or 0)
+                revoked_count += int(row_stats[1] or 0)
+                untrusted_source_count += int(row_stats[2] or 0)
+                malformed_hashes += int(row_stats[3] or 0)
+
+            for col, target in (
+                ("source", by_source),
+                ("family", by_family),
+                ("confidence", by_confidence),
+                ("review_status", by_review_status),
+                ("validation_tier", by_validation_tier),
+            ):
+                for key, cnt in conn.execute(f"SELECT {col}, COUNT(*) FROM sha256_definitions GROUP BY {col}"):
+                    target[str(key)] = int(cnt)
+
+            contra_row = conn.execute(
+                """
+                SELECT COUNT(*) FROM (
+                    SELECT sha256
+                    FROM sha256_definitions
+                    GROUP BY sha256
+                    HAVING COUNT(DISTINCT LOWER(category)) > 1
+                )
+                """
+            ).fetchone()
+            contradictory = int(contra_row[0] or 0) if contra_row is not None else 0
+
+            exp_rows = conn.execute(
+                "SELECT expires_at FROM sha256_definitions WHERE expires_at IS NOT NULL AND expires_at != ''"
+            ).fetchall()
+
+        for (raw_exp,) in exp_rows:
+            exp_s = str(raw_exp)
             try:
-                validate_sha256(item.sha256)
-            except ValidationError:
-                malformed_hashes += 1
+                datetime.fromisoformat(exp_s.replace("Z", "+00:00"))
+                if _is_expired_iso(exp_s, now=check_now):
+                    expired_count += 1
+            except ValueError:
+                invalid_timestamps += 1
 
         invalid_yara: list[str] = []
+        non_empty_yara_sources: dict[str, str] = {}
         for rule in all_yara:
             by_source[rule.source] = by_source.get(rule.source, 0) + 1
             by_review_status[rule.review_status] = by_review_status.get(rule.review_status, 0) + 1
@@ -1087,14 +1268,26 @@ class DefinitionStore:
                         expired_count += 1
                 except ValueError:
                     invalid_timestamps += 1
-            try:
-                validate_yara_rule(rule.rule_name, rule.rule_content)
-            except ValidationError:
+            if not isinstance(rule.rule_name, str) or not rule.rule_name.strip() or not isinstance(rule.rule_content, str) or not rule.rule_content.strip():
                 invalid_yara.append(rule.rule_name)
+            else:
+                non_empty_yara_sources[rule.rule_name] = rule.rule_content
 
-        contradictory = sum(1 for cats in family_buckets.values() if len(cats) > 1)
+        if non_empty_yara_sources and YARA_AVAILABLE and yara is not None:
+            try:
+                # Single batch compile validates all rules in ~50ms instead of N compiler invocations.
+                yara.compile(sources=non_empty_yara_sources)
+            except Exception:
+                for rule in all_yara:
+                    if rule.rule_name not in non_empty_yara_sources:
+                        continue
+                    try:
+                        validate_yara_rule(rule.rule_name, rule.rule_content)
+                    except ValidationError:
+                        invalid_yara.append(rule.rule_name)
+
         return {
-            "total_hashes": len(all_hashes),
+            "total_hashes": total_hashes,
             "total_yara_rules": len(all_yara),
             "expired_count": expired_count,
             "revoked_count": revoked_count,

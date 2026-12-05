@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import mmap
 import os
 import stat
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from typing import Optional
 from sentinel.engine.models import CancellationToken
 
 CHUNK_SIZE = 65536  # 64 KB
+MMAP_THRESHOLD = 512 * 1024  # 512 KiB
 SHARED_CONTENT_BUFFER_LIMIT = 16 * 1024 * 1024  # 16 MiB bounded shared snapshot
 
 
@@ -42,9 +44,9 @@ def read_snapshot_for_scan(
     cancellation_token: Optional[CancellationToken] = None,
 ) -> FileSnapshot:
     """
-    Open target once without following symlinks, verify S_ISREG, stream header,
-    bounded shared content buffer, and SHA-256, and validate pre/post fstat identity
-    so detectors share one atomic snapshot without re-opening the file independently.
+    Open target once without following symlinks, verify S_ISREG, stream or mmap-slice
+    header, bounded shared content buffer, and SHA-256, and validate pre/post fstat
+    identity so detectors share one atomic snapshot without re-opening the file.
     """
     open_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(file_path, open_flags)
@@ -68,45 +70,88 @@ def read_snapshot_for_scan(
             )
 
         hasher = hashlib.sha256()
-        header_buf = bytearray()
-        content_buf = bytearray()
+        header = b""
+        content_bytes: Optional[bytes] = None
         content_truncated = False
         total_bytes = 0
         was_cancelled = False
+        used_mmap = False
 
-        with os.fdopen(fd, "rb", closefd=False) as handle:
-            while True:
-                if cancellation_token is not None and cancellation_token.is_cancelled:
-                    was_cancelled = True
-                    break
-                chunk = handle.read(chunk_size)
-                if not chunk:
-                    break
-                if len(header_buf) < header_limit:
-                    need = header_limit - len(header_buf)
-                    header_buf.extend(chunk[:need])
-                if len(content_buf) < content_limit:
-                    take = content_limit - len(content_buf)
-                    content_buf.extend(chunk[:take])
-                    if len(chunk) > take:
+        if MMAP_THRESHOLD <= st_before.st_size <= (max_bytes if max_bytes is not None else st_before.st_size):
+            try:
+                mm = mmap.mmap(fd, length=int(st_before.st_size), access=mmap.ACCESS_READ)
+                try:
+                    used_mmap = True
+                    mm_len = len(mm)
+                    header = bytes(mm[:header_limit])
+                    if mm_len <= content_limit:
+                        content_bytes = bytes(mm[:mm_len])
+                    else:
+                        content_bytes = bytes(mm[:content_limit])
                         content_truncated = True
-                else:
-                    content_truncated = True
-                hasher.update(chunk)
-                total_bytes += len(chunk)
-                if max_bytes is not None and total_bytes > max_bytes:
-                    return FileSnapshot(
-                        header=bytes(header_buf),
-                        sha256="",
-                        size_bytes=total_bytes,
-                        device_id=int(st_before.st_dev),
-                        inode=int(st_before.st_ino),
-                        mtime_ns=int(st_before.st_mtime_ns),
-                        identity_verified=False,
-                        exceeded_limit=True,
-                        content=None,
-                        content_complete=False,
-                    )
+                    slice_step = max(chunk_size * 16, 1024 * 1024)
+                    mv = memoryview(mm)
+                    try:
+                        for offset in range(0, mm_len, slice_step):
+                            if cancellation_token is not None and cancellation_token.is_cancelled:
+                                was_cancelled = True
+                                break
+                            view_slice = mv[offset : offset + slice_step]
+                            hasher.update(view_slice)
+                            total_bytes += len(view_slice)
+                    finally:
+                        mv.release()
+                finally:
+                    mm.close()
+            except (OSError, ValueError, BufferError):
+                # Fallback to standard buffered read on filesystems/FDs without mmap support
+                used_mmap = False
+                hasher = hashlib.sha256()
+                header = b""
+                content_bytes = None
+                content_truncated = False
+                total_bytes = 0
+                was_cancelled = False
+
+        if not used_mmap:
+            header_buf = bytearray()
+            content_buf = bytearray()
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                handle.seek(0)
+                while True:
+                    if cancellation_token is not None and cancellation_token.is_cancelled:
+                        was_cancelled = True
+                        break
+                    chunk = handle.read(chunk_size)
+                    if not chunk:
+                        break
+                    if len(header_buf) < header_limit:
+                        need = header_limit - len(header_buf)
+                        header_buf.extend(chunk[:need])
+                    if len(content_buf) < content_limit:
+                        take = content_limit - len(content_buf)
+                        content_buf.extend(chunk[:take])
+                        if len(chunk) > take:
+                            content_truncated = True
+                    else:
+                        content_truncated = True
+                    hasher.update(chunk)
+                    total_bytes += len(chunk)
+                    if max_bytes is not None and total_bytes > max_bytes:
+                        return FileSnapshot(
+                            header=bytes(header_buf),
+                            sha256="",
+                            size_bytes=total_bytes,
+                            device_id=int(st_before.st_dev),
+                            inode=int(st_before.st_ino),
+                            mtime_ns=int(st_before.st_mtime_ns),
+                            identity_verified=False,
+                            exceeded_limit=True,
+                            content=None,
+                            content_complete=False,
+                        )
+            header = bytes(header_buf)
+            content_bytes = bytes(content_buf)
 
         st_after = os.fstat(fd)
         identity_ok = (
@@ -118,7 +163,7 @@ def read_snapshot_for_scan(
             and total_bytes == st_after.st_size
         )
         return FileSnapshot(
-            header=bytes(header_buf),
+            header=header,
             sha256=hasher.hexdigest().lower(),
             size_bytes=total_bytes,
             device_id=int(st_after.st_dev),
@@ -127,7 +172,7 @@ def read_snapshot_for_scan(
             identity_verified=identity_ok,
             exceeded_limit=False,
             cancelled=was_cancelled,
-            content=bytes(content_buf) if identity_ok else None,
+            content=content_bytes if identity_ok else None,
             content_complete=identity_ok and not content_truncated,
         )
     finally:

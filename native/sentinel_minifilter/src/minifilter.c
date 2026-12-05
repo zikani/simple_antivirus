@@ -22,6 +22,11 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
     PFLT_FILTER Filter;
     PFLT_PORT ServerPort;
     PFLT_PORT ClientPort;
+    PVOID ObRegistrationHandle;
+    LARGE_INTEGER CmCookie;
+    BOOLEAN CmRegistered;
+    BOOLEAN ProcessNotifyRegistered;
+    BOOLEAN ImageNotifyRegistered;
     FAST_MUTEX PortLock;
     FAST_MUTEX RingLock;
     KEVENT WakeEvent;
@@ -31,6 +36,7 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
     volatile LONG Stopping;
     SentinelMfRingBuffer Ring;
     SentinelMfVerdictCache VerdictCache;
+    SentinelMfDefenderStats DefenderStats;
 } SENTINEL_FILTER_GLOBALS;
 
 static SENTINEL_FILTER_GLOBALS g_SentinelGlobals;
@@ -167,6 +173,186 @@ static VOID SentinelRecordMetadataEvent(
     if (pushed != 0) {
         KeSetEvent(&g_SentinelGlobals.WakeEvent, IO_NO_INCREMENT, FALSE);
     }
+}
+
+static VOID SentinelEnqueueUnicodePathEvent(
+    _In_opt_ PCUNICODE_STRING ImagePath,
+    _In_ SentinelMfOperation Operation,
+    _In_ ULONG Flags,
+    _In_ uint32_t ProcessId
+) {
+    SentinelMfEventRecord* record = NULL;
+    LARGE_INTEGER now;
+    ULONG copyChars = 0;
+    int pushed = 0;
+
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0 ||
+        KeGetCurrentIrql() > APC_LEVEL) {
+        return;
+    }
+
+    record = (SentinelMfEventRecord*)ExAllocatePool2(
+        POOL_FLAG_NON_PAGED,
+        sizeof(SentinelMfEventRecord),
+        SENTINEL_MF_POOL_TAG
+    );
+    if (record == NULL) {
+        return;
+    }
+
+    RtlZeroMemory(record, sizeof(*record));
+    KeQuerySystemTimePrecise(&now);
+    record->magic = SENTINEL_MF_PROTO_MAGIC;
+    record->protocol_version = SENTINEL_MF_PROTO_VERSION;
+    record->operation = (uint32_t)Operation;
+    record->flags = Flags;
+    record->timestamp_utc_ns = (uint64_t)now.QuadPart * 100ULL;
+    record->process_id = ProcessId;
+
+    if (ImagePath != NULL && ImagePath->Buffer != NULL && ImagePath->Length > 0) {
+        copyChars = ImagePath->Length / sizeof(WCHAR);
+        if (copyChars >= SENTINEL_MF_MAX_PATH_CHARS) {
+            copyChars = SENTINEL_MF_MAX_PATH_CHARS - 1u;
+        }
+        if (copyChars > 0) {
+            RtlCopyMemory(record->path_utf16, ImagePath->Buffer, copyChars * sizeof(WCHAR));
+            record->path_utf16[copyChars] = L'\0';
+        }
+    } else {
+        copyChars = 1u;
+        record->path_utf16[0] = L'?';
+        record->path_utf16[1] = L'\0';
+    }
+    record->path_chars = (uint16_t)copyChars;
+
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    pushed = sentinel_mf_ring_push(&g_SentinelGlobals.Ring, record);
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+    ExFreePoolWithTag(record, SENTINEL_MF_POOL_TAG);
+
+    if (pushed != 0) {
+        KeSetEvent(&g_SentinelGlobals.WakeEvent, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static VOID SentinelProcessCreateNotify(
+    _Inout_ PEPROCESS Process,
+    _In_ HANDLE ProcessId,
+    _Inout_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo
+) {
+    UNREFERENCED_PARAMETER(Process);
+    if (CreateInfo == NULL) {
+        return;
+    }
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    g_SentinelGlobals.DefenderStats.process_create_events += 1u;
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+    SentinelEnqueueUnicodePathEvent(
+        CreateInfo->ImageFileName,
+        SENTINEL_MF_OP_PROCESS_CREATE,
+        0x01u,
+        (uint32_t)(ULONG_PTR)ProcessId
+    );
+}
+
+static VOID SentinelLoadImageNotify(
+    _In_opt_ PUNICODE_STRING FullImageName,
+    _In_ HANDLE ProcessId,
+    _In_ PIMAGE_INFO ImageInfo
+) {
+    if (ImageInfo != NULL && ImageInfo->SystemModeImage) {
+        return;
+    }
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    g_SentinelGlobals.DefenderStats.image_load_events += 1u;
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+    SentinelEnqueueUnicodePathEvent(
+        FullImageName,
+        SENTINEL_MF_OP_IMAGE_LOAD,
+        (ULONG)SENTINEL_MF_FLAG_IMAGE_LOAD,
+        (uint32_t)(ULONG_PTR)ProcessId
+    );
+}
+
+static OB_PREOP_CALLBACK_STATUS SentinelObPreProcessCallback(
+    _In_ PVOID RegistrationContext,
+    _Inout_ POB_PRE_OPERATION_INFORMATION OperationInfo
+) {
+    uint32_t protectedPid = 0u;
+    uint32_t targetPid = 0u;
+    uint32_t callerPid = 0u;
+    UNREFERENCED_PARAMETER(RegistrationContext);
+
+    if (OperationInfo == NULL || OperationInfo->ObjectType != *PsProcessType ||
+        OperationInfo->KernelHandle) {
+        return OB_PREOP_SUCCESS;
+    }
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    protectedPid = g_SentinelGlobals.DefenderStats.protected_service_pid;
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+    if (protectedPid == 0u) {
+        return OB_PREOP_SUCCESS;
+    }
+    targetPid = (uint32_t)(ULONG_PTR)PsGetProcessId((PEPROCESS)OperationInfo->Object);
+    callerPid = (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
+    if (targetPid != protectedPid || callerPid == protectedPid || callerPid <= 4u) {
+        return OB_PREOP_SUCCESS;
+    }
+
+    if (OperationInfo->Operation == OB_OPERATION_HANDLE_CREATE ||
+        OperationInfo->Operation == OB_OPERATION_HANDLE_DUPLICATE) {
+        PACCESS_MASK desired = (OperationInfo->Operation == OB_OPERATION_HANDLE_CREATE)
+            ? &OperationInfo->Parameters->CreateHandleInformation.DesiredAccess
+            : &OperationInfo->Parameters->DuplicateHandleInformation.DesiredAccess;
+        uint32_t stripped = 0u;
+        if (sentinel_mf_should_strip_handle_access(1u, 0u, (uint32_t)(*desired), &stripped)) {
+            *desired = (ACCESS_MASK)stripped;
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            g_SentinelGlobals.DefenderStats.ob_stripped_attempts += 1u;
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+        }
+    }
+    return OB_PREOP_SUCCESS;
+}
+
+static NTSTATUS SentinelRegistryCallback(
+    _In_ PVOID CallbackContext,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2
+) {
+    REG_NOTIFY_CLASS notifyClass = (REG_NOTIFY_CLASS)(ULONG_PTR)Argument1;
+    PCUNICODE_STRING keyName = NULL;
+    UNREFERENCED_PARAMETER(CallbackContext);
+
+    if (notifyClass != RegNtPreSetValueKey &&
+        notifyClass != RegNtPreDeleteKey &&
+        notifyClass != RegNtPreRenameKey &&
+        notifyClass != RegNtPreSetKeySecurity) {
+        return STATUS_SUCCESS;
+    }
+    if (ExGetPreviousMode() == KernelMode || Argument2 == NULL) {
+        return STATUS_SUCCESS;
+    }
+    if (NT_SUCCESS(CmCallbackGetKeyObjectIDEx(
+            &g_SentinelGlobals.CmCookie,
+            ((PREG_SET_VALUE_KEY_INFORMATION)Argument2)->Object,
+            NULL,
+            &keyName,
+            0
+        )) && keyName != NULL) {
+        int isProtected = sentinel_mf_is_protected_registry_key(
+            (const uint16_t*)keyName->Buffer,
+            (uint16_t)(keyName->Length / sizeof(WCHAR))
+        );
+        CmCallbackReleaseKeyObjectIDEx(keyName);
+        if (isProtected) {
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            g_SentinelGlobals.DefenderStats.cm_registry_blocks += 1u;
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+            return STATUS_ACCESS_DENIED;
+        }
+    }
+    return STATUS_SUCCESS;
 }
 
 VOID SentinelTelemetryWorkerThread(_In_ PVOID StartContext) {
@@ -639,6 +825,23 @@ NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
         g_SentinelGlobals.WorkerThread = NULL;
     }
 
+    if (g_SentinelGlobals.ProcessNotifyRegistered) {
+        PsSetCreateProcessNotifyRoutineEx(SentinelProcessCreateNotify, TRUE);
+        g_SentinelGlobals.ProcessNotifyRegistered = FALSE;
+    }
+    if (g_SentinelGlobals.ImageNotifyRegistered) {
+        PsRemoveLoadImageNotifyRoutine(SentinelLoadImageNotify);
+        g_SentinelGlobals.ImageNotifyRegistered = FALSE;
+    }
+    if (g_SentinelGlobals.ObRegistrationHandle != NULL) {
+        ObUnRegisterCallbacks(g_SentinelGlobals.ObRegistrationHandle);
+        g_SentinelGlobals.ObRegistrationHandle = NULL;
+    }
+    if (g_SentinelGlobals.CmRegistered) {
+        CmUnRegisterCallback(g_SentinelGlobals.CmCookie);
+        g_SentinelGlobals.CmRegistered = FALSE;
+    }
+
     if (g_SentinelGlobals.Filter != NULL) {
         FltUnregisterFilter(g_SentinelGlobals.Filter);
         g_SentinelGlobals.Filter = NULL;
@@ -689,6 +892,7 @@ NTSTATUS DriverEntry(
     KeInitializeEvent(&g_SentinelGlobals.StopEvent, NotificationEvent, FALSE);
     sentinel_mf_ring_init(&g_SentinelGlobals.Ring);
     sentinel_mf_verdict_cache_init(&g_SentinelGlobals.VerdictCache);
+    sentinel_mf_defender_stats_init(&g_SentinelGlobals.DefenderStats);
 
     status = FltRegisterFilter(DriverObject, &g_FilterRegistration, &g_SentinelGlobals.Filter);
     if (!NT_SUCCESS(status)) {
@@ -750,6 +954,44 @@ NTSTATUS DriverEntry(
     if (!NT_SUCCESS(status)) {
         SentinelUnload(0);
         return status;
+    }
+
+    if (NT_SUCCESS(PsSetCreateProcessNotifyRoutineEx(SentinelProcessCreateNotify, FALSE))) {
+        g_SentinelGlobals.ProcessNotifyRegistered = TRUE;
+    }
+    if (NT_SUCCESS(PsSetLoadImageNotifyRoutine(SentinelLoadImageNotify))) {
+        g_SentinelGlobals.ImageNotifyRegistered = TRUE;
+    }
+
+    {
+        OB_OPERATION_REGISTRATION obOps[1];
+        OB_CALLBACK_REGISTRATION obReg;
+        UNICODE_STRING obAlt;
+        RtlZeroMemory(obOps, sizeof(obOps));
+        RtlZeroMemory(&obReg, sizeof(obReg));
+        RtlInitUnicodeString(&obAlt, L"328511");
+        obOps[0].ObjectType = PsProcessType;
+        obOps[0].Operations = OB_OPERATION_HANDLE_CREATE | OB_OPERATION_HANDLE_DUPLICATE;
+        obOps[0].PreOperation = SentinelObPreProcessCallback;
+        obReg.Version = OB_FLT_REGISTRATION_VERSION;
+        obReg.OperationRegistrationCount = 1;
+        obReg.Altitude = obAlt;
+        obReg.OperationRegistration = obOps;
+        (VOID)ObRegisterCallbacks(&obReg, &g_SentinelGlobals.ObRegistrationHandle);
+    }
+    {
+        UNICODE_STRING cmAlt;
+        RtlInitUnicodeString(&cmAlt, L"328512");
+        if (NT_SUCCESS(CmRegisterCallbackEx(
+                SentinelRegistryCallback,
+                &cmAlt,
+                DriverObject,
+                NULL,
+                &g_SentinelGlobals.CmCookie,
+                NULL
+            ))) {
+            g_SentinelGlobals.CmRegistered = TRUE;
+        }
     }
 
     status = FltStartFiltering(g_SentinelGlobals.Filter);

@@ -28,7 +28,7 @@ static int has_valid_bounded_id(const char* buf, size_t max_len) {
     return 1;
 }
 
-#define SENTINEL_EVENT_FLAGS_MASK 0x1Fu
+#define SENTINEL_EVENT_FLAGS_MASK 0x1FFu
 
 static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_empty) {
     size_t i = 0u;
@@ -189,7 +189,7 @@ SentinelStatusCode sentinel_validate_driver_record(
         return SENTINEL_STATUS_INVALID_VERSION;
     }
     if (record->operation < SENTINEL_DRV_OP_CREATE ||
-        record->operation > SENTINEL_DRV_OP_DELETE) {
+        record->operation > SENTINEL_DRV_OP_WFP_NETWORK) {
         return SENTINEL_STATUS_INVALID_TYPE;
     }
     if ((record->flags & ~SENTINEL_EVENT_FLAGS_MASK) != 0u || record->reserved != 0u) {
@@ -211,6 +211,47 @@ SentinelStatusCode sentinel_validate_driver_record(
         }
     }
     if (record->path_utf16[record->path_chars] != 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    return SENTINEL_STATUS_OK;
+}
+
+SentinelStatusCode sentinel_validate_amsi_request(const SentinelAmsiInspectRequest* req) {
+    if (req == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (req->magic != SENTINEL_PROTO_MAGIC) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (req->protocol_version != SENTINEL_PROTO_VERSION) {
+        return SENTINEL_STATUS_INVALID_VERSION;
+    }
+    if (req->content_size == 0u || req->content_size > (64u * 1024u * 1024u)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    if (!has_valid_bounded_cstr(req->app_name, sizeof(req->app_name), 0) ||
+        !has_valid_bounded_cstr(req->content_name, sizeof(req->content_name), 1) ||
+        !has_valid_bounded_cstr(req->sha256_hex, sizeof(req->sha256_hex), 1)) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    return SENTINEL_STATUS_OK;
+}
+
+SentinelStatusCode sentinel_validate_wfp_event(const SentinelWfpNetworkEvent* evt) {
+    if (evt == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (evt->magic != SENTINEL_PROTO_MAGIC) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (evt->protocol_version != SENTINEL_PROTO_VERSION) {
+        return SENTINEL_STATUS_INVALID_VERSION;
+    }
+    if (evt->outbound > 1u || evt->remote_port == 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (!has_valid_bounded_cstr(evt->remote_addr, sizeof(evt->remote_addr), 0) ||
+        !has_valid_bounded_cstr(evt->remote_host, sizeof(evt->remote_host), 1)) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
     return SENTINEL_STATUS_OK;

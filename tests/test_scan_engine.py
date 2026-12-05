@@ -69,7 +69,10 @@ class TestScanEngine:
     def test_scan_file_size_limit(self, temp_file_dir: Path):
         """Test file size limit."""
         large_file = temp_file_dir / "large.txt"
-        large_file.write_text("x" * 20 * 1024 * 1024)  # 20 MB
+        chunk = b"x" * (1024 * 1024)
+        with large_file.open("wb") as fh:
+            for _ in range(20):
+                fh.write(chunk)  # 20 MB
         
         engine = ScanEngine(ScanType.CUSTOM, custom_path=str(temp_file_dir))
         result = engine._scan_file(large_file, max_size_mb=10, scan_large=False)

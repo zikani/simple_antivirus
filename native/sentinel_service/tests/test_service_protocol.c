@@ -323,6 +323,55 @@ static void test_service_crash_recovery_utf16_validation_and_throughput(void) {
     TEST_CHECK(health.events_dispatched == SENTINEL_SVC_MAX_QUEUE * 3u);
 }
 
+static void test_defender_parity_ops_amsi_and_wfp_validators(void) {
+    SentinelServiceContext ctx;
+    SentinelDriverRecordWire rec;
+    SentinelIpcMessage out_msg;
+    SentinelAmsiInspectRequest amsi;
+    SentinelWfpNetworkEvent wfp;
+
+    sentinel_svc_init(&ctx);
+    TEST_CHECK(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
+
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = SENTINEL_PROTO_MAGIC;
+    rec.protocol_version = SENTINEL_PROTO_VERSION;
+    rec.operation = SENTINEL_DRV_OP_IMAGE_LOAD;
+    rec.timestamp_utc_ns = 1732800000000000000ULL;
+    rec.process_id = 777u;
+    fill_utf16_ascii(&rec, "C:\\Windows\\System32\\evil.dll");
+    TEST_CHECK(sentinel_svc_ingest_driver_record(&ctx, &rec, sizeof(rec)) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_svc_pop_event(&ctx, &out_msg) == SENTINEL_STATUS_OK);
+    TEST_CHECK((out_msg.header.flags & SENTINEL_FLAG_IMAGE_LOAD) != 0u);
+    TEST_CHECK((out_msg.header.flags & SENTINEL_FLAG_EXECUTE_INTENT) != 0u);
+
+    memset(&amsi, 0, sizeof(amsi));
+    amsi.magic = SENTINEL_PROTO_MAGIC;
+    amsi.protocol_version = SENTINEL_PROTO_VERSION;
+    amsi.session_id = 12u;
+    amsi.content_size = 512u;
+    snprintf(amsi.app_name, sizeof(amsi.app_name), "PowerShell_7.4");
+    snprintf(amsi.content_name, sizeof(amsi.content_name), "script.ps1");
+    TEST_CHECK(sentinel_validate_amsi_request(&amsi) == SENTINEL_STATUS_OK);
+
+    amsi.content_size = 0u;
+    TEST_CHECK(sentinel_validate_amsi_request(&amsi) == SENTINEL_STATUS_INVALID_LENGTH);
+
+    memset(&wfp, 0, sizeof(wfp));
+    wfp.magic = SENTINEL_PROTO_MAGIC;
+    wfp.protocol_version = SENTINEL_PROTO_VERSION;
+    wfp.process_id = 777u;
+    wfp.remote_port = 4444u;
+    wfp.ip_protocol = 6u;
+    wfp.outbound = 1u;
+    snprintf(wfp.remote_addr, sizeof(wfp.remote_addr), "198.51.100.42");
+    snprintf(wfp.remote_host, sizeof(wfp.remote_host), "c2.example.invalid");
+    TEST_CHECK(sentinel_validate_wfp_event(&wfp) == SENTINEL_STATUS_OK);
+
+    wfp.remote_port = 0u;
+    TEST_CHECK(sentinel_validate_wfp_event(&wfp) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+}
+
 int main(void) {
     test_protocol_validation_rejects_bad_messages();
     test_driver_record_protocol_validation_and_ingestion();
@@ -330,6 +379,7 @@ int main(void) {
     test_service_queue_overflow_auth_and_disconnects();
     test_policy_snapshot_monotonic_and_deadline_bounds();
     test_service_crash_recovery_utf16_validation_and_throughput();
+    test_defender_parity_ops_amsi_and_wfp_validators();
     printf("All native service & protocol C tests passed.\n");
     return 0;
 }

@@ -252,26 +252,26 @@ def test_readme_and_workflows_consistency() -> None:
     import json
     from sentinel.version import __version__
 
-    assert __version__ == "1.3.1"
+    assert __version__ == "1.3.3"
     repo_root = Path(__file__).resolve().parent.parent
     iss_text = (repo_root / "packaging" / "installer" / "sentinel_setup.iss").read_text(encoding="utf-8")
-    assert '#define MyAppVersion "1.3.1"' in iss_text
+    assert '#define MyAppVersion "1.3.3"' in iss_text
 
     sig_meta = json.loads((repo_root / "data" / "signatures.json").read_text(encoding="utf-8"))
-    assert sig_meta["version"] == "1.3.1"
+    assert sig_meta["version"] == "1.3.3"
 
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     for expected in (
         "## Released Files",
         "| Platform | Package | Direct Release Asset URL",
-        "SentinelAV-Setup-1.3.1-x64.exe",
-        "SentinelAV-Setup-1.3.1-x64.exe.sha256",
+        "SentinelAV-Setup-1.3.3-x64.exe",
+        "SentinelAV-Setup-1.3.3-x64.exe.sha256",
         "SentinelAV-windows-x64-portable.zip",
         "SentinelAV-windows-x64-portable.zip.sha256",
         "SentinelAV-linux-x64.tar.gz",
         "SentinelAV-linux-x64.tar.gz.sha256",
         "SHA256SUMS.txt",
-        "/releases/download/v1.3.1/",
+        "/releases/download/v1.3.3/",
         "/releases",
         "/issues",
         "/forks",
@@ -299,7 +299,7 @@ def test_readme_and_workflows_consistency() -> None:
         repo_root / ".github" / "workflows" / "release.yml",
         ("verify-release", "build-windows", "build-linux", "publish-release"),
     )
-    assert 'default: "v1.3.1"' in release_text
+    assert 'default: "v1.3.3"' in release_text
     assert "SentinelAV-Setup-*.exe" in release_text
     assert "SentinelAV-windows-x64-portable.zip" in release_text
     assert "SentinelAV-linux-x64.tar.gz" in release_text
@@ -325,7 +325,7 @@ def test_generate_sbom_cyclonedx(tmp_path: Path) -> None:
     payload = json.loads(out_path.read_text(encoding="utf-8"))
     assert payload["bomFormat"] == "CycloneDX"
     assert payload["specVersion"] == "1.5"
-    assert payload["metadata"]["component"]["version"] == "1.3.1"
+    assert payload["metadata"]["component"]["version"] == "1.3.3"
     names = {comp["name"] for comp in payload["components"]}
     assert "cryptography" in names
     assert "yara-python" in names

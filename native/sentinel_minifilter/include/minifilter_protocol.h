@@ -34,8 +34,28 @@ typedef enum SentinelMfOperation {
     SENTINEL_MF_OP_CREATE = 1,
     SENTINEL_MF_OP_CLEANUP_MODIFIED = 2,
     SENTINEL_MF_OP_RENAME = 3,
-    SENTINEL_MF_OP_DELETE = 4
+    SENTINEL_MF_OP_DELETE = 4,
+    SENTINEL_MF_OP_PROCESS_CREATE = 5,
+    SENTINEL_MF_OP_IMAGE_LOAD = 6,
+    SENTINEL_MF_OP_OB_HANDLE_STRIP = 7,
+    SENTINEL_MF_OP_REGISTRY_PROTECT = 8
 } SentinelMfOperation;
+
+typedef enum SentinelMfEventFlags {
+    SENTINEL_MF_FLAG_IMAGE_LOAD = 0x20u,
+    SENTINEL_MF_FLAG_PROCESS_PROTECT = 0x40u,
+    SENTINEL_MF_FLAG_ELAM_VERIFIED = 0x80u,
+    SENTINEL_MF_FLAG_WFP_NETWORK = 0x100u,
+    SENTINEL_MF_FLAG_AMSI_BUFFER = 0x200u
+} SentinelMfEventFlags;
+
+#define SENTINEL_OB_PROCESS_TERMINATE      0x0001u
+#define SENTINEL_OB_PROCESS_VM_OPERATION   0x0008u
+#define SENTINEL_OB_PROCESS_VM_WRITE       0x0020u
+#define SENTINEL_OB_PROCESS_SUSPEND_RESUME 0x0800u
+#define SENTINEL_OB_STRIP_MASK \
+    (SENTINEL_OB_PROCESS_TERMINATE | SENTINEL_OB_PROCESS_VM_OPERATION | \
+     SENTINEL_OB_PROCESS_VM_WRITE | SENTINEL_OB_PROCESS_SUSPEND_RESUME)
 
 typedef enum SentinelMfVerdictAction {
     SENTINEL_MF_ACTION_ALLOW = 0,
@@ -413,6 +433,113 @@ static __inline SentinelMfVerdictAction sentinel_mf_evaluate_pre_create(
     }
     cache->cache_misses += 1u;
     return SENTINEL_MF_ACTION_ALLOW;
+}
+
+typedef struct SentinelMfDefenderStats {
+    uint64_t process_create_events;
+    uint64_t image_load_events;
+    uint64_t ob_stripped_attempts;
+    uint64_t cm_registry_blocks;
+    uint32_t protected_service_pid;
+    uint32_t elam_verified;
+} SentinelMfDefenderStats;
+
+static __inline void sentinel_mf_defender_stats_init(SentinelMfDefenderStats* stats) {
+    if (!stats) {
+        return;
+    }
+    stats->process_create_events = 0u;
+    stats->image_load_events = 0u;
+    stats->ob_stripped_attempts = 0u;
+    stats->cm_registry_blocks = 0u;
+    stats->protected_service_pid = 0u;
+    stats->elam_verified = 0u;
+}
+
+static __inline int sentinel_mf_should_strip_handle_access(
+    uint32_t target_is_protected_sentinel_pid,
+    uint32_t caller_is_system_or_self,
+    uint32_t desired_access,
+    uint32_t* out_stripped_access
+) {
+    uint32_t stripped = desired_access;
+    if (out_stripped_access) {
+        *out_stripped_access = desired_access;
+    }
+    if (!target_is_protected_sentinel_pid || caller_is_system_or_self) {
+        return 0;
+    }
+    stripped = desired_access & ~SENTINEL_OB_STRIP_MASK;
+    if (out_stripped_access) {
+        *out_stripped_access = stripped;
+    }
+    return stripped != desired_access ? 1 : 0;
+}
+
+static __inline int sentinel_mf_utf16_contains_ci(
+    const uint16_t* haystack,
+    uint16_t haystack_chars,
+    const char* ascii_needle
+) {
+    uint16_t needle_len = 0u;
+    uint16_t i;
+    if (!haystack || !ascii_needle || haystack_chars == 0u) {
+        return 0;
+    }
+    while (ascii_needle[needle_len] != '\0') {
+        needle_len += 1u;
+    }
+    if (needle_len == 0u || needle_len > haystack_chars) {
+        return 0;
+    }
+    for (i = 0u; i <= (uint16_t)(haystack_chars - needle_len); ++i) {
+        uint16_t j;
+        int matched = 1;
+        for (j = 0u; j < needle_len; ++j) {
+            uint16_t hc = haystack[i + j];
+            uint16_t nc = (uint16_t)(unsigned char)ascii_needle[j];
+            if (hc >= (uint16_t)'A' && hc <= (uint16_t)'Z') {
+                hc = (uint16_t)(hc + 32u);
+            }
+            if (nc >= (uint16_t)'A' && nc <= (uint16_t)'Z') {
+                nc = (uint16_t)(nc + 32u);
+            }
+            if (hc != nc) {
+                matched = 0;
+                break;
+            }
+        }
+        if (matched) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static __inline int sentinel_mf_is_protected_registry_key(
+    const uint16_t* key_utf16,
+    uint16_t key_chars
+) {
+    if (!key_utf16 || key_chars == 0u) {
+        return 0;
+    }
+    if (sentinel_mf_utf16_contains_ci(key_utf16, key_chars, "\\services\\sentinelservice") ||
+        sentinel_mf_utf16_contains_ci(key_utf16, key_chars, "\\services\\sentinelminifilter") ||
+        sentinel_mf_utf16_contains_ci(key_utf16, key_chars, "\\software\\sentinelsecurity")) {
+        return 1;
+    }
+    return 0;
+}
+
+static __inline uint32_t sentinel_mf_verdict_cache_bump_epoch(
+    SentinelMfVerdictCache* cache
+) {
+    if (!cache) {
+        return 0u;
+    }
+    cache->active_policy_version += 1u;
+    sentinel_mf_verdict_cache_invalidate_all(cache);
+    return cache->active_policy_version;
 }
 
 #ifdef __cplusplus

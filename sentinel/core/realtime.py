@@ -36,6 +36,7 @@ from sentinel.engine.behavioral import (
 )
 from sentinel.engine.models import FileOutcome, Verdict
 from sentinel.engine.scanning.traversal import is_path_excluded, normalize_path
+from sentinel.engine.scanning.usb_monitor import USBScanEvent
 from sentinel.engine.verdict import VerdictPolicy
 from sentinel.utils.paths import app_data_dir, quarantine_dir
 
@@ -329,6 +330,11 @@ class RealTimeProtection(QObject):
         self._behavioral_enabled = bool(behavioral_monitoring)
         self.behavioral_monitor: BehavioralMonitorEngine = self._engine.create_behavioral_monitor()
         self.behavioral_monitor._on_alert = self._on_behavioral_alert
+        self.usb_monitor = self._engine.create_usb_monitor(
+            auto_scan_on_connect=True,
+            poll_interval_seconds=2.5,
+            on_event=self._on_usb_event,
+        )
 
         default_rec_db = app_data_dir() / "realtime_recovery.db"
         self._recovery_store = PersistentRecoveryStore(recovery_db_path or default_rec_db)
@@ -371,6 +377,38 @@ class RealTimeProtection(QObject):
         self._monitoring_errors = 0
         self._last_error: Optional[str] = None
         self._restarts_attempted = 0
+
+    def _on_usb_event(self, event: USBScanEvent) -> None:
+        """Surface BadUSB alerts and threats discovered on newly inserted USB drives."""
+        if event.event_type == "badusb_alert":
+            threat = ThreatItem(
+                path=str(event.device.mount_path),
+                threat_type=ThreatType.HEURISTIC,
+                reason=event.error or "Composite USB HID/mass-storage anomaly",
+                severity="high",
+            )
+            self.threat_detected.emit(threat)
+            if self.logger and self.logger.db:
+                self.logger.log_threat_found(threat.path, threat.threat_type.value)
+        elif event.event_type == "scan_completed" and event.scan_result is not None:
+            for res in event.scan_result.files:
+                if res.verdict in (Verdict.MALICIOUS, Verdict.SUSPICIOUS, Verdict.TEST_ARTIFACT):
+                    t_type = (
+                        ThreatType.TEST
+                        if res.verdict == Verdict.TEST_ARTIFACT
+                        else ThreatType.KNOWN
+                        if res.verdict == Verdict.MALICIOUS
+                        else ThreatType.SUSPICIOUS
+                    )
+                    threat = ThreatItem(
+                        path=str(res.path),
+                        threat_type=t_type,
+                        reason=res.reason or "Threat detected on USB drive",
+                        severity="high" if t_type == ThreatType.KNOWN else "medium",
+                    )
+                    self.threat_detected.emit(threat)
+                    if self.logger and self.logger.db:
+                        self.logger.log_threat_found(threat.path, threat.threat_type.value)
 
     def _on_behavioral_alert(self, alert: BehavioralAlert) -> None:
         """Surface high/critical behavioral alerts through standard protection event pipeline."""
@@ -673,6 +711,7 @@ class RealTimeProtection(QObject):
             self._start_watchdog()
             if self._behavioral_enabled:
                 self.behavioral_monitor.start()
+            self.usb_monitor.start()
             self._update_health()
 
             if self._startup_reconcile_enabled and self._watched_paths:
@@ -714,6 +753,7 @@ class RealTimeProtection(QObject):
             return True
 
         try:
+            self.usb_monitor.stop()
             if self._behavioral_enabled:
                 self.behavioral_monitor.stop()
             self._stop_watchdog()
@@ -1327,6 +1367,7 @@ class RealTimeProtection(QObject):
             "tamper_issues": list(self._tamper_issues),
             "behavioral_alerts": self.behavioral_monitor.summary().total_alerts,
             "behavioral_active": self.behavioral_monitor.summary().monitoring_active,
+            "usb_monitor": self.usb_monitor.status(),
             "last_error": self._last_error,
             "reasons": reasons,
         }

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag / version label (e.g. v1.3.1)"
+        description: "Release tag / version label (e.g. v1.3.3)"
         required: true
-        default: "v1.3.1"
+        default: "v1.3.3"
 
 permissions:
   contents: write
@@ -118,7 +118,7 @@ jobs:
         run: |
           $rawTag = "${{ inputs.version || github.ref_name }}"
           $appVersion = $rawTag.TrimStart('v')
-          if ([string]::IsNullOrWhiteSpace($appVersion) -or $appVersion -eq "main" -or $appVersion -eq "master") { $appVersion = "1.3.1" }
+          if ([string]::IsNullOrWhiteSpace($appVersion) -or $appVersion -eq "main" -or $appVersion -eq "master") { $appVersion = "1.3.3" }
           python scripts/build_installer.py --skip-assets --skip-nuitka --version $appVersion
           $setupExe = Get-ChildItem dist/installer -Filter "SentinelAV-Setup-*.exe" | Select-Object -First 1
           if (-not $setupExe) {

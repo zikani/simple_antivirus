@@ -18,6 +18,7 @@ from sentinel.engine.response.quarantine import (
     QuarantineError,
     RecoverableQuarantineService,
 )
+from sentinel.engine.response.tamper import TamperLockError
 from sentinel.engine.scanning.cache import ScanCache
 from sentinel.utils.paths import quarantine_dir
 
@@ -319,6 +320,123 @@ def _cmd_quarantine_restore(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
+def _cmd_usb_status(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        daemon = engine.create_usb_monitor()
+        devices = [d.to_dict() for d in daemon.list_devices()]
+        payload = {"connected_count": len(devices), "devices": devices}
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Removable USB volumes: {len(devices)}")
+            for d in devices:
+                print(f"  {d['mount_path']}  [{d['device_id']}]  label={d['label'] or '-'}")
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
+def _cmd_usb_scan(args: argparse.Namespace) -> int:
+    from sentinel.engine.scanning.usb_monitor import USBDeviceInfo
+
+    engine = _build_engine(args)
+    try:
+        daemon = engine.create_usb_monitor()
+        devices = daemon.list_devices()
+        target_arg = getattr(args, "target", None)
+        if target_arg:
+            tp = Path(target_arg)
+            devices = [d for d in devices if d.mount_path == tp] or [
+                USBDeviceInfo(device_id=f"manual:{tp}", mount_path=tp, label=tp.name)
+            ]
+        events = [daemon.scan_device(d) for d in devices]
+        threats = sum(ev.threats_found for ev in events)
+        errors = [ev.error for ev in events if ev.error]
+        payload = {
+            "scanned_devices": len(events),
+            "threats_found": threats,
+            "events": [ev.to_dict() for ev in events],
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"USB scan finished: devices={len(events)}, threats_found={threats}")
+            for ev in events:
+                if ev.error:
+                    print(f"  [ERROR] {ev.device.mount_path}: {ev.error}")
+        if threats > 0:
+            return EXIT_THREAT
+        if errors:
+            return EXIT_ERROR
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
+def _cmd_usb_watch(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        daemon = engine.create_usb_monitor(
+            poll_interval_seconds=float(args.interval),
+            auto_scan_on_connect=not args.no_auto_scan,
+        )
+        events = daemon.poll_once()
+        if int(args.cycles) > 1:
+            import time
+
+            for _ in range(int(args.cycles) - 1):
+                time.sleep(max(0.05, float(args.interval)))
+                events.extend(daemon.poll_once())
+        payload = {
+            "status": daemon.status(),
+            "events": [ev.to_dict() for ev in events],
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"USB monitor polled ({len(events)} event(s) observed).")
+        return EXIT_THREAT if any(ev.threats_found > 0 for ev in events) else EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
+def _cmd_tamper(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        sub = getattr(args, "tamper_cmd", "status")
+        passphrase = getattr(args, "passphrase", "") or ""
+        if sub == "enable":
+            engine.tamper_lock.enable(passphrase)
+            payload = {"action": "enable", **engine.tamper_lock.status()}
+        elif sub == "disable":
+            engine.tamper_lock.disable(passphrase)
+            payload = {"action": "disable", **engine.tamper_lock.status()}
+        elif sub == "verify":
+            sd = engine.get_self_defense_status()
+            if args.json:
+                print(json.dumps(sd, indent=2))
+            else:
+                print(f"Self-defense healthy={sd['healthy']} tamper_enabled={sd['tamper_lock']['enabled']}")
+            return EXIT_CLEAN if sd["healthy"] else EXIT_ERROR
+        else:
+            payload = engine.get_self_defense_status()
+
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(json.dumps(payload, indent=2))
+        return EXIT_CLEAN
+    except (TamperLockError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(f"Tamper protection error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    finally:
+        engine.shutdown()
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--definitions-db", default=argparse.SUPPRESS, help="Path to DefinitionStore SQLite database.")
@@ -376,6 +494,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_qrest.add_argument("--unverified", action="store_true", help="Explicitly bypass metadata HMAC for damaged recovery.")
     p_qrest.add_argument("--dest", help="Override destination path (used with --unverified).")
     p_qrest.set_defaults(func=_cmd_quarantine_restore)
+
+    p_usb = sub.add_parser("usb", parents=[common], help="Monitor and scan USB removable storage devices.")
+    usb_sub = p_usb.add_subparsers(dest="usb_cmd", required=True)
+
+    p_usb_status = usb_sub.add_parser("status", parents=[common], help="List detected removable USB storage devices.")
+    p_usb_status.set_defaults(func=_cmd_usb_status)
+
+    p_usb_scan = usb_sub.add_parser("scan", parents=[common], help="Scan connected USB removable storage drives.")
+    p_usb_scan.add_argument("--target", help="Specific USB mount path to scan.")
+    p_usb_scan.set_defaults(func=_cmd_usb_scan)
+
+    p_usb_watch = usb_sub.add_parser("watch", parents=[common], help="Poll USB arrival/removal events and auto-scan.")
+    p_usb_watch.add_argument("--interval", type=float, default=1.0, help="Polling interval in seconds.")
+    p_usb_watch.add_argument("--cycles", type=int, default=1, help="Number of polling cycles to execute.")
+    p_usb_watch.add_argument("--no-auto-scan", action="store_true", help="Report USB events without scanning.")
+    p_usb_watch.set_defaults(func=_cmd_usb_watch)
+
+    p_tamper = sub.add_parser("tamper", parents=[common], help="Manage Sentinel AV self-defense & tamper protection lock.")
+    t_sub = p_tamper.add_subparsers(dest="tamper_cmd", required=True)
+
+    p_t_status = t_sub.add_parser("status", parents=[common], help="Inspect self-defense & tamper lock status.")
+    p_t_status.set_defaults(func=_cmd_tamper)
+
+    p_t_verify = t_sub.add_parser("verify", parents=[common], help="Verify Sentinel integrity, SDDL ACLs, and watchdog.")
+    p_t_verify.set_defaults(func=_cmd_tamper)
+
+    p_t_enable = t_sub.add_parser("enable", parents=[common], help="Enable tamper lock with admin passphrase.")
+    p_t_enable.add_argument("--passphrase", required=True, help="Admin passphrase (min 8 chars).")
+    p_t_enable.set_defaults(func=_cmd_tamper)
+
+    p_t_disable = t_sub.add_parser("disable", parents=[common], help="Disable tamper lock after verifying passphrase.")
+    p_t_disable.add_argument("--passphrase", required=True, help="Current admin passphrase.")
+    p_t_disable.set_defaults(func=_cmd_tamper)
 
     return parser
 

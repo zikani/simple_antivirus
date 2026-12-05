@@ -23,6 +23,8 @@ from sentinel.engine.response.quarantine import (
     QuarantineError,
     RecoverableQuarantineService,
 )
+from sentinel.engine.response.tamper import TamperLockError
+from sentinel.engine.scanning.usb_monitor import USBDeviceInfo, USBMassStorageDaemon
 from sentinel.service.job_manager import QueueFullError, ScanJobManager
 from sentinel.utils.paths import quarantine_dir
 
@@ -139,6 +141,14 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(HTTPStatus.OK, {"items": items, "count": len(items)})
                 return
 
+            if path == "/api/v1/usb/status":
+                self._send_json(HTTPStatus.OK, service.usb_monitor.status())
+                return
+
+            if path == "/api/v1/security/self-defense":
+                self._send_json(HTTPStatus.OK, service.engine.get_self_defense_status())
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:
@@ -227,6 +237,79 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
                 return
 
+            if path == "/api/v1/usb/scan":
+                body = self._read_json_body()
+                if body is None:
+                    return
+                events = service.scan_usb(body.get("mount_path"))
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "scanned": len(events),
+                        "threats_found": sum(ev.get("threats_found", 0) for ev in events),
+                        "events": events,
+                    },
+                )
+                return
+
+            if path == "/api/v1/security/tamper-lock":
+                body = self._read_json_body()
+                if body is None:
+                    return
+                action = str(body.get("action", "status")).lower()
+                passphrase = body.get("passphrase")
+                if not isinstance(passphrase, str):
+                    passphrase = ""
+                try:
+                    if action == "enable":
+                        service.engine.tamper_lock.enable(passphrase)
+                    elif action == "disable":
+                        service.engine.tamper_lock.disable(passphrase)
+                    elif action == "verify":
+                        ok = service.engine.tamper_lock.verify_passphrase(passphrase)
+                        self._send_json(
+                            HTTPStatus.OK if ok else HTTPStatus.FORBIDDEN,
+                            {"verified": ok, **service.engine.tamper_lock.status()},
+                        )
+                        return
+                    self._send_json(HTTPStatus.OK, service.engine.tamper_lock.status())
+                except TamperLockError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            if path == "/api/v1/scan/buffer":
+                import base64
+
+                body = self._read_json_body()
+                if body is None:
+                    return
+                raw_b64 = body.get("content_base64")
+                raw_text = body.get("content")
+                if isinstance(raw_b64, str):
+                    try:
+                        buf = base64.b64decode(raw_b64.encode("ascii"), validate=True)
+                    except Exception:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid content_base64"})
+                        return
+                elif isinstance(raw_text, str):
+                    buf = raw_text.encode("utf-8", errors="replace")
+                else:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "Provide 'content_base64' or 'content'"},
+                    )
+                    return
+                res = service.engine.scan_buffer(
+                    buf,
+                    filename=str(body.get("filename", "amsi_buffer.bin")),
+                    source=str(body.get("source", "api")),
+                    yara_enabled=bool(body.get("yara_enabled", True)),
+                )
+                self._send_json(HTTPStatus.OK, res.to_dict())
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     return SentinelRequestHandler
@@ -263,6 +346,7 @@ class SentinelLocalService:
         self._owns_engine = engine is None
         self.vault_dir = Path(vault_dir) if vault_dir else quarantine_dir()
         self.jobs = ScanJobManager(self.engine, max_queued=max_queued_jobs)
+        self.usb_monitor = USBMassStorageDaemon(self.engine)
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -295,6 +379,7 @@ class SentinelLocalService:
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=3.0)
             self._thread = None
+        self.usb_monitor.stop()
         self.jobs.shutdown()
         if self._owns_engine:
             self.engine.shutdown()
@@ -306,6 +391,14 @@ class SentinelLocalService:
     def __exit__(self, *_args: object) -> None:
         self.stop()
 
+    def scan_usb(self, mount_path: Optional[str] = None) -> list[dict[str, Any]]:
+        if mount_path:
+            mp = Path(mount_path)
+            dev = USBDeviceInfo(device_id=f"manual:{mp}", mount_path=mp, label=mp.name)
+            return [self.usb_monitor.scan_device(dev).to_dict()]
+        devices = self.usb_monitor.list_devices()
+        return [self.usb_monitor.scan_device(d).to_dict() for d in devices]
+
     def get_status_payload(self) -> dict[str, Any]:
         return {
             "engine_version": ENGINE_VERSION,
@@ -315,6 +408,7 @@ class SentinelLocalService:
             "detectors": [d.to_dict() for d in self.engine.get_detector_health()],
             "cache": self.engine.get_cache_stats(),
             "queue_depth": self.jobs.queue_depth(),
+            "usb": self.usb_monitor.status(),
         }
 
     def list_quarantine(self) -> list[dict[str, Any]]:
@@ -361,6 +455,12 @@ class SentinelLocalService:
             pubkey = loaded
 
         allow_rollback = bool(body.get("allow_rollback", False))
+        if allow_rollback:
+            passphrase = body.get("tamper_passphrase")
+            self.engine.tamper_lock.require_authorized(
+                passphrase if isinstance(passphrase, str) else None,
+                action="allow definition rollback",
+            )
         verify_only = bool(body.get("verify_only", False))
         if verify_only:
             if not (isinstance(body.get("file"), str) and body["file"].strip()):

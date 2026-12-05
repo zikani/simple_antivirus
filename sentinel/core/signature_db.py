@@ -18,7 +18,10 @@ except ImportError:
     yara = None
     YARA_AVAILABLE = False
 
-from sentinel.engine.intelligence.definitions import DefinitionStore
+from sentinel.engine.intelligence.definitions import (
+    DefinitionStore,
+    load_cached_baseline_json,
+)
 from sentinel.engine.intelligence.validator import parse_version
 from sentinel.utils.paths import app_data_dir, signatures_path
 
@@ -162,7 +165,7 @@ class SignatureDatabase:
         should_upgrade = False
         if auto_seed and not is_empty and self._is_default_db and seed_file.exists():
             try:
-                seed_ver = str(json.loads(seed_file.read_text(encoding="utf-8")).get("version", "1.0.0"))
+                seed_ver = str(load_cached_baseline_json(seed_file).get("version", "1.0.0"))
                 should_upgrade = parse_version(seed_ver) > parse_version(self.version)
             except Exception:
                 should_upgrade = False
@@ -507,8 +510,7 @@ class SignatureDatabase:
         if not json_path.exists():
             return
 
-        with open(json_path, encoding="utf-8") as f:
-            data = json.load(f)
+        data = load_cached_baseline_json(json_path)
 
         self._clear_signature_tables()
         version = data.get("version", "1.0.0")

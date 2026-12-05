@@ -28,7 +28,8 @@ from sentinel.engine.scanning.archive.zip_plugin import is_zip_symlink as _is_zi
 class ArchiveScanner:
     """
     Coordinates bounded, resource-limited archive and container inspection across all
-    registered plugins (ZIP, 7z, RAR, TAR/GZIP/XZ/BZ2, CAB, APK, OOXML/OLE2, OneNote, PyInstaller).
+    registered plugins (ZIP, 7z, RAR, TAR/GZIP/XZ/BZ2, CAB, APK, OOXML/OLE2, CHM/MSI,
+    DEB/RPM, ARJ/LZH/ALZ/EGG/ACE, OneNote, PyInstaller, NSIS/Inno/SFX).
     """
 
     def __init__(self, registry: Optional[ArchivePluginRegistry] = None) -> None:
@@ -47,8 +48,20 @@ class ArchiveScanner:
             "apk_archive",
             "ooxml_container",
             "ole_compound",
+            "chm_help",
+            "msi_installer",
+            "deb_package",
+            "rpm_package",
+            "arj_archive",
+            "lzh_archive",
+            "alz_archive",
+            "egg_archive",
+            "ace_archive",
             "onenote_package",
             "pyinstaller_bundle",
+            "nsis_installer",
+            "inno_installer",
+            "sfx_archive",
         )
 
     def is_container(

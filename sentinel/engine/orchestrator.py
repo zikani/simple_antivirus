@@ -19,6 +19,7 @@ from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.models import (
     CancellationToken,
     DetectionEvidence,
+    DetectorCapability,
     DetectorHealth,
     DetectorHealthState,
     FileOutcome,
@@ -35,9 +36,9 @@ from sentinel.engine.models import (
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
 from sentinel.engine.scanning.cache import ScanCache
 from sentinel.engine.scanning.file_identity import identify_file_type
-from sentinel.engine.scanning.file_reader import read_snapshot_for_scan
+from sentinel.engine.scanning.file_reader import FileSnapshot, read_snapshot_for_scan
 from sentinel.engine.scanning.traversal import DiscoveredItem, iter_scan_targets
-from sentinel.engine.scanning.workers import run_bounded_pipeline
+from sentinel.engine.scanning.workers import run_async_batch_pipeline, run_bounded_pipeline
 from sentinel.engine.verdict import VerdictPolicy
 
 logger = logging.getLogger("sentinel.engine")
@@ -130,6 +131,57 @@ def _detector_id_for(detector: Detector) -> str:
 def _detector_capabilities_for(detector: Detector) -> tuple[str, ...]:
     raw = getattr(detector, "capabilities", ()) or ()
     return tuple(str(c) for c in raw)
+
+
+_DOC_EXTENSIONS = frozenset({
+    ".pdf", ".doc", ".docx", ".docm", ".dotm", ".xls", ".xlsx", ".xlsm",
+    ".ppt", ".pptx", ".pptm", ".rtf", ".one", ".onetoc2",
+})
+_SCRIPT_EXTENSIONS = frozenset({
+    ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".vbs", ".vbe", ".js",
+    ".jse", ".py", ".sh", ".bash", ".hta", ".wsf", ".wsh", ".html", ".htm", ".svg", ".xml",
+})
+_SPECIALIZED_STATIC_CAPS = frozenset({
+    DetectorCapability.STATIC_PE.value,
+    DetectorCapability.STATIC_ELF.value,
+    DetectorCapability.STATIC_DOCUMENT.value,
+    DetectorCapability.STATIC_SCRIPT.value,
+})
+
+
+def _detector_applies(detector: Detector, context: FileContext) -> bool:
+    """Magic-byte & structural short-circuiting so specialized parsers skip irrelevant formats."""
+    caps = _detector_capabilities_for(detector)
+    if not caps or not set(caps).issubset(_SPECIALIZED_STATIC_CAPS):
+        return True
+    ext = context.path.suffix.lower() if context.path else ""
+    hdr = context.header or b""
+    ftype = context.file_type
+    if DetectorCapability.STATIC_PE.value in caps:
+        return ftype in ("pe_executable", "mz_binary") or hdr.startswith(b"MZ")
+    if DetectorCapability.STATIC_ELF.value in caps:
+        return ftype == "elf_binary" or hdr.startswith(b"\x7fELF")
+    if DetectorCapability.STATIC_DOCUMENT.value in caps:
+        return (
+            ftype in ("pdf_document", "ole_compound", "onenote_package", "zip_archive")
+            or hdr.lstrip().startswith((b"%PDF-", b"{\\rtf"))
+            or ext in _DOC_EXTENSIONS
+        )
+    if DetectorCapability.STATIC_SCRIPT.value in caps:
+        return (
+            ftype in ("script", "text")
+            or hdr.startswith(b"#!")
+            or ext in _SCRIPT_EXTENSIONS
+        )
+    return True
+
+
+@dataclass(frozen=True)
+class _PrefetchedItem:
+    item: DiscoveredItem
+    snap: Optional[FileSnapshot]
+    io_error: Optional[str]
+    started_at: float
 
 
 class ScanOrchestrator:
@@ -391,6 +443,9 @@ class ScanOrchestrator:
                 cancelled_mid_run = True
                 break
 
+            if not _detector_applies(detector, context):
+                continue
+
             det_id = _detector_id_for(detector)
             detector_ids.append(det_id)
             detector_versions[det_id] = detector.version
@@ -499,6 +554,28 @@ class ScanOrchestrator:
             logger.debug("Archive member inspection failed for %s: %s", member_path, exc)
             return [], [f"Archive member read failure: {exc}"]
 
+    def _prefetch_discovered_item(
+        self,
+        item: DiscoveredItem,
+        request: ScanRequest,
+    ) -> _PrefetchedItem:
+        t0 = time.perf_counter()
+        token = request.cancellation_token
+        if (token and token.is_cancelled) or item.direct_outcome is not None:
+            return _PrefetchedItem(item=item, snap=None, io_error=None, started_at=t0)
+
+        max_bytes = request.max_file_size_mb * 1024 * 1024
+        try:
+            snap = read_snapshot_for_scan(
+                item.path,
+                header_limit=8192,
+                max_bytes=max_bytes,
+                cancellation_token=token,
+            )
+            return _PrefetchedItem(item=item, snap=snap, io_error=None, started_at=t0)
+        except OSError as exc:
+            return _PrefetchedItem(item=item, snap=None, io_error=str(exc), started_at=t0)
+
     def inspect_discovered_item(
         self,
         item: DiscoveredItem,
@@ -509,7 +586,28 @@ class ScanOrchestrator:
         yara_digest: Optional[str] = None,
         policy_sig: Optional[str] = None,
     ) -> FileScanResult:
-        t0 = time.perf_counter()
+        prefetched = self._prefetch_discovered_item(item, request)
+        return self.inspect_prefetched_item(
+            prefetched,
+            request,
+            definition_version=definition_version,
+            definition_digest=definition_digest,
+            yara_digest=yara_digest,
+            policy_sig=policy_sig,
+        )
+
+    def inspect_prefetched_item(
+        self,
+        prefetched: _PrefetchedItem,
+        request: ScanRequest,
+        *,
+        definition_version: Optional[str] = None,
+        definition_digest: Optional[str] = None,
+        yara_digest: Optional[str] = None,
+        policy_sig: Optional[str] = None,
+    ) -> FileScanResult:
+        item = prefetched.item
+        t0 = prefetched.started_at
         token = request.cancellation_token
         stages_completed: list[str] = [ScanStage.DISCOVERY.value]
         stages_skipped: list[str] = []
@@ -563,21 +661,15 @@ class ScanOrchestrator:
             )
 
         max_bytes = request.max_file_size_mb * 1024 * 1024
-        try:
-            snap = read_snapshot_for_scan(
-                item.path,
-                header_limit=8192,
-                max_bytes=max_bytes,
-                cancellation_token=token,
-            )
-        except OSError as exc:
+        if prefetched.io_error is not None or prefetched.snap is None:
+            err_text = prefetched.io_error or "Unknown read failure"
             return FileScanResult(
                 path=item.path,
                 status=FileOutcome.INACCESSIBLE,
                 verdict=Verdict.UNKNOWN,
                 size_bytes=item.size_bytes,
-                error_message=str(exc),
-                reason=f"Read/open error: {exc}",
+                error_message=err_text,
+                reason=f"Read/open error: {err_text}",
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
                 inspection_complete=False,
                 completeness=InspectionCompleteness.PARTIAL,
@@ -586,8 +678,9 @@ class ScanOrchestrator:
                 yara_digest=yara_dig,
                 stages_completed=stages_completed,
                 stages_skipped=[ScanStage.SNAPSHOT_READ.value, ScanStage.DETECTOR_INSPECTION.value],
-                incomplete_reasons=[f"inaccessible:{exc}"],
+                incomplete_reasons=[f"inaccessible:{err_text}"],
             )
+        snap = prefetched.snap
 
         if snap.exceeded_limit:
             reason = f"Exceeds size limit ({request.max_file_size_mb} MB)."
@@ -912,6 +1005,95 @@ class ScanOrchestrator:
 
         return result
 
+    def scan_buffer(
+        self,
+        data: bytes,
+        *,
+        filename: str = "buffer.bin",
+        source: str = "memory",
+        yara_enabled: bool = True,
+        behavioral_enabled: bool = True,
+        heuristic_sensitivity: str = "medium",
+        detector_timeout_seconds: float = 5.0,
+    ) -> FileScanResult:
+        """Inspect an arbitrary in-memory buffer (e.g., AMSI stream or IPC payload) via active detectors."""
+        t0 = time.perf_counter()
+        virtual_path = Path(filename or "buffer.bin")
+        sha256 = hashlib.sha256(data).hexdigest().lower()
+        header = data[:8192]
+        file_type = identify_file_type(header, virtual_path)
+        def_version = self.definition_store.version
+        def_digest = self._definition_fingerprint()
+        yara_dig = self._yara_digest()
+
+        ctx = FileContext(
+            path=virtual_path,
+            file_type=file_type,
+            size_bytes=len(data),
+            sha256=sha256,
+            header=header,
+            yara_enabled=yara_enabled,
+            behavioral_enabled=behavioral_enabled,
+            heuristic_sensitivity=heuristic_sensitivity,
+            content=data,
+            content_complete=True,
+        )
+        evidence, detector_errors, detector_ids, detector_versions, cancelled = self._run_detectors(
+            ctx, detector_timeout_seconds=detector_timeout_seconds
+        )
+        decision = VerdictPolicy.evaluate(evidence)
+        status = decision.status
+        verdict = decision.verdict
+        reason = decision.reason or f"Inspected in-memory buffer from {source}"
+        completeness = InspectionCompleteness.COMPLETE
+        inspection_complete = True
+        if cancelled:
+            status = FileOutcome.CANCELLED
+            verdict = Verdict.UNKNOWN
+            completeness = InspectionCompleteness.CANCELLED
+            inspection_complete = False
+        elif detector_errors:
+            inspection_complete = False
+            completeness = (
+                InspectionCompleteness.FAILED
+                if status == FileOutcome.CLEAN
+                else InspectionCompleteness.PARTIAL
+            )
+            if status == FileOutcome.CLEAN:
+                status = FileOutcome.ERROR
+                verdict = Verdict.UNKNOWN
+
+        return FileScanResult(
+            path=virtual_path,
+            status=status,
+            verdict=verdict,
+            file_type=file_type,
+            size_bytes=len(data),
+            sha256=sha256,
+            evidence=evidence,
+            reason=reason,
+            error_message="; ".join(detector_errors) if detector_errors else None,
+            cached=False,
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            policy_version=decision.policy_version,
+            inspection_complete=inspection_complete,
+            completeness=completeness,
+            detector_errors=detector_errors,
+            file_identity_verified=True,
+            snapshot_consistent=True,
+            definition_version=def_version,
+            definition_digest=def_digest,
+            yara_digest=yara_dig,
+            detector_ids=detector_ids,
+            detector_versions=detector_versions,
+            stages_completed=[
+                ScanStage.FILE_IDENTITY.value,
+                ScanStage.DETECTOR_INSPECTION.value,
+                ScanStage.VERDICT_EVALUATION.value,
+            ],
+            incomplete_reasons=[f"source:{source}"] if not inspection_complete else [],
+        )
+
     def scan(
         self,
         request: ScanRequest,
@@ -952,10 +1134,11 @@ class ScanOrchestrator:
         processed = 0
         self.cache.begin_batch()
         try:
-            for file_res in run_bounded_pipeline(
+            for file_res in run_async_batch_pipeline(
                 target_iter,
-                lambda disc: self.inspect_discovered_item(
-                    disc,
+                lambda disc: self._prefetch_discovered_item(disc, request),
+                lambda pref: self.inspect_prefetched_item(
+                    pref,
                     request,
                     definition_version=scan_definition_version,
                     definition_digest=scan_definition_digest,
@@ -963,8 +1146,11 @@ class ScanOrchestrator:
                     policy_sig=scan_policy_sig,
                 ),
                 max_workers=request.max_workers,
+                io_workers=request.io_workers,
+                batch_size=request.batch_size,
                 queue_maxsize=request.queue_maxsize,
                 cancellation_token=token,
+                low_priority=request.low_priority,
             ):
                 results.append(file_res)
                 summary.record_result(file_res)

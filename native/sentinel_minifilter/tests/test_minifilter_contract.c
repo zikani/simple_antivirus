@@ -191,11 +191,91 @@ static void test_pre_create_verdict_cache_enforcement_and_fail_open(void) {
     TEST_CHECK(cache.cache_expiries == 1u);
 }
 
+static void test_defender_parity_ob_strip_registry_guard_and_cache_epoch(void) {
+    SentinelMfRingBuffer ring;
+    SentinelMfVerdictCache cache;
+    SentinelMfDefenderStats stats;
+    SentinelMfVerdictUpdate upd;
+    uint32_t stripped = 0u;
+    const uint16_t protected_reg[] = {
+        '\\', 'R', 'E', 'G', 'I', 'S', 'T', 'R', 'Y', '\\', 'M', 'A', 'C', 'H', 'I', 'N', 'E',
+        '\\', 'S', 'Y', 'S', 'T', 'E', 'M', '\\', 'C', 'u', 'r', 'r', 'e', 'n', 't', 'C', 'o',
+        'n', 't', 'r', 'o', 'l', 'S', 'e', 't', '\\', 'S', 'e', 'r', 'v', 'i', 'c', 'e', 's',
+        '\\', 'S', 'e', 'n', 't', 'i', 'n', 'e', 'l', 'S', 'e', 'r', 'v', 'i', 'c', 'e'
+    };
+    const uint16_t regular_reg[] = {
+        '\\', 'S', 'O', 'F', 'T', 'W', 'A', 'R', 'E', '\\', 'E', 'x', 'a', 'm', 'p', 'l', 'e'
+    };
+
+    sentinel_mf_defender_stats_init(&stats);
+    TEST_CHECK(stats.process_create_events == 0u);
+
+    /* Untrusted caller trying to terminate or VM_WRITE protected Sentinel process gets stripped */
+    TEST_CHECK(
+        sentinel_mf_should_strip_handle_access(
+            1u,
+            0u,
+            SENTINEL_OB_PROCESS_TERMINATE | SENTINEL_OB_PROCESS_VM_WRITE | 0x0400u,
+            &stripped
+        ) == 1
+    );
+    TEST_CHECK((stripped & SENTINEL_OB_STRIP_MASK) == 0u);
+    TEST_CHECK((stripped & 0x0400u) == 0x0400u); /* QUERY_INFORMATION preserved */
+
+    /* SYSTEM or self callers are allowed without stripping */
+    TEST_CHECK(
+        sentinel_mf_should_strip_handle_access(
+            1u,
+            1u,
+            SENTINEL_OB_PROCESS_TERMINATE | SENTINEL_OB_PROCESS_VM_WRITE,
+            &stripped
+        ) == 0
+    );
+    TEST_CHECK((stripped & SENTINEL_OB_PROCESS_TERMINATE) == SENTINEL_OB_PROCESS_TERMINATE);
+
+    /* Registry protection catches case-insensitive Sentinel keys only */
+    TEST_CHECK(
+        sentinel_mf_is_protected_registry_key(
+            protected_reg,
+            (uint16_t)(sizeof(protected_reg) / sizeof(protected_reg[0]))
+        ) == 1
+    );
+    TEST_CHECK(
+        sentinel_mf_is_protected_registry_key(
+            regular_reg,
+            (uint16_t)(sizeof(regular_reg) / sizeof(regular_reg[0]))
+        ) == 0
+    );
+
+    /* Epoch bump invalidates previously cached verdicts */
+    sentinel_mf_ring_init(&ring);
+    sentinel_mf_verdict_cache_init(&cache);
+    ring.metrics.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
+    memset(&upd, 0, sizeof(upd));
+    upd.magic = SENTINEL_MF_VERDICT_MAGIC;
+    upd.path_hash = 0xCAFEBABEULL;
+    upd.decision.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    upd.decision.policy_version = 1u;
+    upd.decision.action = SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS;
+    upd.decision.expires_at_tick_ms = 50000u;
+    TEST_CHECK(sentinel_mf_verdict_cache_upsert(&cache, &upd) == 1);
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, 0xCAFEBABEULL, 0u, 0u, 0u, 0u, 0u, 1u, 100u)
+        == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS
+    );
+    TEST_CHECK(sentinel_mf_verdict_cache_bump_epoch(&cache) == 2u);
+    TEST_CHECK(
+        sentinel_mf_evaluate_pre_create(&ring, &cache, 0xCAFEBABEULL, 0u, 0u, 0u, 0u, 0u, 1u, 100u)
+        == SENTINEL_MF_ACTION_ALLOW
+    );
+}
+
 int main(void) {
     test_ring_buffer_bounds_and_overflow_accounting();
     test_deadline_timeout_and_audit_mode_fallback();
     test_connect_context_validation_and_wraparound_stress();
     test_pre_create_verdict_cache_enforcement_and_fail_open();
+    test_defender_parity_ob_strip_registry_guard_and_cache_epoch();
     printf("All minifilter contract tests passed.\n");
     return 0;
 }

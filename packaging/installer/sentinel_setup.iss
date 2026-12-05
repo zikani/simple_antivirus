@@ -8,7 +8,7 @@
   #define MyAppShortName "Sentinel"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.1"
+  #define MyAppVersion "1.3.3"
 #endif
 #ifndef MyAppPublisher
   #define MyAppPublisher "Sentinel Security"

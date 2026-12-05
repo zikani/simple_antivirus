@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from sentinel.engine.config import EngineConfig
 from sentinel.engine.detection.base import Detector
+from sentinel.engine.detection.clamav_engine import ClamAVDetector
 from sentinel.engine.detection.document_analyzer import DocumentStaticAnalyzer
 from sentinel.engine.detection.elf_analyzer import ELFStaticAnalyzer
 from sentinel.engine.detection.hash_engine import HashDetector
@@ -35,7 +36,12 @@ from sentinel.engine.models import (
     ScanResult,
 )
 from sentinel.engine.orchestrator import ScanOrchestrator
-from sentinel.engine.response.tamper import IntegrityReport, TamperGuard
+from sentinel.engine.response.tamper import (
+    IntegrityReport,
+    ServiceWatchdogMonitor,
+    TamperGuard,
+    TamperProtectionLock,
+)
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
 from sentinel.engine.scanning.cache import ScanCache, get_shared_scan_cache
 from sentinel.utils.paths import app_data_dir, quarantine_dir, signatures_path
@@ -75,6 +81,7 @@ class SentinelEngine:
                 ELFStaticAnalyzer(),
                 DocumentStaticAnalyzer(),
                 ScriptStaticAnalyzer(),
+                ClamAVDetector(),
             ]
 
         if system_exclusions is None:
@@ -87,6 +94,12 @@ class SentinelEngine:
                 data_dir / "scan_cache.db",
                 data_dir / "definitions_lkg",
             ]
+
+        self.tamper_lock = TamperProtectionLock(
+            self.definition_store.db_path.parent / "tamper_lock.json"
+        )
+        self.watchdog = ServiceWatchdogMonitor()
+        self.watchdog.register_service("sentinel_engine")
 
         self.orchestrator = ScanOrchestrator(
             config=self.config,
@@ -265,9 +278,10 @@ class SentinelEngine:
         *,
         behavioral_summary: Optional[dict[str, object]] = None,
         kernel_verified: bool = False,
+        defender_parity: Optional[dict[str, object]] = None,
         max_age_days: int = 30,
     ) -> ProtectionHealth:
-        """Aggregate detector states, definition freshness, cache metrics, and telemetry into one status."""
+        """Aggregate detector states, definition freshness, self-defense, and telemetry into one status."""
         detectors = self.get_detector_health()
         degraded = [d.name for d in detectors if d.state == DetectorHealthState.DEGRADED]
         failed = [d.name for d in detectors if d.state == DetectorHealthState.FAILED]
@@ -276,6 +290,8 @@ class SentinelEngine:
         def_health = self.get_definition_health(max_age_days=max_age_days)
         freshness = str(def_health.get("freshness", "empty"))
         cache_stats = self.get_cache_stats()
+        self.watchdog.heartbeat("sentinel_engine")
+        watchdog_ok, watchdog_issues = self.watchdog.check_health()
 
         reasons: list[str] = []
         state = ProtectionState.ACTIVE
@@ -298,6 +314,15 @@ class SentinelEngine:
             if isinstance(behavioral_summary, dict) and behavioral_summary.get("degraded"):
                 reasons.append("Behavioral monitor telemetry degraded")
                 state = ProtectionState.DEGRADED
+            if not watchdog_ok:
+                reasons.extend(watchdog_issues)
+                state = ProtectionState.DEGRADED
+
+        parity_mode = "user_mode_bridge"
+        if isinstance(defender_parity, dict) and defender_parity.get("mode"):
+            parity_mode = str(defender_parity["mode"])
+        elif kernel_verified:
+            parity_mode = "kernel_minifilter_enforced"
 
         return ProtectionHealth(
             state=state,
@@ -311,7 +336,21 @@ class SentinelEngine:
             reasons=reasons,
             cache_entries=int(cache_stats.get("entries", 0)),
             kernel_mode_verified=bool(kernel_verified),
+            tamper_protection_enabled=self.tamper_lock.is_enabled,
+            self_defense_healthy=watchdog_ok,
+            defender_parity_mode=parity_mode,
         )
+
+    def get_self_defense_status(self) -> dict[str, object]:
+        """Return tamper lock, watchdog heartbeat, and integrity status."""
+        self.watchdog.heartbeat("sentinel_engine")
+        report = self.verify_integrity(repair=False)
+        return {
+            "healthy": report.healthy,
+            "issues": list(report.issues),
+            "tamper_lock": self.tamper_lock.status(),
+            "watchdog": self.watchdog.status(),
+        }
 
     def restore_definitions_lkg(self) -> bool:
         """Restore the last-known-good definition database snapshot and reload detectors."""
@@ -332,6 +371,50 @@ class SentinelEngine:
     ) -> ScanResult:
         """Execute a single-file, directory, or multi-root scan."""
         return self.orchestrator.scan(request, progress_callback=progress_callback)
+
+    def scan_buffer(
+        self,
+        data: bytes,
+        *,
+        filename: str = "buffer.bin",
+        source: str = "memory",
+        yara_enabled: bool = True,
+        behavioral_enabled: bool = True,
+        heuristic_sensitivity: str = "medium",
+        detector_timeout_seconds: float = 5.0,
+    ) -> FileScanResult:
+        """Inspect an in-memory buffer (AMSI stream, IPC payload, or extracted buffer)."""
+        return self.orchestrator.scan_buffer(
+            data,
+            filename=filename,
+            source=source,
+            yara_enabled=yara_enabled,
+            behavioral_enabled=behavioral_enabled,
+            heuristic_sensitivity=heuristic_sensitivity,
+            detector_timeout_seconds=detector_timeout_seconds,
+        )
+
+    def create_usb_monitor(
+        self,
+        *,
+        auto_scan_on_connect: bool = True,
+        poll_interval_seconds: float = 2.0,
+        block_badusb_hid: bool = True,
+        on_event: Optional[object] = None,
+    ):
+        """Construct a USBMassStorageDaemon bound to this engine for removable drive auto-scanning."""
+        from sentinel.engine.scanning.usb_monitor import USBMassStorageDaemon, USBScanPolicy
+
+        policy = USBScanPolicy(
+            auto_scan_on_connect=auto_scan_on_connect,
+            poll_interval_seconds=poll_interval_seconds,
+            block_badusb_hid=block_badusb_hid,
+        )
+        return USBMassStorageDaemon(
+            self,
+            policy=policy,
+            on_event=on_event if callable(on_event) else None,
+        )
 
     def scan_file(
         self,
@@ -378,6 +461,8 @@ class SentinelEngine:
             quarantine_service=q_svc,
             policy_path=policy_path,
             lkg_dir=self.definition_store.db_path.parent / "definitions_lkg",
+            tamper_lock=self.tamper_lock,
+            watchdog=self.watchdog,
         )
         report = guard.verify(repair=repair)
         if report.repaired_components and "definitions_store" in report.repaired_components:

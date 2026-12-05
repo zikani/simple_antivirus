@@ -59,12 +59,13 @@ _SHELL_OR_LOLBIN_CHILDREN = frozenset(
     }
 )
 
+# Read-only detection patterns matching suspicious temp execution paths.
 _TEMP_DIR_MARKERS = (
     "\\temp\\",
     "\\appdata\\local\\temp\\",
-    "/tmp/",  # nosec B108 - read-only detection pattern matching suspicious process paths
-    "/var/tmp/",  # nosec B108 - read-only detection pattern matching suspicious process paths
-    "/dev/shm/",  # nosec B108 - read-only detection pattern matching suspicious process paths
+    "/tmp/",  # nosec B108
+    "/var/tmp/",  # nosec B108
+    "/dev/shm/",  # nosec B108
     "\\windows\\tasks\\",
     "\\users\\public\\",
 )

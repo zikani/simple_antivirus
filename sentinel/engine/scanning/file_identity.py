@@ -91,6 +91,30 @@ def identify_file_type(header: bytes, file_path: Optional[Path] = None) -> str:
     if header.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
         return "ole_compound"
 
+    if header.startswith(b"ITSF"):
+        return "chm_help"
+
+    if header.startswith(b"!<arch>\n"):
+        return "deb_package"
+
+    if header.startswith(b"\xed\xab\xee\xdb"):
+        return "rpm_package"
+
+    if header.startswith(b"\x60\xea"):
+        return "arj_archive"
+
+    if header.startswith(b"ALZ\x01"):
+        return "alz_archive"
+
+    if header.startswith(b"EGGA"):
+        return "egg_archive"
+
+    if len(header) >= 14 and header[7:14] == b"**ACE**":
+        return "ace_archive"
+
+    if len(header) >= 7 and header[2:5] in (b"-lh", b"-lz") and header[6:7] == b"-":
+        return "lzh_archive"
+
     if header.startswith(b"#!"):
         return "script"
 

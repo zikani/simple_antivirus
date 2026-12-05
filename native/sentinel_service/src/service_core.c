@@ -213,6 +213,15 @@ SentinelStatusCode sentinel_svc_ingest_driver_record(
         flags |= SENTINEL_FLAG_MODIFIED;
     } else if (record->operation == SENTINEL_DRV_OP_RENAME) {
         flags |= SENTINEL_FLAG_RENAME;
+    } else if (record->operation == SENTINEL_DRV_OP_PROCESS_CREATE) {
+        flags |= SENTINEL_FLAG_EXECUTE_INTENT;
+    } else if (record->operation == SENTINEL_DRV_OP_IMAGE_LOAD) {
+        flags |= SENTINEL_FLAG_IMAGE_LOAD | SENTINEL_FLAG_EXECUTE_INTENT;
+    } else if (record->operation == SENTINEL_DRV_OP_OB_HANDLE_STRIP ||
+               record->operation == SENTINEL_DRV_OP_REGISTRY_PROTECT) {
+        flags |= SENTINEL_FLAG_PROCESS_PROTECT;
+    } else if (record->operation == SENTINEL_DRV_OP_WFP_NETWORK) {
+        flags |= SENTINEL_FLAG_NETWORK_CONNECT;
     }
     if (record->is_reparse_point) {
         flags |= SENTINEL_FLAG_REPARSE_POINT;

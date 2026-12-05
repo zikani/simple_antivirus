@@ -86,8 +86,13 @@ AMNESTY_REPO_API = "https://api.github.com/repos/AmnestyTech/investigations/git/
 AMNESTY_RAW_BASE = "https://raw.githubusercontent.com/AmnestyTech/investigations/master/"
 AMNESTY_TREE_BASE = "https://github.com/AmnestyTech/investigations/blob/master/"
 MB_API_URL = "https://mb-api.abuse.ch/api/v1/"
+BAZAAR_MIRROR_URL = "https://raw.githubusercontent.com/romainmarcoux/malicious-hash/main/sources/bazaar.abuse.ch.sha256.txt"
+BAZAAR_MIRROR_REF = "https://github.com/romainmarcoux/malicious-hash/blob/main/sources/bazaar.abuse.ch.sha256.txt"
+URLHAUS_MIRROR_URL = "https://raw.githubusercontent.com/romainmarcoux/malicious-hash/main/sources/urlhaus.abuse.ch.sha256.txt"
+URLHAUS_MIRROR_REF = "https://github.com/romainmarcoux/malicious-hash/blob/main/sources/urlhaus.abuse.ch.sha256.txt"
+BOTVRIJ_SHA256_URL = "https://www.botvrij.eu/data/ioclist.sha256"
 
-USER_AGENT = "sentinel-ioc-updater/1.3.1 (+https://github.com/)"
+USER_AGENT = "sentinel-ioc-updater/1.3.3 (+https://github.com/)"
 _SHA256_LEN = 64
 
 
@@ -479,6 +484,96 @@ def fetch_malwarebazaar(
     return entries, warnings
 
 
+def _fetch_plain_sha256_feed(
+    *,
+    url: str,
+    source_name: str,
+    default_family: str,
+    reference: str,
+    max_total: int,
+    version: str,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Fetch a newline-delimited SHA-256 public threat-intel mirror/feed."""
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    added_at = _now_iso()
+    try:
+        raw = _http_get(url, timeout=60.0)
+    except Exception as exc:
+        return [], [f"{source_name}: fetch failed: {exc}"]
+
+    for raw_line in raw.decode("utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        token = parts[0].strip().lower()
+        if len(token) != _SHA256_LEN or token in seen:
+            continue
+        seen.add(token)
+        family = default_family
+        if len(parts) > 1:
+            tail = " ".join(parts[1:]).lstrip("#- ").strip()
+            if tail:
+                family = tail[:80]
+        entries.append(
+            {
+                "sha256": token,
+                "category": "malware",
+                "family": family,
+                "source": source_name,
+                "identifier": token[:16],
+                "version": version,
+                "added_at": added_at,
+                "review_status": "verified",
+                "confidence": "high",
+                "reference": reference,
+            }
+        )
+        if len(entries) >= max_total:
+            break
+    return entries, []
+
+
+def fetch_bazaar_mirror(
+    *, max_total: int, version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    return _fetch_plain_sha256_feed(
+        url=BAZAAR_MIRROR_URL,
+        source_name="MalwareBazaar Public Mirror",
+        default_family="MalwareBazaar.Sample",
+        reference=BAZAAR_MIRROR_REF,
+        max_total=max_total,
+        version=version,
+    )
+
+
+def fetch_urlhaus_mirror(
+    *, max_total: int, version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    return _fetch_plain_sha256_feed(
+        url=URLHAUS_MIRROR_URL,
+        source_name="URLhaus Public Mirror",
+        default_family="URLhaus.Payload",
+        reference=URLHAUS_MIRROR_REF,
+        max_total=max_total,
+        version=version,
+    )
+
+
+def fetch_botvrij_iocs(
+    *, max_total: int, version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    return _fetch_plain_sha256_feed(
+        url=BOTVRIJ_SHA256_URL,
+        source_name="Botvrij.eu IOC",
+        default_family="Botvrij.IOC",
+        reference=BOTVRIJ_SHA256_URL,
+        max_total=max_total,
+        version=version,
+    )
+
+
 def parse_extra_hashes_file(path: Path, *, version: str) -> tuple[list[dict[str, Any]], list[str]]:
     """Parse a local IOC file into candidate definition entries."""
     entries: list[dict[str, Any]] = []
@@ -647,6 +742,9 @@ def main() -> int:
     parser.add_argument("--extra-hashes", action="append", default=[], metavar="PATH", help="Additional IOC file (repeatable)")
     parser.add_argument("--max-per-file", type=int, default=5000, help="Max hashes taken per upstream file (default 5000)")
     parser.add_argument("--max-total", type=int, default=50000, help="Max total hashes per source run (default 50000)")
+    parser.add_argument("--max-mirror-bazaar", type=int, default=26000, help="Max hashes taken from MalwareBazaar public mirror (default 26000)")
+    parser.add_argument("--max-mirror-urlhaus", type=int, default=16000, help="Max hashes taken from URLhaus public mirror (default 16000)")
+    parser.add_argument("--no-mirrors", action="store_true", help="Skip MalwareBazaar/URLhaus public SHA-256 mirrors and Botvrij feed")
     parser.add_argument("--emit-manifest", metavar="PATH", help="Write a signed DefinitionManifest JSON to PATH")
     parser.add_argument("--private-key", metavar="PATH", help="Ed25519 private key PEM for --emit-manifest")
     parser.add_argument("--key-id", default="sentinel-release", help="key_id embedded in the manifest")
@@ -697,6 +795,19 @@ def main() -> int:
             ("AmnestyTech Investigations", lambda: fetch_amnesty_iocs(max_per_file=args.max_per_file, max_total=args.max_total, version=new_version)),
         )
         for label, fetcher in vendor_fetchers:
+            print(f"Fetching {label}...")
+            entries, warnings = fetcher()
+            all_candidates.extend(entries)
+            all_warnings.extend(warnings)
+            print(f"  {label}: {len(entries)} candidate hashes")
+
+    if not args.no_mirrors:
+        mirror_fetchers = (
+            ("MalwareBazaar Public Mirror", lambda: fetch_bazaar_mirror(max_total=args.max_mirror_bazaar, version=new_version)),
+            ("URLhaus Public Mirror", lambda: fetch_urlhaus_mirror(max_total=args.max_mirror_urlhaus, version=new_version)),
+            ("Botvrij.eu IOC", lambda: fetch_botvrij_iocs(max_total=args.max_total, version=new_version)),
+        )
+        for label, fetcher in mirror_fetchers:
             print(f"Fetching {label}...")
             entries, warnings = fetcher()
             all_candidates.extend(entries)

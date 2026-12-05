@@ -18,12 +18,17 @@ from typing import Optional
 
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.integrations.windows_service import (
+    AMSIScanBridge,
+    AMSIScanResult,
     DriverMessage,
+    ELAMBootStatusVerifier,
+    EventFlag,
     FileIdentity,
     PolicyMode,
     PolicySnapshot,
     StatusCode,
     TimeoutFallback,
+    WFPNetworkMonitorBridge,
     WindowsServiceBridge,
 )
 from sentinel.engine.models import FileOutcome, FileScanResult, Verdict
@@ -55,6 +60,11 @@ class CorrelatorMetrics:
     audit_would_block: int = 0
     enforced_denies: int = 0
     engine_errors: int = 0
+    image_load_events: int = 0
+    process_protect_events: int = 0
+    network_connect_events: int = 0
+    amsi_buffer_scans: int = 0
+    cache_epochs_bumped: int = 0
     outcomes_by_status: dict[str, int] = field(default_factory=dict)
 
     def record_outcome(self, outcome: FileOutcome) -> None:
@@ -86,6 +96,21 @@ class WindowsPolicyEngine:
         self._lock = threading.Lock()
         self._snapshot = snapshot or PolicySnapshot(policy_version=1).signed()
         self._cache: dict[tuple[str, int, str, int, int], PolicyCacheEntry] = {}
+        self._cache_epoch: int = 1
+        self._last_invalidation_reason: str = ""
+
+    @property
+    def cache_epoch(self) -> int:
+        with self._lock:
+            return self._cache_epoch
+
+    def bump_cache_epoch(self, *, reason: str = "definition_reload") -> int:
+        """Invalidate all cached policy verdicts on USN journal wrap or definition updates."""
+        with self._lock:
+            self._cache.clear()
+            self._cache_epoch += 1
+            self._last_invalidation_reason = reason
+            return self._cache_epoch
 
     @property
     def snapshot(self) -> PolicySnapshot:
@@ -96,8 +121,11 @@ class WindowsPolicyEngine:
         with self._lock:
             if snapshot.policy_version < self._snapshot.policy_version:
                 raise ValueError("Policy rollback rejected")
+            if snapshot.policy_version != self._snapshot.policy_version:
+                self._cache.clear()
+                self._cache_epoch += 1
+                self._last_invalidation_reason = "policy_version_upgrade"
             self._snapshot = snapshot
-            self._cache.clear()
 
     def is_path_excluded(self, path: str) -> bool:
         norm = path.lower().replace("/", "\\")
@@ -281,6 +309,11 @@ class WindowsEventCorrelator:
                 audit_would_block=self._metrics.audit_would_block,
                 enforced_denies=self._metrics.enforced_denies,
                 engine_errors=self._metrics.engine_errors,
+                image_load_events=self._metrics.image_load_events,
+                process_protect_events=self._metrics.process_protect_events,
+                network_connect_events=self._metrics.network_connect_events,
+                amsi_buffer_scans=self._metrics.amsi_buffer_scans,
+                cache_epochs_bumped=self._metrics.cache_epochs_bumped,
                 outcomes_by_status=dict(self._metrics.outcomes_by_status),
             )
 
@@ -373,6 +406,16 @@ class WindowsEventCorrelator:
         self.policy_engine.update_snapshot(self.bridge.active_policy)
         identity = msg.file_identity
         mode = self.policy_engine.snapshot.mode
+
+        with self._lock:
+            if msg.flags & int(EventFlag.IMAGE_LOAD):
+                self._metrics.image_load_events += 1
+            if msg.flags & int(EventFlag.PROCESS_PROTECT):
+                self._metrics.process_protect_events += 1
+            if msg.flags & int(EventFlag.NETWORK_CONNECT):
+                self._metrics.network_connect_events += 1
+            if msg.flags & int(EventFlag.AMSI_BUFFER):
+                self._metrics.amsi_buffer_scans += 1
 
         if identity is None:
             with self._lock:
@@ -569,3 +612,151 @@ class WindowsEventCorrelator:
             status_code=StatusCode.OK,
             scan_result=scan_res,
         )
+
+
+@dataclass(frozen=True)
+class ProcessAccessDecision:
+    target_process: str
+    caller_process: str
+    original_access: int
+    granted_access: int
+    stripped: bool
+    reason: str
+
+
+class ProcessObProtectionGuard:
+    """User-mode mirror of kernel ObRegisterCallbacks & CmRegisterCallbackEx self-defense rules."""
+
+    OB_STRIP_MASK = 0x0001 | 0x0008 | 0x0020 | 0x0800
+    PROTECTED_PROCESS_NAMES = frozenset(
+        {"sentinelservice.exe", "sentinel.exe", "sentinelcore.exe", "lsass.exe"}
+    )
+    PROTECTED_REGISTRY_MARKERS = (
+        "\\services\\sentinelservice",
+        "\\services\\sentinelminifilter",
+        "\\software\\sentinelsecurity",
+    )
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.handle_strips_total = 0
+        self.registry_blocks_total = 0
+
+    def evaluate_handle_request(
+        self,
+        *,
+        target_process: str,
+        caller_process: str,
+        desired_access: int,
+        caller_is_system: bool = False,
+    ) -> ProcessAccessDecision:
+        target_norm = Path(target_process.replace("\\", "/")).name.lower()
+        caller_norm = Path(caller_process.replace("\\", "/")).name.lower()
+        if caller_is_system or target_norm not in self.PROTECTED_PROCESS_NAMES:
+            return ProcessAccessDecision(
+                target_process=target_process,
+                caller_process=caller_process,
+                original_access=desired_access,
+                granted_access=desired_access,
+                stripped=False,
+                reason="Allowed without stripping",
+            )
+        granted = desired_access & ~self.OB_STRIP_MASK
+        stripped = granted != desired_access
+        if stripped:
+            with self._lock:
+                self.handle_strips_total += 1
+        return ProcessAccessDecision(
+            target_process=target_process,
+            caller_process=caller_process,
+            original_access=desired_access,
+            granted_access=granted,
+            stripped=stripped,
+            reason=(
+                f"Stripped dangerous access rights from {caller_norm} targeting protected {target_norm}"
+                if stripped
+                else "No restricted rights requested"
+            ),
+        )
+
+    def check_registry_write(self, key_path: str, *, caller_is_trusted: bool = False) -> tuple[bool, str]:
+        norm = key_path.replace("/", "\\").lower()
+        if caller_is_trusted:
+            return True, "Trusted caller permitted"
+        for marker in self.PROTECTED_REGISTRY_MARKERS:
+            if marker in norm:
+                with self._lock:
+                    self.registry_blocks_total += 1
+                return False, f"Blocked unauthorized modification of protected key: {key_path}"
+        return True, "Non-protected registry key"
+
+
+class WindowsDefenderParityManager:
+    """Unified K1-K5 Defender-parity controller coordinating minifilter IPC, AMSI, WFP, Ob/Cm, and ELAM."""
+
+    def __init__(
+        self,
+        engine: SentinelEngine,
+        *,
+        bridge: Optional[WindowsServiceBridge] = None,
+        correlator: Optional[WindowsEventCorrelator] = None,
+    ) -> None:
+        self.engine = engine
+        self.bridge = bridge or WindowsServiceBridge()
+        self.correlator = correlator or WindowsEventCorrelator(
+            self.bridge, self.engine, coalesce_window_seconds=0.0
+        )
+        self.amsi = AMSIScanBridge(self.engine)
+        self.wfp = WFPNetworkMonitorBridge(self.engine.definition_store)
+        self.ob_guard = ProcessObProtectionGuard()
+
+    def inspect_amsi_buffer(
+        self,
+        content: bytes | str,
+        *,
+        app_name: str = "PowerShell",
+        content_name: str = "script.ps1",
+        session_id: int = 1,
+    ) -> AMSIScanResult:
+        with self.correlator._lock:
+            self.correlator._metrics.amsi_buffer_scans += 1
+        return self.amsi.inspect_buffer(
+            content,
+            app_name=app_name,
+            content_name=content_name,
+            session_id=session_id,
+        )
+
+    def invalidate_verdict_cache(self, reason: str = "definition_update") -> int:
+        epoch = self.correlator.policy_engine.bump_cache_epoch(reason=reason)
+        with self.correlator._lock:
+            self.correlator._metrics.cache_epochs_bumped += 1
+        return epoch
+
+    def parity_status(self) -> dict[str, object]:
+        elam = ELAMBootStatusVerifier.check()
+        metrics = self.correlator.get_metrics()
+        svc_health = self.bridge.get_health()
+        return {
+            "mode": elam.parity_level,
+            "elam": elam.to_dict(),
+            "service_running": svc_health.service_running,
+            "driver_connected": svc_health.driver_connected,
+            "policy_mode": svc_health.policy_mode.value,
+            "cache_epoch": self.correlator.policy_engine.cache_epoch,
+            "amsi_scans_total": self.amsi.scans_total,
+            "amsi_detections_total": self.amsi.detections_total,
+            "wfp_events_inspected": self.wfp.events_inspected,
+            "wfp_connections_blocked": self.wfp.connections_blocked,
+            "ob_handle_strips_total": self.ob_guard.handle_strips_total,
+            "cm_registry_blocks_total": self.ob_guard.registry_blocks_total,
+            "metrics": {
+                "processed_events": metrics.processed_events,
+                "image_load_events": metrics.image_load_events,
+                "process_protect_events": metrics.process_protect_events,
+                "network_connect_events": metrics.network_connect_events,
+                "amsi_buffer_scans": metrics.amsi_buffer_scans,
+                "enforced_denies": metrics.enforced_denies,
+            },
+        }
+

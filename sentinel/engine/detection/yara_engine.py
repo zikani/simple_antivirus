@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
+from collections import OrderedDict
 from typing import Any, Optional
 
 try:
@@ -26,12 +27,17 @@ _DEFAULT_EXTERNALS = {
     "filesize": 0,
 }
 
+_COMPILED_YARA_CACHE: OrderedDict[
+    str, tuple[Optional["yara.Rules"], tuple[str, ...], list[str]]
+] = OrderedDict()
+_COMPILED_YARA_CACHE_LOCK = threading.Lock()
+_MAX_COMPILED_YARA_CACHE = 6
+
 
 class YaraDetector(BaseDetector):
     """
-    Compiles validated YARA rules individually so one invalid rule cannot disable others
-    or crash scanning, injects sanitized file-context external variables, and propagates
-    malware family, severity, rule digest, and bounded match telemetry.
+    Compiles validated YARA rules into a unified ruleset (isolating broken rules on fallback)
+    with process-wide digest caching, sanitized external variables, and bounded telemetry.
     """
 
     detector_id = "sentinel.detector.yara"
@@ -43,7 +49,7 @@ class YaraDetector(BaseDetector):
         self.definition_store = definition_store
         self._lock = threading.RLock()
         self._compiled_rules: Optional["yara.Rules"] = None
-        self._compiled_individual: dict[str, "yara.Rules"] = {}
+        self._rule_sources: dict[str, str] = {}
         self._rule_meta: dict[str, YaraRuleDefinition] = {}
         self.compile_errors: list[str] = []
         self._loaded_version: Optional[str] = None
@@ -68,7 +74,7 @@ class YaraDetector(BaseDetector):
     def cleanup(self) -> None:
         with self._lock:
             self._compiled_rules = None
-            self._compiled_individual.clear()
+            self._rule_sources.clear()
             self._rule_meta.clear()
             self._rules_digest = ""
 
@@ -99,19 +105,19 @@ class YaraDetector(BaseDetector):
         if not YARA_AVAILABLE or yara is None or self.definition_store is None:
             with self._lock:
                 self._compiled_rules = None
-                self._compiled_individual.clear()
+                self._rule_sources.clear()
                 self._rule_meta.clear()
                 self._rules_digest = ""
             return
 
         rules = self.definition_store.get_yara_rules(only_enabled=True)
         loaded_ver = self.definition_store.version
-        compiled, indiv, meta_map, errs, digest = self._compile_valid_rules(
+        compiled, sources_map, meta_map, errs, digest = self._compile_valid_rules(
             {r.rule_name: r for r in rules}
         )
         with self._lock:
             self._compiled_rules = compiled
-            self._compiled_individual = indiv
+            self._rule_sources = sources_map
             self._rule_meta = meta_map
             self.compile_errors = errs
             self._loaded_version = loaded_ver
@@ -122,7 +128,7 @@ class YaraDetector(BaseDetector):
         if not YARA_AVAILABLE or yara is None:
             with self._lock:
                 self._compiled_rules = None
-                self._compiled_individual.clear()
+                self._rule_sources.clear()
                 self._rule_meta.clear()
                 self._rules_digest = ""
             return
@@ -131,10 +137,10 @@ class YaraDetector(BaseDetector):
             for name, rule_def in rules.items()
             if rule_def.enabled and rule_def.review_status != "disabled"
         }
-        compiled, indiv, meta_map, errs, digest = self._compile_valid_rules(active)
+        compiled, sources_map, meta_map, errs, digest = self._compile_valid_rules(active)
         with self._lock:
             self._compiled_rules = compiled
-            self._compiled_individual = indiv
+            self._rule_sources = sources_map
             self._rule_meta = meta_map
             self.compile_errors = errs
             self._rules_digest = digest
@@ -143,45 +149,91 @@ class YaraDetector(BaseDetector):
         self, rules: dict[str, YaraRuleDefinition]
     ) -> tuple[
         Optional["yara.Rules"],
-        dict[str, "yara.Rules"],
+        dict[str, str],
         dict[str, YaraRuleDefinition],
         list[str],
         str,
     ]:
-        if not YARA_AVAILABLE or yara is None:
+        if not YARA_AVAILABLE or yara is None or not rules:
             return None, {}, {}, [], ""
-        valid_sources: dict[str, str] = {}
-        valid_individual: dict[str, "yara.Rules"] = {}
-        valid_meta: dict[str, YaraRuleDefinition] = {}
-        errors: list[str] = []
-        hasher = hashlib.sha256()
 
-        for name in sorted(rules.keys()):
-            rule_def = rules[name]
-            try:
-                valid_individual[name] = yara.compile(
-                    sources={name: rule_def.rule_content}, externals=_DEFAULT_EXTERNALS
-                )
-                valid_sources[name] = rule_def.rule_content
-                valid_meta[name] = rule_def
-                hasher.update(name.encode("utf-8"))
-                hasher.update(b"\x00")
-                hasher.update(rule_def.rule_content.encode("utf-8"))
-                hasher.update(b"\x00")
-            except Exception as exc:
-                errors.append(f"{name}: {exc}")
+        sorted_names = sorted(rules.keys())
+        raw_hasher = hashlib.sha256()
+        all_sources: dict[str, str] = {}
+        for name in sorted_names:
+            content = rules[name].rule_content
+            all_sources[name] = content
+            raw_hasher.update(name.encode("utf-8"))
+            raw_hasher.update(b"\x00")
+            raw_hasher.update(content.encode("utf-8"))
+            raw_hasher.update(b"\x00")
+        raw_digest = raw_hasher.hexdigest()[:16]
+
+        with _COMPILED_YARA_CACHE_LOCK:
+            cached = _COMPILED_YARA_CACHE.get(raw_digest)
+            if cached is not None:
+                _COMPILED_YARA_CACHE.move_to_end(raw_digest)
+                cached_rules, valid_names, cached_errors = cached
+                valid_sources = {n: all_sources[n] for n in valid_names if n in all_sources}
+                valid_meta = {n: rules[n] for n in valid_names if n in rules}
+                vh = hashlib.sha256()
+                for n in valid_names:
+                    vh.update(n.encode("utf-8"))
+                    vh.update(b"\x00")
+                    vh.update(all_sources[n].encode("utf-8"))
+                    vh.update(b"\x00")
+                vdigest = vh.hexdigest()[:16] if valid_names else ""
+                return cached_rules, valid_sources, valid_meta, list(cached_errors), vdigest
 
         compiled: Optional["yara.Rules"] = None
-        if valid_sources:
-            try:
-                compiled = yara.compile(
-                    sources=valid_sources, externals=_DEFAULT_EXTERNALS
-                )
-            except Exception as exc:
-                errors.append(f"combined_compile: {exc}")
-                compiled = None
-        digest = hasher.hexdigest()[:16] if valid_sources else ""
-        return compiled, valid_individual, valid_meta, errors, digest
+        valid_sources: dict[str, str] = {}
+        valid_meta: dict[str, YaraRuleDefinition] = {}
+        errors: list[str] = []
+
+        # Fast path: compile entire ruleset once; isolate individually only if batch compile fails.
+        try:
+            compiled = yara.compile(sources=all_sources, externals=_DEFAULT_EXTERNALS)
+            valid_sources = all_sources
+            valid_meta = {n: rules[n] for n in sorted_names}
+            digest = raw_digest
+        except Exception:
+            valid_hasher = hashlib.sha256()
+            for name in sorted_names:
+                rule_def = rules[name]
+                try:
+                    yara.compile(
+                        sources={name: rule_def.rule_content}, externals=_DEFAULT_EXTERNALS
+                    )
+                    valid_sources[name] = rule_def.rule_content
+                    valid_meta[name] = rule_def
+                    valid_hasher.update(name.encode("utf-8"))
+                    valid_hasher.update(b"\x00")
+                    valid_hasher.update(rule_def.rule_content.encode("utf-8"))
+                    valid_hasher.update(b"\x00")
+                except Exception as exc:
+                    errors.append(f"{name}: {exc}")
+
+            if valid_sources:
+                try:
+                    compiled = yara.compile(
+                        sources=valid_sources, externals=_DEFAULT_EXTERNALS
+                    )
+                except Exception as exc:
+                    errors.append(f"combined_compile: {exc}")
+                    compiled = None
+            digest = valid_hasher.hexdigest()[:16] if valid_sources else ""
+
+        with _COMPILED_YARA_CACHE_LOCK:
+            _COMPILED_YARA_CACHE[raw_digest] = (
+                compiled,
+                tuple(sorted(valid_sources.keys())),
+                list(errors),
+            )
+            _COMPILED_YARA_CACHE.move_to_end(raw_digest)
+            while len(_COMPILED_YARA_CACHE) > _MAX_COMPILED_YARA_CACHE:
+                _COMPILED_YARA_CACHE.popitem(last=False)
+
+        return compiled, valid_sources, valid_meta, errors, digest
 
     def _build_evidence_from_matches(
         self,
@@ -310,7 +362,7 @@ class YaraDetector(BaseDetector):
 
         with self._lock:
             compiled = self._compiled_rules
-            indiv = dict(self._compiled_individual)
+            rule_sources = dict(self._rule_sources)
             rule_meta = dict(self._rule_meta)
             loaded_ver = self._loaded_version
             slow_thresh = self._slow_threshold_ms
@@ -344,10 +396,11 @@ class YaraDetector(BaseDetector):
                 self._last_scan_ms = elapsed_ms
                 if elapsed_ms > slow_thresh:
                     self._slow_scans += 1
-            if elapsed_ms > slow_thresh and payload and indiv:
-                for rname, rcompiled in indiv.items():
+            if elapsed_ms > slow_thresh and payload and rule_sources and len(rule_sources) <= 512:
+                for rname, rsource in rule_sources.items():
                     rt0 = time.perf_counter()
                     try:
+                        rcompiled = yara.compile(sources={rname: rsource}, externals=_DEFAULT_EXTERNALS)
                         rcompiled.match(data=payload, externals=externals, timeout=2)
                     except Exception:
                         continue

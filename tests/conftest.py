@@ -71,10 +71,18 @@ def signature_checker(signature_db: SignatureDatabase) -> SignatureChecker:
 @pytest.fixture
 def protection() -> Generator[RealTimeProtection, None, None]:
     """Create a real-time protection instance for testing."""
+    import gc
     protection = RealTimeProtection()
     yield protection
     if protection.is_enabled():
         protection.disable()
+    engine = getattr(protection, "_engine", None)
+    if engine is not None and hasattr(engine, "shutdown"):
+        try:
+            engine.shutdown()
+        except Exception:
+            pass
+    gc.collect()
 
 
 @pytest.fixture

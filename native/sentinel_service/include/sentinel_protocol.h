@@ -68,7 +68,12 @@ typedef enum SentinelDriverOp {
     SENTINEL_DRV_OP_CREATE = 1,
     SENTINEL_DRV_OP_CLEANUP_MODIFIED = 2,
     SENTINEL_DRV_OP_RENAME = 3,
-    SENTINEL_DRV_OP_DELETE = 4
+    SENTINEL_DRV_OP_DELETE = 4,
+    SENTINEL_DRV_OP_PROCESS_CREATE = 5,
+    SENTINEL_DRV_OP_IMAGE_LOAD = 6,
+    SENTINEL_DRV_OP_OB_HANDLE_STRIP = 7,
+    SENTINEL_DRV_OP_REGISTRY_PROTECT = 8,
+    SENTINEL_DRV_OP_WFP_NETWORK = 9
 } SentinelDriverOp;
 
 enum SentinelEventFlags {
@@ -76,7 +81,11 @@ enum SentinelEventFlags {
     SENTINEL_FLAG_MODIFIED = 0x02u,
     SENTINEL_FLAG_RENAME = 0x04u,
     SENTINEL_FLAG_REPARSE_POINT = 0x08u,
-    SENTINEL_FLAG_ADS = 0x10u
+    SENTINEL_FLAG_ADS = 0x10u,
+    SENTINEL_FLAG_IMAGE_LOAD = 0x20u,
+    SENTINEL_FLAG_PROCESS_PROTECT = 0x40u,
+    SENTINEL_FLAG_NETWORK_CONNECT = 0x80u,
+    SENTINEL_FLAG_AMSI_BUFFER = 0x100u
 };
 
 typedef struct SentinelFileIdentity {
@@ -137,6 +146,44 @@ typedef struct SentinelDriverRecordWire {
     uint16_t path_utf16[SENTINEL_DRV_MAX_PATH_CHARS];
 } SentinelDriverRecordWire;
 
+/* Additive Windows Defender-parity telemetry contracts (AMSI, WFP, ELAM) */
+typedef enum SentinelAmsiVerdictCode {
+    SENTINEL_AMSI_RESULT_CLEAN = 0,
+    SENTINEL_AMSI_RESULT_NOT_DETECTED = 1,
+    SENTINEL_AMSI_RESULT_BLOCKED_BY_ADMIN = 16384,
+    SENTINEL_AMSI_RESULT_DETECTED = 32768
+} SentinelAmsiVerdictCode;
+
+typedef struct SentinelAmsiInspectRequest {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t session_id;
+    uint32_t content_size;
+    char app_name[64];
+    char content_name[256];
+    char sha256_hex[65];
+    uint8_t reserved[3];
+} SentinelAmsiInspectRequest;
+
+typedef struct SentinelWfpNetworkEvent {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t process_id;
+    uint16_t remote_port;
+    uint16_t ip_protocol;
+    uint32_t outbound;
+    char remote_addr[64];
+    char remote_host[256];
+} SentinelWfpNetworkEvent;
+
+typedef struct SentinelElamBootTelemetry {
+    uint32_t protocol_version;
+    uint32_t driver_verified;
+    uint32_t elam_policy_active;
+    uint32_t ppl_protected;
+    uint64_t early_boot_blocked_count;
+} SentinelElamBootTelemetry;
+
 SentinelStatusCode sentinel_validate_header(const SentinelMessageHeader* header);
 SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg);
 SentinelStatusCode sentinel_validate_policy_snapshot(
@@ -147,6 +194,8 @@ SentinelStatusCode sentinel_validate_driver_record(
     const SentinelDriverRecordWire* record,
     size_t record_size
 );
+SentinelStatusCode sentinel_validate_amsi_request(const SentinelAmsiInspectRequest* req);
+SentinelStatusCode sentinel_validate_wfp_event(const SentinelWfpNetworkEvent* evt);
 const char* sentinel_status_name(SentinelStatusCode code);
 
 #ifdef __cplusplus

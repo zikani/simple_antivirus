@@ -111,9 +111,13 @@ def build_cyclonedx_sbom(
 
     sig_path = PROJECT_ROOT / "data" / "signatures.json"
     if sig_path.exists():
-        sig_bytes = sig_path.read_bytes()
-        sig_sha = hashlib.sha256(sig_bytes).hexdigest()
-        sig_ver = json.loads(sig_bytes.decode("utf-8")).get("version", __version__)
+        h = hashlib.sha256()
+        with sig_path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        sig_sha = h.hexdigest()
+        with sig_path.open("r", encoding="utf-8") as fh:
+            sig_ver = json.load(fh).get("version", __version__)
         components.append(
             {
                 "type": "data",

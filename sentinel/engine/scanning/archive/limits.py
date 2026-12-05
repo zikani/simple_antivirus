@@ -109,3 +109,10 @@ class ResourceBudget:
         if self.state["expanded_bytes"] > self.max_expanded_bytes:
             return f"Archive expanded bytes exceeded limit ({self.max_expanded_bytes})."
         return None
+
+    def consume_entry(self, size_bytes: int = 0) -> Optional[str]:
+        """Reserve an archive entry slot and charge its byte size against the recursive budget."""
+        err = self.reserve_entry(declared_size=max(0, int(size_bytes)))
+        if err:
+            return err
+        return self.consume_bytes(max(0, int(size_bytes)))
