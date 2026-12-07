@@ -26,6 +26,7 @@ def main_window(qapp):
     """Create main window for UI tests."""
     from sentinel.ui.main_window import MainWindow
     window = MainWindow()
+    window.realtime.disable()
     window.show()
     yield window
     window._force_quit = True

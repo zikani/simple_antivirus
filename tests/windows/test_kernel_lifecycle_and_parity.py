@@ -25,6 +25,12 @@ from sentinel.engine.integrations.windows_service import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _simulate_windows_for_native_component_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise the injected sc.exe/fltmc.exe runner on non-Windows CI hosts."""
+    monkeypatch.setattr(NativeComponentManager, "is_supported", staticmethod(lambda: True))
+
+
 _SC_RUNNING = """\
 SERVICE_NAME: SentinelService
         TYPE               : 10  WIN32_OWN_PROCESS
