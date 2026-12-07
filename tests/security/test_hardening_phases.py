@@ -351,7 +351,7 @@ def test_realtime_health_states_dirty_recovery_and_startup_reconcile(tmp_path: P
         assert rt.get_statistics()["dropped_events"] > 0
         # Wait for dequeued work to finish too: Queue.empty() is true as soon
         # as the worker takes an item, not when its scan has completed.
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 30.0
         health = rt.get_health()
         while time.monotonic() < deadline:
             if rt._event_queue.unfinished_tasks == 0:

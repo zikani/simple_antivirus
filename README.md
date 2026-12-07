@@ -148,6 +148,7 @@ Binds strictly to loopback (`127.0.0.1:8765` by default) and requires `Authoriza
 | `GET` / `POST` | `/api/v1/quarantine`, `/api/v1/quarantine/{id}/restore` | List active quarantined items and trigger verified restore |
 | `GET` / `POST` | `/api/v1/usb/status`, `/api/v1/usb/scan` | List USB removable volumes/events or trigger on-demand removable drive scans |
 | `GET` / `POST` | `/api/v1/security/self-defense`, `/api/v1/security/tamper-lock` | Audit runtime/DB/SDDL self-defense status and configure `TamperProtectionLock` |
+| `GET` | `/api/v1/security/windows-center` | Windows Security Center product registration status (provider keys, `SecurityCenter2` WMI visibility, Defender state) |
 
 ---
 

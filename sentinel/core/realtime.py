@@ -75,13 +75,31 @@ class PersistentRecoveryStore:
         self._lock = threading.RLock()
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _raw_connect(self) -> sqlite3.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _connect(self) -> sqlite3.Connection:
+        conn = self._raw_connect()
+        try:
+            ready = (
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recovery_state'"
+                ).fetchone()
+                is not None
+            )
+        except sqlite3.Error:
+            ready = False
+        if ready:
+            return conn
+        conn.close()
+        self._init_schema()
+        return self._raw_connect()
+
     def _init_schema(self) -> None:
-        with self._lock, closing(self._connect()) as conn:
+        with self._lock, closing(self._raw_connect()) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS recovery_state (
@@ -866,12 +884,23 @@ class RealTimeProtection(QObject):
                 data_dir / "sentinel.db",
                 data_dir / "signatures.db",
                 data_dir / "core_definitions.db",
+                data_dir / "core_definitions.restore",
                 data_dir / "scan_cache.db",
                 data_dir / "realtime_recovery.db",
                 *recovery_db_artifacts,
                 data_dir / "definitions_lkg",
                 data_dir / "config.json",
             ]
+            # Transient files created while applying/restoring definition
+            # updates (sentinel_stage_*.db, *.restore) are internal artifacts
+            # too; scanning multi-MB staged databases wastes a full engine pass.
+            norm_file = normalize_path(file_path)
+            if (
+                norm_file.parent == data_dir
+                and norm_file.name.startswith("sentinel_stage_")
+                and norm_file.suffix == ".db"
+            ):
+                return True
             if is_path_excluded(file_path, internal_targets):
                 return True
         except Exception:

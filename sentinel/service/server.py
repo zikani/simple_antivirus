@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import secrets
+import sys
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,7 +25,11 @@ from sentinel.engine.response.quarantine import (
     RecoverableQuarantineService,
 )
 from sentinel.engine.response.tamper import TamperLockError
-from sentinel.engine.scanning.usb_monitor import USBDeviceInfo, USBMassStorageDaemon
+from sentinel.engine.scanning.usb_monitor import (
+    USBDeviceInfo,
+    USBMassStorageDaemon,
+    USBScanPolicy,
+)
 from sentinel.service.job_manager import QueueFullError, ScanJobManager
 from sentinel.utils.paths import quarantine_dir
 
@@ -147,6 +152,17 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
 
             if path == "/api/v1/security/self-defense":
                 self._send_json(HTTPStatus.OK, service.engine.get_self_defense_status())
+                return
+
+            if path == "/api/v1/security/windows-center":
+                from sentinel.engine.integrations.windows_security_center import (
+                    WindowsSecurityCenterBridge,
+                )
+
+                self._send_json(
+                    HTTPStatus.OK,
+                    WindowsSecurityCenterBridge().query_status().to_dict(),
+                )
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
@@ -346,7 +362,14 @@ class SentinelLocalService:
         self._owns_engine = engine is None
         self.vault_dir = Path(vault_dir) if vault_dir else quarantine_dir()
         self.jobs = ScanJobManager(self.engine, max_queued=max_queued_jobs)
-        self.usb_monitor = USBMassStorageDaemon(self.engine)
+        self.usb_monitor = USBMassStorageDaemon(
+            self.engine,
+            policy=USBScanPolicy(
+                auto_scan_on_connect=True,
+                scan_profile=ScanProfile.QUICK,
+                poll_interval_seconds=2.0,
+            ),
+        )
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -368,6 +391,15 @@ class SentinelLocalService:
             daemon=True,
         )
         self._thread.start()
+        try:
+            self.usb_monitor.start()
+        except Exception:
+            logger.debug("USB monitor failed to start", exc_info=True)
+        if sys.platform == "win32":
+            try:
+                self.engine.start_realtime_protection()
+            except Exception:
+                pass  # Native service/minifilter absent is non-fatal; user-mode bridges remain active.
 
     def stop(self) -> None:
         if self._httpd is not None:
@@ -400,7 +432,7 @@ class SentinelLocalService:
         return [self.usb_monitor.scan_device(d).to_dict() for d in devices]
 
     def get_status_payload(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "engine_version": ENGINE_VERSION,
             "protection_health": self.engine.get_protection_health().to_dict(),
             "definitions": self.engine.get_definition_health(),
@@ -410,6 +442,12 @@ class SentinelLocalService:
             "queue_depth": self.jobs.queue_depth(),
             "usb": self.usb_monitor.status(),
         }
+        if getattr(self.engine, "realtime_protection_active", False):
+            try:
+                payload["defender_parity"] = self.engine.get_defender_parity_status()
+            except Exception as exc:
+                payload["defender_parity"] = {"error": str(exc)}
+        return payload
 
     def list_quarantine(self) -> list[dict[str, Any]]:
         svc = RecoverableQuarantineService(self.vault_dir)

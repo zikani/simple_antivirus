@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
+import threading
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -110,6 +112,10 @@ class SentinelEngine:
             system_exclusions=system_exclusions,
         )
 
+        self._parity_lock = threading.Lock()
+        self._parity_manager: Optional[Any] = None
+        self._realtime_active = False
+
     @classmethod
     def default(
         cls,
@@ -139,8 +145,84 @@ class SentinelEngine:
         return self.orchestrator.get_detector_health()
 
     def shutdown(self) -> None:
-        """Clean up registered detectors and internal worker pools."""
+        """Clean up registered detectors, kernel-bridge workers, and internal worker pools."""
+        self.stop_realtime_protection()
+        mgr = self._parity_manager
+        if mgr is not None:
+            try:
+                mgr.correlator.close()
+            except Exception:
+                pass
         self.orchestrator.shutdown()
+
+    # ------------------------------------------------------------------
+    # Windows kernel/service real-time protection bridge (K1-K5 parity)
+    # ------------------------------------------------------------------
+    def _get_parity_manager(self) -> Any:
+        """Lazily construct the Windows Defender-parity manager and IPC correlator.
+
+        Imports are deferred because ``windows_events`` imports ``SentinelEngine``
+        from this module; a top-level import would be circular.
+        """
+        with self._parity_lock:
+            if self._parity_manager is None:
+                from sentinel.engine.integrations.windows_events import (
+                    WindowsDefenderParityManager,
+                    WindowsEventCorrelator,
+                )
+                from sentinel.engine.integrations.windows_service import (
+                    Win32NamedPipeTransport,
+                    WindowsServiceBridge,
+                )
+
+                transport = Win32NamedPipeTransport() if sys.platform == "win32" else None
+                bridge = WindowsServiceBridge(transport=transport)
+                correlator = WindowsEventCorrelator(bridge, self)
+                self._parity_manager = WindowsDefenderParityManager(
+                    self, bridge=bridge, correlator=correlator
+                )
+            return self._parity_manager
+
+    @property
+    def realtime_protection_active(self) -> bool:
+        """True while the kernel/service event correlator worker is running."""
+        return self._realtime_active
+
+    def start_realtime_protection(self) -> dict[str, object]:
+        """Connect to SentinelService (\\\\.\\pipe\\SentinelCoreIPC) and drain kernel events.
+
+        Returns a status dict; ``service_running`` is False when the native service
+        or minifilter is not installed/running — the engine still exposes the
+        user-mode AMSI/WFP/Ob-Cm parity bridges regardless.
+        """
+        mgr = self._get_parity_manager()
+        mgr.bridge.start()
+        mgr.correlator.start_background_worker()
+        self._realtime_active = True
+        health = mgr.bridge.get_health()
+        return {
+            "realtime_active": True,
+            "service_running": health.service_running,
+            "driver_connected": health.driver_connected,
+            "engine_connected": health.engine_connected,
+            "policy_mode": health.policy_mode.value,
+        }
+
+    def stop_realtime_protection(self) -> None:
+        """Stop the correlator worker and disconnect the native service transport."""
+        mgr = self._parity_manager
+        if mgr is None:
+            self._realtime_active = False
+            return
+        try:
+            mgr.correlator.stop_background_worker()
+        finally:
+            mgr.bridge.stop()
+            self._realtime_active = False
+
+    def get_defender_parity_status(self) -> dict[str, object]:
+        """Return live K1-K5 Defender-parity telemetry (ELAM, service, AMSI, WFP, Ob/Cm)."""
+        return self._get_parity_manager().parity_status()
 
     def clear_cache(self) -> int:
         """Clear the underlying shared scan cache."""
@@ -318,9 +400,25 @@ class SentinelEngine:
                 reasons.extend(watchdog_issues)
                 state = ProtectionState.DEGRADED
 
+        live_parity = defender_parity
+        if live_parity is None and self._parity_manager is not None:
+            try:
+                # Cheap local/remote bridge health only — the full parity_status()
+                # path runs PowerShell WSC queries and must not block status polls.
+                health = self._parity_manager.bridge.get_health()
+                live_parity = {
+                    "service_running": health.service_running,
+                    "driver_connected": health.driver_connected,
+                    "engine_connected": health.engine_connected,
+                }
+            except Exception:
+                live_parity = None
+        if not kernel_verified and isinstance(live_parity, dict):
+            kernel_verified = bool(live_parity.get("driver_connected"))
+
         parity_mode = "user_mode_bridge"
-        if isinstance(defender_parity, dict) and defender_parity.get("mode"):
-            parity_mode = str(defender_parity["mode"])
+        if isinstance(live_parity, dict) and live_parity.get("mode"):
+            parity_mode = str(live_parity["mode"])
         elif kernel_verified:
             parity_mode = "kernel_minifilter_enforced"
 

@@ -25,8 +25,8 @@ else:
 class StatusRing(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(216, 216)
-        self.setFixedSize(216, 216)
+        self.setMinimumSize(196, 196)
+        self.setFixedSize(196, 196)
         self._progress = 100.0
         self._target_progress = 100.0
         self._color = QColor(MINT)
@@ -79,13 +79,13 @@ class StatusRing(QWidget):
         self._idle_timer.timeout.connect(self._advance_idle)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.setSpacing(2)
 
         self.icon_lbl = QLabel()
         self.icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_lbl.setFixedHeight(46)
+        self.icon_lbl.setFixedHeight(42)
         self._update_shield_icon(MINT)
 
         self.status_lbl = QLabel("Protected")
@@ -123,13 +123,13 @@ class StatusRing(QWidget):
         icon_name, color_name = color_map.get(hex_color.upper(), ("shield_check", "mint"))
         if get_pixmap:
             pix = get_pixmap(icon_name, color_name, 64).scaled(
-                44, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
             )
             self.icon_lbl.setPixmap(pix)
             self.icon_lbl.setStyleSheet("background: transparent;")
         else:
             self.icon_lbl.setText("🛡")
-            self.icon_lbl.setStyleSheet(f"font-size: 36px; color: {hex_color}; background: transparent;")
+            self.icon_lbl.setStyleSheet(f"font-size: 32px; color: {hex_color}; background: transparent;")
 
     def _sync_idle_timer(self):
         should_run = self._idle_pulse_enabled and not self._sweeping and self.isVisible()

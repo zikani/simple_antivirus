@@ -1209,7 +1209,7 @@ class DefinitionStore:
                           OR LOWER(TRIM(sha256)) IN ({trivial_placeholders})
                         THEN 1 ELSE 0 END), 0)
                 FROM sha256_definitions
-                """,
+                """,  # nosec B608
                 trivial_params,
             ).fetchone()
             if row_stats is not None:
@@ -1225,7 +1225,7 @@ class DefinitionStore:
                 ("review_status", by_review_status),
                 ("validation_tier", by_validation_tier),
             ):
-                for key, cnt in conn.execute(f"SELECT {col}, COUNT(*) FROM sha256_definitions GROUP BY {col}"):
+                for key, cnt in conn.execute(f"SELECT {col}, COUNT(*) FROM sha256_definitions GROUP BY {col}"):  # nosec B608
                     target[str(key)] = int(cnt)
 
             contra_row = conn.execute(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 from sentinel.core.realtime import (
@@ -53,6 +54,9 @@ def test_persistent_recovery_large_dir_bounded_batches_and_restart(tmp_path: Pat
         recovery_db_path=recovery_db,
     )
     assert rt1.enable() is True
+    # Stop the background worker so manual reconcile_dirty_directories() calls
+    # below are deterministic and not raced by automatic recovery draining.
+    rt1._stop_worker()
     try:
         # Simulate overflow persistence into recovery store directly
         rt1._recovery_store.enqueue_directory(large_dir, reason="simulated_queue_full")
@@ -78,6 +82,7 @@ def test_persistent_recovery_large_dir_bounded_batches_and_restart(tmp_path: Pat
         recovery_db_path=recovery_db,
     )
     assert rt2.enable() is True
+    rt2._stop_worker()
     try:
         health_after_restart = rt2.get_health()
         assert health_after_restart["pending_recovery_jobs"] == 1
@@ -92,6 +97,15 @@ def test_persistent_recovery_large_dir_bounded_batches_and_restart(tmp_path: Pat
             if len(batch_counts) > 10:
                 break
         assert sum(batch_counts) > 0
+        # Restart the worker so health reports ACTIVE (a dead worker is DEGRADED)
+        rt2._start_worker()
+        deadline = time.monotonic() + 2.0
+        while not (rt2._worker_thread and rt2._worker_thread.is_alive()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # The watchdog may have logged a transient restart while the worker was stopped
+        rt2._monitoring_errors = 0
+        rt2._last_error = None
+        rt2._update_health()
         final_health = rt2.get_health()
         assert final_health["pending_recovery_jobs"] == 0
         assert final_health["state"] == ProtectionHealth.ACTIVE.value

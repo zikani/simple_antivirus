@@ -437,6 +437,106 @@ def _cmd_tamper(args: argparse.Namespace) -> int:
         engine.shutdown()
 
 
+def _cmd_windows(args: argparse.Namespace) -> int:
+    from sentinel.engine.integrations.windows_security_center import (
+        SecurityCenterError,
+        WindowsSecurityCenterBridge,
+    )
+
+    sub = getattr(args, "windows_cmd", "status")
+    bridge = WindowsSecurityCenterBridge()
+    try:
+        if sub == "status":
+            status = bridge.query_status()
+        elif sub == "register":
+            status = bridge.register(enabled=not getattr(args, "disabled", False))
+        elif sub == "unregister":
+            status = bridge.unregister()
+        elif sub == "default":
+            status = bridge.request_default_av()
+        else:
+            raise ValueError(f"Unknown windows subcommand: {sub}")
+    except SecurityCenterError as exc:
+        payload = {"error": str(exc), "windows_cmd": sub}
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Windows integration error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    data = status.to_dict()
+    if args.json:
+        print(json.dumps(data, indent=2))
+    else:
+        print(f"Windows Security Center registration ({sub}):")
+        print(f"  Platform:            {data['platform']} (windows={data['is_windows']})")
+        print(f"  Elevated:            {data['is_elevated']}")
+        print(f"  Provider registered: {data['provider_registered']}")
+        print(f"  WMI product visible: {data['wmi_visible']}")
+        print(f"  Default AV:          {data['sentinel_is_default_av']}")
+        rt = data["defender_realtime_enabled"]
+        tp = data["defender_tamper_protected"]
+        print(f"  Defender realtime:   {rt if rt is not None else 'unknown'}")
+        print(f"  Defender tamper:     {tp if tp is not None else 'unknown'}")
+        for note in data["notes"]:
+            print(f"  note: {note}")
+        for p in data["products"]:
+            print(
+                f"  product: {p['display_name']} guid={p['instance_guid']} "
+                f"state=0x{p['product_state']:X} enabled={p['enabled']}"
+            )
+    return EXIT_CLEAN
+
+
+def _cmd_kernel(args: argparse.Namespace) -> int:
+    from sentinel.engine.integrations.windows_service import (
+        NativeComponentError,
+        NativeComponentManager,
+    )
+
+    sub = getattr(args, "kernel_cmd", "status")
+    mgr = NativeComponentManager(service_bin_path=getattr(args, "service_bin", None))
+    try:
+        if sub == "status":
+            status = mgr.query_status()
+        elif sub == "install":
+            status = mgr.install(bin_path=getattr(args, "service_bin", None))
+        elif sub == "uninstall":
+            status = mgr.uninstall()
+        elif sub == "start":
+            status = mgr.start_service()
+        elif sub == "stop":
+            status = mgr.stop_service()
+        elif sub == "load-driver":
+            status = mgr.load_driver()
+        elif sub == "unload-driver":
+            status = mgr.unload_driver()
+        else:
+            raise ValueError(f"Unknown kernel subcommand: {sub}")
+    except NativeComponentError as exc:
+        payload = {"error": str(exc), "kernel_cmd": sub}
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Native component error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+    data = status.to_dict()
+    if args.json:
+        print(json.dumps(data, indent=2))
+    else:
+        print(f"Native components ({sub}):")
+        print(f"  Platform:          {data['platform']} (windows={data['is_windows']})")
+        print(f"  Elevated:          {data['is_elevated']}")
+        print(f"  Service:           {data['service_name']} installed={data['service_installed']} state={data['service_state']} pid={data['service_pid']}")
+        print(f"  Minifilter:        {data['driver_name']} loaded={data['driver_loaded']}")
+        for inst in data["driver_instances"]:
+            print(f"    instance: {inst}")
+        for note in data["notes"]:
+            print(f"  note: {note}")
+    return EXIT_CLEAN
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--definitions-db", default=argparse.SUPPRESS, help="Path to DefinitionStore SQLite database.")
@@ -527,6 +627,59 @@ def build_parser() -> argparse.ArgumentParser:
     p_t_disable = t_sub.add_parser("disable", parents=[common], help="Disable tamper lock after verifying passphrase.")
     p_t_disable.add_argument("--passphrase", required=True, help="Current admin passphrase.")
     p_t_disable.set_defaults(func=_cmd_tamper)
+
+    p_win = sub.add_parser(
+        "windows",
+        parents=[common],
+        help="Windows Security Center registration and default-AV integration.",
+    )
+    w_sub = p_win.add_subparsers(dest="windows_cmd", required=True)
+
+    p_w_status = w_sub.add_parser("status", parents=[common], help="Query Security Center registration status.")
+    p_w_status.set_defaults(func=_cmd_windows)
+
+    p_w_reg = w_sub.add_parser("register", parents=[common], help="Register Sentinel as a Windows AV product.")
+    p_w_reg.add_argument("--disabled", action="store_true", help="Register in disabled state.")
+    p_w_reg.set_defaults(func=_cmd_windows)
+
+    p_w_unreg = w_sub.add_parser("unregister", parents=[common], help="Remove Sentinel Security Center registration.")
+    p_w_unreg.set_defaults(func=_cmd_windows)
+
+    p_w_def = w_sub.add_parser(
+        "default",
+        parents=[common],
+        help="Register Sentinel and request it become the default AV (best effort vs Defender).",
+    )
+    p_w_def.set_defaults(func=_cmd_windows)
+
+    p_ker = sub.add_parser(
+        "kernel",
+        parents=[common],
+        help="Manage the native SentinelService and sentinel_minifilter driver (Windows, elevated).",
+    )
+    k_sub = p_ker.add_subparsers(dest="kernel_cmd", required=True)
+
+    p_k_status = k_sub.add_parser("status", parents=[common], help="Query service and minifilter state.")
+    p_k_status.set_defaults(func=_cmd_kernel)
+
+    p_k_install = k_sub.add_parser("install", parents=[common], help="Create, start SentinelService and load the minifilter.")
+    p_k_install.add_argument("--service-bin", help="Full path to SentinelService.exe.")
+    p_k_install.set_defaults(func=_cmd_kernel)
+
+    p_k_uninstall = k_sub.add_parser("uninstall", parents=[common], help="Stop service, unload driver, delete service.")
+    p_k_uninstall.set_defaults(func=_cmd_kernel)
+
+    p_k_start = k_sub.add_parser("start", parents=[common], help="Start SentinelService.")
+    p_k_start.set_defaults(func=_cmd_kernel)
+
+    p_k_stop = k_sub.add_parser("stop", parents=[common], help="Stop SentinelService.")
+    p_k_stop.set_defaults(func=_cmd_kernel)
+
+    p_k_load = k_sub.add_parser("load-driver", parents=[common], help="Load sentinel_minifilter via fltmc.")
+    p_k_load.set_defaults(func=_cmd_kernel)
+
+    p_k_unload = k_sub.add_parser("unload-driver", parents=[common], help="Unload sentinel_minifilter via fltmc.")
+    p_k_unload.set_defaults(func=_cmd_kernel)
 
     return parser
 

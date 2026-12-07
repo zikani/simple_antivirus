@@ -5,7 +5,7 @@ import sys
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QCursor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from sentinel.core.constants import (
     AMBER,
@@ -150,18 +150,19 @@ class QuickCard(QFrame):
         super().__init__()
         self.setProperty("class", "quickCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 18)
-        lay.setSpacing(10)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
 
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(make_icon_label(icon_name, bg, fg, size=48, glyph_size=30))
+        top.addWidget(make_icon_label(icon_name, bg, fg, size=44, glyph_size=28))
         top.addStretch()
         if get_icon:
             chev = QLabel()
-            chev.setFixedSize(20, 20)
+            chev.setFixedSize(18, 18)
             chev.setAlignment(Qt.AlignmentFlag.AlignCenter)
             chev.setPixmap(get_icon("chevron_right", "dim", 24).pixmap(18, 18))
             chev.setStyleSheet("background: transparent;")
@@ -170,6 +171,7 @@ class QuickCard(QFrame):
 
         title_lbl = QLabel(title)
         title_lbl.setProperty("class", "quickTitle")
+        title_lbl.setWordWrap(True)
         desc_lbl = QLabel(desc)
         desc_lbl.setProperty("class", "quickDesc")
         desc_lbl.setWordWrap(True)
@@ -195,12 +197,12 @@ class ModuleCard(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 18, 20, 18)
-        outer.setSpacing(10)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(8)
 
         top = QHBoxLayout()
         self.icon = make_icon_label(
-            icon_name, MINT_DIM, MINT, size=48, css_class="moduleIcon", glyph_size=30
+            icon_name, MINT_DIM, MINT, size=44, css_class="moduleIcon", glyph_size=28
         )
         self.toggle = ToggleSwitch(checked=checked)
         top.addWidget(self.icon)
@@ -254,18 +256,18 @@ class ModuleCard(QFrame):
             self._state_dot.setStyleSheet(f"color: {MINT}; font-size: 10px; background: transparent;")
             self.icon.setStyleSheet(
                 f"background-color: {MINT_DIM}; color: {MINT}; "
-                "border: 1px solid rgba(31, 227, 168, 86); border-radius: 12px;"
+                "border: 1px solid rgba(31, 227, 168, 86); border-radius: 11px;"
             )
-            _set_icon_pixmap(self.icon, self.icon_name, "mint", 30)
+            _set_icon_pixmap(self.icon, self.icon_name, "mint", 28)
         else:
             self.state_lbl.setText("Turned off")
             self.state_lbl.setProperty("class", "moduleStateOff")
             self._state_dot.setStyleSheet(f"color: {TEXT_FAINT}; font-size: 10px; background: transparent;")
             self.icon.setStyleSheet(
                 "background-color: rgba(148, 168, 196, 26); color: #8395AE; "
-                "border: 1px solid rgba(168, 198, 236, 40); border-radius: 12px;"
+                "border: 1px solid rgba(168, 198, 236, 40); border-radius: 11px;"
             )
-            _set_icon_pixmap(self.icon, self.icon_name, "dim", 30)
+            _set_icon_pixmap(self.icon, self.icon_name, "dim", 28)
         self.state_lbl.style().unpolish(self.state_lbl)
         self.state_lbl.style().polish(self.state_lbl)
         self.update()

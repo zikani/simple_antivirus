@@ -1,5 +1,14 @@
 """PyQt6-independent Windows service and kernel-event integration adapters."""
 
+from sentinel.engine.integrations.windows_security_center import (
+    DEFAULT_PRODUCT_GUID,
+    PRODUCT_STATE_DISABLED,
+    PRODUCT_STATE_ENABLED,
+    SecurityCenterError,
+    SecurityCenterProduct,
+    SecurityCenterStatus,
+    WindowsSecurityCenterBridge,
+)
 from sentinel.engine.integrations.windows_events import (
     CorrelatorMetrics,
     EventAction,
@@ -21,6 +30,9 @@ from sentinel.engine.integrations.windows_service import (
     FileIdentity,
     MessageType,
     MockDriverEventSource,
+    NativeComponentError,
+    NativeComponentManager,
+    NativeComponentStatus,
     NativeServiceTransport,
     PolicyMode,
     PolicySnapshot,
@@ -38,6 +50,7 @@ from sentinel.engine.integrations.windows_service import (
 __all__ = [
     "BinaryProtocolCodec",
     "CorrelatorMetrics",
+    "DEFAULT_PRODUCT_GUID",
     "DEFAULT_DEADLINE_MS",
     "DriverMessage",
     "EventAction",
@@ -50,13 +63,21 @@ __all__ = [
     "MIN_DEADLINE_MS",
     "MessageType",
     "MockDriverEventSource",
+    "NativeComponentError",
+    "NativeComponentManager",
+    "NativeComponentStatus",
     "NativeServiceTransport",
     "PROTOCOL_MAGIC",
     "PROTOCOL_VERSION",
     "PolicyMode",
     "PolicySnapshot",
+    "PRODUCT_STATE_DISABLED",
+    "PRODUCT_STATE_ENABLED",
     "ProtocolValidationError",
     "ProtocolValidator",
+    "SecurityCenterError",
+    "SecurityCenterProduct",
+    "SecurityCenterStatus",
     "ServiceHealth",
     "StatusCode",
     "TimeoutFallback",
@@ -65,5 +86,6 @@ __all__ = [
     "WindowsEventCorrelator",
     "WindowsNamedPipeClient",
     "WindowsPolicyEngine",
+    "WindowsSecurityCenterBridge",
     "WindowsServiceBridge",
 ]

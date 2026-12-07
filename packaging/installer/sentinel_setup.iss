@@ -94,6 +94,7 @@ Name: "startmenu"; Description: "Create Start Menu shortcuts"; GroupDescription:
 Name: "autostart"; Description: "Start Sentinel automatically when signing in to Windows"; GroupDescription: "Startup & Real-Time Protection:"; Flags: unchecked
 Name: "addpath"; Description: "Add Sentinel CLI to PATH environment variable"; GroupDescription: "Command-Line & Shell Integration:"; Components: cli
 Name: "contextmenu"; Description: "Add 'Scan with Sentinel' to Windows Explorer context menu"; GroupDescription: "Command-Line & Shell Integration:"; Components: cli
+Name: "avregistration"; Description: "Register Sentinel with Windows Security Center as an antivirus product"; GroupDescription: "Protection & Security:"; Components: cli
 
 [Files]
 ; Desktop executable and Nuitka standalone runtime dependencies
@@ -124,8 +125,29 @@ Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel"; ValueTyp
 Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"; Tasks: contextmenu
 Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyCliExeName}"" scan ""%1"""; Tasks: contextmenu
 
+; Windows Security Center provider registration (HKLM\...\Provider\Av|Spyware\{GUID})
+; GUID matches sentinel.engine.integrations.windows_security_center.DEFAULT_PRODUCT_GUID
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
+
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; Best-effort SecurityCenter2 WMI product instance registration (registry keys above
+; already carry the provider registration; this adds the WMI instance when permitted).
+Filename: "{app}\{#MyCliExeName}"; Parameters: "windows register"; Flags: runhidden waituntilterminated; Tasks: avregistration
+
+[UninstallRun]
+; Remove any WMI product instances before program files are deleted.
+Filename: "{app}\{#MyCliExeName}"; Parameters: "windows unregister"; Flags: runhidden waituntilterminated; Components: cli
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.log"

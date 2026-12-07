@@ -21,6 +21,92 @@ if TYPE_CHECKING:
 logger = logging.getLogger("sentinel.engine.usb")
 
 _DRIVE_REMOVABLE = 2
+_DRIVE_FIXED = 3
+
+# Win32 storage IOCTLs used to detect USB-bus volumes that report DRIVE_FIXED.
+_IOCTL_STORAGE_GET_DEVICE_NUMBER = 0x2D1080
+_IOCTL_STORAGE_QUERY_PROPERTY = 0x2D1400
+_STORAGE_DEVICE_DESCRIPTOR_BUS_TYPE_OFFSET = 28
+_BUS_TYPE_USB = 7
+_STOR_PROP_QUERY_SIZE = 12
+
+
+def _drive_is_usb_bus(root: str) -> bool:
+    """Return True when the volume's backing disk reports BusTypeUsb.
+
+    USB hard-drive enclosures and some flash devices enumerate as DRIVE_FIXED,
+    so GetDriveTypeW alone misses them; the storage stack still exposes the
+    real bus type via IOCTL_STORAGE_QUERY_PROPERTY.
+    """
+    if not sys.platform.startswith("win"):
+        return False
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    kernel32.DeviceIoControl.restype = wintypes.BOOL
+    kernel32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPVOID,
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    handle = kernel32.CreateFileW(root, 0, 0x3, None, 3, 0, None)
+    if not handle or handle == wintypes.HANDLE(-1).value:
+        return False
+    try:
+        dev_num = ctypes.create_string_buffer(12)
+        returned = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+            handle,
+            _IOCTL_STORAGE_GET_DEVICE_NUMBER,
+            None,
+            0,
+            dev_num,
+            12,
+            ctypes.byref(returned),
+            None,
+        ):
+            return False
+        query = ctypes.create_string_buffer(_STOR_PROP_QUERY_SIZE)
+        struct.pack_into("<II", query, 0, 0, 0)  # StorageDeviceProperty / PropertyStandardQuery
+        out = ctypes.create_string_buffer(1024)
+        if not kernel32.DeviceIoControl(
+            handle,
+            _IOCTL_STORAGE_QUERY_PROPERTY,
+            query,
+            _STOR_PROP_QUERY_SIZE,
+            out,
+            len(out),
+            ctypes.byref(returned),
+            None,
+        ):
+            return False
+        if int(returned.value) < _STORAGE_DEVICE_DESCRIPTOR_BUS_TYPE_OFFSET + 4:
+            return False
+        return (
+            struct.unpack_from("<I", out, _STORAGE_DEVICE_DESCRIPTOR_BUS_TYPE_OFFSET)[0]
+            == _BUS_TYPE_USB
+        )
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 @dataclass(frozen=True)
@@ -104,7 +190,12 @@ def _discover_windows_removable() -> list[USBDeviceInfo]:  # pragma: no cover - 
             continue
         letter = chr(ord("A") + idx)
         root = f"{letter}:\\"
-        if int(kernel32.GetDriveTypeW(root)) != _DRIVE_REMOVABLE:
+        drive_type = int(kernel32.GetDriveTypeW(root))
+        if drive_type == _DRIVE_REMOVABLE:
+            pass
+        elif drive_type == _DRIVE_FIXED and _drive_is_usb_bus(root):
+            pass
+        else:
             continue
         vol_buf = ctypes.create_unicode_buffer(261)
         fs_buf = ctypes.create_unicode_buffer(261)
@@ -254,6 +345,245 @@ def discover_removable_volumes() -> list[USBDeviceInfo]:
     return []
 
 
+if sys.platform.startswith("win"):
+
+    class _WindowsDeviceChangeListener:
+        """Hidden top-level window receiving WM_DEVICECHANGE broadcasts.
+
+        A message-only (HWND_MESSAGE) window does not receive broadcasts, so this
+        creates a real but never-shown top-level window on a dedicated thread with
+        its own message pump, plus a DBT_DEVTYP_VOLUME device notification. Each
+        arrival/removal/node-change sets the supplied wake callback so the daemon
+        can re-probe immediately instead of waiting for the next poll tick.
+        """
+
+        _WM_DEVICECHANGE = 0x0219
+        _WM_CLOSE = 0x0010
+        _DBT_DEVICEARRIVAL = 0x8000
+        _DBT_DEVICEREMOVECOMPLETE = 0x8004
+        _DBT_DEVNODES_CHANGED = 0x0007
+        _DBT_DEVTYP_VOLUME = 0x00000002
+        _DEVICE_NOTIFY_WINDOW_HANDLE = 0x00000000
+        _WS_EX_TOOLWINDOW = 0x00000080
+        _WS_EX_NOACTIVATE = 0x08000000
+        _WS_POPUP = 0x80000000
+
+        def __init__(self, on_device_event: Callable[[], None]) -> None:
+            import ctypes
+            from ctypes import wintypes
+
+            self._ctypes = ctypes
+            self._wintypes = wintypes
+            # ctypes.wintypes has no LRESULT alias; it is a signed pointer-sized int.
+            self._lresult_t = ctypes.c_ssize_t
+            self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+            self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            self._on_device_event = on_device_event
+            self._thread: Optional[threading.Thread] = None
+            self._hwnd: Optional[int] = None
+            self._notify_handle: Optional[int] = None
+            self._ready = threading.Event()
+            self._start_error: Optional[str] = None
+
+            lresult_t = self._lresult_t
+            wndproc_type = ctypes.WINFUNCTYPE(
+                lresult_t,
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+            )
+            self._wndproc = wndproc_type(self._wndproc_impl)
+
+            class _WNDCLASSW(ctypes.Structure):
+                _fields_ = [
+                    ("style", wintypes.UINT),
+                    ("lpfnWndProc", wndproc_type),
+                    ("cbClsExtra", ctypes.c_int),
+                    ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", wintypes.HINSTANCE),
+                    ("hIcon", wintypes.HANDLE),
+                    ("hCursor", wintypes.HANDLE),
+                    ("hbrBackground", wintypes.HANDLE),
+                    ("lpszMenuName", wintypes.LPCWSTR),
+                    ("lpszClassName", wintypes.LPCWSTR),
+                ]
+
+            self._wndclass_t = _WNDCLASSW
+
+            u32 = self._user32
+            u32.RegisterClassW.argtypes = [ctypes.POINTER(_WNDCLASSW)]
+            u32.RegisterClassW.restype = wintypes.ATOM
+            u32.CreateWindowExW.restype = wintypes.HWND
+            u32.CreateWindowExW.argtypes = [
+                wintypes.DWORD,
+                wintypes.LPCWSTR,
+                wintypes.LPCWSTR,
+                wintypes.DWORD,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.HWND,
+                wintypes.HMENU,
+                wintypes.HINSTANCE,
+                wintypes.LPVOID,
+            ]
+            u32.DefWindowProcW.restype = lresult_t
+            u32.DefWindowProcW.argtypes = [
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+            ]
+            u32.DestroyWindow.argtypes = [wintypes.HWND]
+            u32.DestroyWindow.restype = wintypes.BOOL
+            u32.PostQuitMessage.argtypes = [ctypes.c_int]
+            u32.GetMessageW.restype = wintypes.BOOL
+            u32.GetMessageW.argtypes = [
+                ctypes.POINTER(wintypes.MSG),
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.UINT,
+            ]
+            u32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+            u32.TranslateMessage.restype = wintypes.BOOL
+            u32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+            u32.DispatchMessageW.restype = lresult_t
+            u32.RegisterDeviceNotificationW.restype = wintypes.HANDLE
+            u32.RegisterDeviceNotificationW.argtypes = [
+                wintypes.HANDLE,
+                ctypes.c_void_p,
+                wintypes.DWORD,
+            ]
+            u32.UnregisterDeviceNotification.argtypes = [wintypes.HANDLE]
+            u32.PostMessageW.argtypes = [
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+            ]
+            self._kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+            self._kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+
+        def _wndproc_impl(self, hwnd, msg, wparam, lparam):
+            if msg == self._WM_DEVICECHANGE and wparam in (
+                self._DBT_DEVICEARRIVAL,
+                self._DBT_DEVICEREMOVECOMPLETE,
+                self._DBT_DEVNODES_CHANGED,
+            ):
+                try:
+                    self._on_device_event()
+                except Exception:  # pragma: no cover - callback must never break wndproc
+                    pass
+            if msg == self._WM_CLOSE:
+                self._user32.DestroyWindow(hwnd)
+                self._user32.PostQuitMessage(0)
+                return 0
+            return self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        def _run(self) -> None:
+            ctypes = self._ctypes
+            wintypes = self._wintypes
+            user32 = self._user32
+            class_name = f"SentinelUSBDevMon_{os.getpid()}_{id(self):x}"
+            try:
+                wndclass = self._wndclass_t()
+                wndclass.lpfnWndProc = self._wndproc
+                wndclass.hInstance = self._kernel32.GetModuleHandleW(None)
+                wndclass.lpszClassName = class_name
+                if not user32.RegisterClassW(ctypes.byref(wndclass)):
+                    raise OSError(
+                        f"RegisterClassW failed (err={ctypes.get_last_error()})"
+                    )
+                hwnd = user32.CreateWindowExW(
+                    self._WS_EX_TOOLWINDOW | self._WS_EX_NOACTIVATE,
+                    class_name,
+                    class_name,
+                    self._WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    wndclass.hInstance,
+                    None,
+                )
+                if not hwnd:
+                    raise OSError(
+                        f"CreateWindowExW failed (err={ctypes.get_last_error()})"
+                    )
+                self._hwnd = int(hwnd)
+                import struct
+
+                filter_buf = ctypes.create_string_buffer(
+                    struct.pack(
+                        "<III",
+                        12,  # sizeof(DEV_BROADCAST_HDR)
+                        self._DBT_DEVTYP_VOLUME,
+                        0,
+                    )
+                )
+                self._notify_handle = user32.RegisterDeviceNotificationW(
+                    wintypes.HANDLE(self._hwnd),
+                    filter_buf,
+                    self._DEVICE_NOTIFY_WINDOW_HANDLE,
+                )
+            except Exception as exc:  # pragma: no cover - platform-specific
+                self._start_error = str(exc)
+                self._ready.set()
+                return
+
+            self._ready.set()
+            msg = wintypes.MSG()
+            try:
+                while True:
+                    res = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                    if res <= 0:
+                        break
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+            finally:
+                if self._notify_handle:
+                    user32.UnregisterDeviceNotification(self._notify_handle)
+                    self._notify_handle = None
+                if self._hwnd:
+                    user32.DestroyWindow(wintypes.HANDLE(self._hwnd))
+                    self._hwnd = None
+
+        @property
+        def is_running(self) -> bool:
+            return self._thread is not None and self._thread.is_alive()
+
+        def start(self, timeout: float = 5.0) -> None:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._ready.clear()
+            self._start_error = None
+            self._thread = threading.Thread(
+                target=self._run, name="sentinel-usb-devchange", daemon=True
+            )
+            self._thread.start()
+            if not self._ready.wait(timeout=timeout):
+                raise RuntimeError("USB device-change listener timed out")
+            if self._start_error is not None:
+                raise RuntimeError(self._start_error)
+
+        def stop(self, timeout: float = 3.0) -> None:
+            thread = self._thread
+            hwnd = self._hwnd
+            if hwnd:
+                try:
+                    self._user32.PostMessageW(hwnd, self._WM_CLOSE, 0, 0)
+                except Exception:  # pragma: no cover
+                    pass
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=timeout)
+            self._thread = None
+            self._hwnd = None
+
+
 class USBMassStorageDaemon:
     """
     Background monitor watching USB mass-storage device arrivals and removals.
@@ -284,7 +614,9 @@ class USBMassStorageDaemon:
         self._scan_history: dict[str, dict[str, Any]] = {}
         self._events: deque[USBScanEvent] = deque(maxlen=max(20, int(max_events)))
         self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._device_listener: Optional[Any] = None
         self._running = False
         self._total_scans_completed = 0
         self._total_threats_found = 0
@@ -432,13 +764,18 @@ class USBMassStorageDaemon:
         interval = max(0.1, float(self.policy.poll_interval_seconds))
         while not self._stop_event.is_set():
             self.poll_once()
-            if self._stop_event.wait(interval):
+            # Sleep until the next scheduled poll or until a WM_DEVICECHANGE
+            # broadcast (volume arrival/removal/node change) wakes us early.
+            self._wake_event.wait(interval)
+            self._wake_event.clear()
+            if self._stop_event.is_set():
                 break
 
     def start(self) -> None:
         with self._lock:
             if self._running:
                 return
+            self._wake_event.clear()
             self._stop_event.clear()
             if self._seed_existing_on_start:
                 try:
@@ -451,11 +788,26 @@ class USBMassStorageDaemon:
                 target=self._run_loop, name="sentinel-usb-daemon", daemon=True
             )
             self._thread.start()
+            if sys.platform.startswith("win") and self._device_listener is None:
+                listener = _WindowsDeviceChangeListener(self._wake_event.set)
+                try:
+                    listener.start()
+                    self._device_listener = listener
+                except Exception as exc:  # pragma: no cover - listener is best-effort
+                    logger.debug("USB device-change listener unavailable: %s", exc)
 
     def stop(self, timeout: float = 2.0) -> None:
+        listener = self._device_listener
+        self._device_listener = None
+        if listener is not None:
+            try:
+                listener.stop()
+            except Exception:  # pragma: no cover
+                pass
         with self._lock:
             self._running = False
             self._stop_event.set()
+            self._wake_event.set()
             thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
@@ -478,6 +830,10 @@ class USBMassStorageDaemon:
             devices = list(self._known_devices.values())
             return {
                 "running": self.is_running,
+                "device_change_listener_active": bool(
+                    self._device_listener is not None
+                    and getattr(self._device_listener, "is_running", False)
+                ),
                 "auto_scan_on_connect": self.policy.auto_scan_on_connect,
                 "connected_count": len(devices),
                 "connected_devices": [d.to_dict() for d in devices],

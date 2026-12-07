@@ -278,9 +278,9 @@ QFrame.metaChip {{
 }}
 QLabel.metaLabel {{
     color: {TEXT_FAINT};
-    font-size: 10.5px;
+    font-size: 10px;
     font-weight: 700;
-    letter-spacing: 1px;
+    letter-spacing: 0.7px;
 }}
 QLabel.metaValue {{
     color: {TEXT};

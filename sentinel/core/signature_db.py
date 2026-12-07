@@ -675,12 +675,16 @@ class SignatureDatabase:
                 "INSERT INTO db_version (version, updated_at) VALUES (?, ?)",
                 (target_version, now),
             )
-            for item in sha_defs:
-                if item.category != "test_artifact":
-                    conn.execute(
-                        "INSERT OR REPLACE INTO known_malware_hashes (hash, category, added_at) VALUES (?, ?, ?)",
-                        (item.sha256, item.category, item.added_at or now),
-                    )
+            hash_rows = [
+                (item.sha256, item.category, item.added_at or now)
+                for item in sha_defs
+                if item.category != "test_artifact"
+            ]
+            if hash_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO known_malware_hashes (hash, category, added_at) VALUES (?, ?, ?)",
+                    hash_rows,
+                )
             for rule in yara_defs:
                 conn.execute(
                     """
