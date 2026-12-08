@@ -225,3 +225,6 @@ native/**/ARM64/
 !native/sentinel_minifilter/package/sentinel_minifilter.inf.in
 
 
+nul
+
+
