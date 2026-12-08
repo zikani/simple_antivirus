@@ -255,10 +255,8 @@ begin
   if UninstallSilent then
     Exit;
 
-  Form := CreateCustomForm();
+  Form := CreateCustomForm(490, 310, False, False);
   try
-    Form.ClientWidth := ScaleX(490);
-    Form.ClientHeight := ScaleY(310);
     Form.Caption := '{#MyAppName} — Uninstall Wizard';
     Form.Position := poScreenCenter;
 
