@@ -263,18 +263,14 @@ def test_readme_and_workflows_consistency() -> None:
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     for expected in (
         "## Released Files",
-        "| Platform | Package | Direct Release Asset URL",
-        "SentinelAV-Setup-1.3.3-x64.exe",
-        "SentinelAV-Setup-1.3.3-x64.exe.sha256",
-        "SentinelAV-windows-x64-portable.zip",
-        "SentinelAV-windows-x64-portable.zip.sha256",
-        "SentinelAV-linux-x64.tar.gz",
-        "SentinelAV-linux-x64.tar.gz.sha256",
+        "| Platform | Package | Direct Release Asset | Checksums |",
+        "Sentinel-windows-x64.exe",
+        "Sentinel-windows-x64-portable.zip",
+        "Sentinel-linux-x64.tar.gz",
         "SHA256SUMS.txt",
-        "/releases/download/v1.3.3/",
+        "/releases/latest/download/",
         "/releases",
         "/issues",
-        "/forks",
         "/pulls",
     ):
         assert expected in readme, f"README.md missing expected marker: {expected}"
@@ -301,8 +297,9 @@ def test_readme_and_workflows_consistency() -> None:
     )
     assert 'default: "v1.3.3"' in release_text
     assert "SentinelAV-Setup-*.exe" in release_text
-    assert "SentinelAV-windows-x64-portable.zip" in release_text
-    assert "SentinelAV-linux-x64.tar.gz" in release_text
+    assert "Sentinel-windows-x64.exe" in release_text
+    assert "Sentinel-windows-x64-portable.zip" in release_text
+    assert "Sentinel-linux-x64.tar.gz" in release_text
     assert "sha256sum Sentinel*" in release_text
     assert "${f}.sha256" in release_text
     assert "ilammy/msvc-dev-cmd@v1" in release_text

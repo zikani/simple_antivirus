@@ -1,134 +1,236 @@
 # Installation Guide
 
-This guide covers installing and running Sentinel Security Suite, prioritizing **Windows 10/11** with secondary support for **Linux** and **macOS**.
+This guide covers installing Sentinel Security Suite from published binaries or source, with primary support for **Windows 10/11** and secondary support for **Linux** and **macOS**.
 
 ## System Requirements
 
-- **Operating System**: Windows 10/11 (Primary), modern Linux (Ubuntu/Debian/Fedora/Arch), or macOS 12+
-- **Python**: Python 3.11 or higher
-- **Memory**: Minimum 2 GB RAM (4 GB+ recommended)
-- **Disk Space**: 150 MB for dependencies, plus space for local quarantine and SQLite databases
+- **Operating System**: Windows 10/11 (primary), modern Linux (Ubuntu/Debian/Fedora/Arch), or macOS 12+
+- **Python**: Python 3.11+ for source runs
+- **Memory**: 2 GB RAM minimum; 4 GB+ recommended
+- **Disk**: ~150 MB for dependencies plus space for databases, cache, logs, and quarantine
+- **Windows native features**: administrator rights for service/minifilter installation; a WDK-built driver for production minifilter deployment
 
-## Installation Steps
+---
 
-### 1. Clone the Repository
+## 1. Published Binaries
+
+Direct links resolve to the latest published GitHub release assets. Asset names are stable across releases.
+
+| Platform | Asset | Direct Download |
+| --- | --- | --- |
+| Windows x64 | `Sentinel-windows-x64.exe` | [Download](https://github.com/zikani/simple_antivirus/releases/latest/download/Sentinel-windows-x64.exe) |
+| Windows portable | `Sentinel-windows-x64-portable.zip` | [Download](https://github.com/zikani/simple_antivirus/releases/latest/download/Sentinel-windows-x64-portable.zip) |
+| Linux x64 | `Sentinel-linux-x64.tar.gz` | [Download](https://github.com/zikani/simple_antivirus/releases/latest/download/Sentinel-linux-x64.tar.gz) |
+| Checksums | `SHA256SUMS.txt` | [Download](https://github.com/zikani/simple_antivirus/releases/latest/download/SHA256SUMS.txt) |
+
+Verify downloads before running them:
+
+```bash
+sha256sum -c SHA256SUMS.txt                 # Linux/macOS
+certutil -hashfile Sentinel-windows-x64.exe SHA256   # Windows
+```
+
+> The source tree is version `1.3.3`; published binaries may be from an earlier tag until a newer GitHub release is published. Versioned installer names such as `SentinelAV-Setup-<version>-x64.exe` can also appear on the release page.
+
+---
+
+## 2. Run From Source
+
+### Clone
 
 ```bash
 git clone https://github.com/zikani/simple_antivirus.git
-cd sentinel-antivirus
+cd simple_antivirus
 ```
 
-### 2. Create a Virtual Environment (Recommended)
+### Virtual environment
 
-**Windows (PowerShell / CMD):**
-```bash
-python -m venv venv
-venv\Scripts\activate
+**Windows:**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 ```
 
 **Linux / macOS:**
+
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 ```
 
-### 3. Install Dependencies
+### Dependencies
 
 ```bash
 pip install -r requirements.txt
-```
-
-Core runtime dependencies installed from `requirements.txt`:
-- `PyQt6>=6.8.0` — Desktop GUI framework
-- `yara-python>=4.5.1` — Pattern-based YARA rule engine
-- `watchdog>=6.0.0` — Cross-platform file system event monitoring
-- `psutil>=7.0.0` — Live CPU, RAM, disk, process, socket, and interface inspection
-- `cryptography>=44.0.0`, `Pillow>=13.0.0`, `requests>=2.32.3`, `python-magic>=0.4.27`, `python-dotenv>=1.1.0`
-- `pywin32>=308` / `python-magic-bin>=0.4.14` (automatically installed on Windows only)
-
-> **Linux note (`python-magic` & Qt XCB)**: On Debian/Ubuntu, ensure `libmagic1`, `PyQt6.QtSvg`, and Qt XCB runtime libraries are available:
-> ```bash
-> sudo apt-get install -y libmagic1 libgl1 libegl1 python3-pyqt6.qtsvg libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0
-> ```
-
-### 4. Generate Icon Assets
-
-Icon rasters (`assets/png/`) and the Windows `.ico` bundle (`assets/icons/sentinel.ico`) are generated from vector templates at setup time:
-
-```bash
 python asset_generator.py
 ```
 
-### 5. Launch Sentinel
+`requirements.txt` includes:
+
+- `PyQt6>=6.8.0` — desktop GUI
+- `yara-python>=4.5.1` — YARA detection
+- `watchdog>=6.0.0` — filesystem event monitoring
+- `cryptography>=44.0.0` — signed update/quarantine crypto
+- `requests>=2.32.3`, `python-dotenv>=1.1.0`, `psutil>=7.0.0`, `Pillow>=13.0.0`, `setuptools>=78.0.0`
+- `python-magic>=0.4.27` — file-type identification
+- `pywin32>=308` and `python-magic-bin>=0.4.14` — Windows-only dependencies
+
+**Linux note:** install `libmagic1` and Qt XCB runtime libraries for desktop/source runs:
 
 ```bash
-python main.py
+sudo apt-get update
+sudo apt-get install -y libmagic1 libgl1 libegl1 libfontconfig1 libglib2.0-0 \
+  libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+  libxcb-render-util0 libxcb-xinerama0 libxcb-cursor0 libdbus-1-3
 ```
 
-The Sentinel desktop window will open with custom dark window controls (`Qt.WindowType.Window | Qt.WindowType.CustomizeWindowHint`) and the **Status** dashboard.
+### Launch
 
-### Headless / Container Display (Optional Linux Mode)
+```bash
+python main.py                  # PyQt6 desktop app
+python -m sentinel.cli --help   # headless CLI
+python -m sentinel.service      # local REST service on 127.0.0.1:8765
+```
 
-When running inside a headless Linux container without an existing `DISPLAY`:
-- If `Xvfb`, `openbox`, `x11vnc`, and `websockify` are installed and `PORT` (e.g. `PORT=3000`) is set, `sentinel/utils/headless_display.py` starts a virtual X11 display and streams the desktop window via noVNC.
-- For automated tests without any X server, run Qt in offscreen mode:
-  ```bash
-  QT_QPA_PLATFORM=offscreen pytest -v
-  ```
+For tests without an X server:
 
-## Data Locations
+```bash
+QT_QPA_PLATFORM=offscreen pytest -v
+```
 
-Sentinel stores all user state locally in a single folder:
+For headless Linux containers, `sentinel/utils/headless_display.py` can start Xvfb/noVNC when `PORT` is set and the required tools are installed.
+
+---
+
+## 3. CLI Workflows
+
+```bash
+python -m sentinel.cli version
+python -m sentinel.cli status
+python -m sentinel.cli scan /path/to/target --json
+python -m sentinel.cli update
+python -m sentinel.cli usb status
+python -m sentinel.cli tamper verify
+python -m sentinel.cli windows status
+python -m sentinel.cli kernel status
+```
+
+Exit codes: `0` clean/success, `1` threat found, `2` incomplete/cancelled, `3` error.
+
+---
+
+## 4. Local Service
+
+```bash
+python -m sentinel.service --host 127.0.0.1 --port 8765
+```
+
+The service binds loopback by default, starts USB monitoring, and exposes authenticated `/api/v1/*` endpoints (see [API.md](API.md#5-local-rest-service--sentinelservice)). `GET /api/v1/health` is unauthenticated; other endpoints require a bearer token.
+
+---
+
+## 5. Windows Installer & Service Setup
+
+Published Windows assets include a portable bundle and an installer. The release workflow produces:
+
+- `Sentinel-windows-x64.exe` — stable Windows download asset (installer/executable depending on release)
+- `Sentinel-windows-x64-portable.zip` — portable GUI/CLI/service bundle
+- `SentinelAV-Setup-<version>-x64.exe` — versioned Inno Setup installer when produced
+- `SHA256SUMS.txt` and optional per-file `.sha256` manifests
+
+The Inno installer (`packaging/installer/sentinel_setup.iss`) can install:
+
+- `Sentinel.exe` desktop app
+- `sentinel-cli.exe` headless scanner
+- `sentinel-service.exe` local API daemon
+- docs/config/data assets
+- optional PATH, Start Menu/Desktop shortcuts, startup entry, Explorer "Scan with Sentinel", and Windows Security Center registration
+
+It includes an uninstall wizard that stops Sentinel processes, removes shell/PATH integrations, and preserves `%APPDATA%\Sentinel\quarantine` unless permanent deletion is explicitly confirmed.
+
+For native service/minifilter management from source:
+
+```bash
+python -m sentinel.cli kernel status
+python -m sentinel.cli kernel install --service-bin C:\Path\To\SentinelService.exe
+python -m sentinel.cli kernel load-driver
+```
+
+Native operations require elevation and Windows binaries built from `native/`.
+
+---
+
+## 6. Data Locations
+
+Sentinel stores runtime state locally:
 
 - **Windows**: `%APPDATA%\Sentinel\`
 - **Linux / macOS**: `~/Sentinel/`
 
-Files created inside this directory:
-- `config.json` — General settings, Advanced settings, exclusions, and protection module toggles
-- `sentinel.db` — SQLite activity logs, scan history, quarantine records, firewall monitoring rules, scheduled scans, and telemetry stats
-- `signatures.db` — SQLite virus definitions (auto-seeded from `data/signatures.json`)
-- `quarantine/` — Isolated threat payloads stored safely under UUID filenames
+Typical files/directories:
 
-You can export, import, or factory-reset your configuration at any time under **Settings → Advanced settings**.
+| Path | Purpose |
+| --- | --- |
+| `config.json` | User settings, exclusions, module toggles, update preferences. |
+| `sentinel.db` | Desktop activity/scan/quarantine/settings database. |
+| `signatures.db` | Legacy compatibility signature DB synced with the engine store. |
+| `core_definitions.db` | Authoritative engine definition store. |
+| `scan_cache.db` | Shared scan cache. |
+| `realtime_recovery.db` | Persistent real-time recovery queue state. |
+| `definitions_lkg/` | Last-known-good definition backups. |
+| `quarantine/` | Encrypted recoverable quarantine vault. |
+| `tamper_lock.json` | Tamper-protection lock state. |
 
-## Running Tests
+Bundled resources remain under `data/`, `config/`, and `assets/` in the source or packaged resource root.
 
-```bash
-pip install pytest
-QT_QPA_PLATFORM=offscreen pytest -v
-```
+---
 
-## Building Standalone Binaries & Windows Installer (Nuitka + Inno Setup)
+## 7. Building From Source
 
-### 1. Install Build Tooling
+### Build requirements
 
 ```bash
 pip install -r requirements.txt -r packaging/requirements-build.txt
 python asset_generator.py
 ```
 
-On Windows, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`choco install innosetup -y`) to compile the installer and uninstall wizard.
+On Windows, install Inno Setup 6 for installer builds:
 
-### 2. Compile Native Executables with Nuitka
+```powershell
+choco install innosetup -y
+```
+
+### Nuitka binaries
 
 ```bash
-# Build GUI (standalone), CLI (onefile), and local API service (onefile) into dist/installer_staging
+# Windows/Linux source builds stage GUI + CLI + service binaries
 python scripts/build_nuitka.py --targets all --mode auto --stage-dir dist/installer_staging
 ```
 
-### 3. Build Windows Setup & Uninstall Wizard (`SentinelAV-Setup-<version>-x64.exe`)
+### Windows installer
 
 ```bash
 python scripts/build_installer.py
 ```
 
-The installer packages:
-- **Sentinel Desktop (`Sentinel.exe`)**, **Headless CLI (`sentinel-cli.exe`)**, and **Local API Daemon (`sentinel-service.exe`)**
-- Optional **PATH registration**, **Start Menu / Desktop shortcuts**, **Windows startup**, and Explorer **"Scan with Sentinel"** context menu integration
-- Interactive **Uninstall Wizard** (`packaging/installer/sentinel_setup.iss`) that cleanly stops active Sentinel processes, removes PATH/shell integrations, and preserves `%APPDATA%\Sentinel\quarantine` by default unless you explicitly confirm permanent deletion.
+The installer script stages Nuitka output, generates `SentinelAV-Setup-<version>-x64.exe`, and writes checksum manifests under `dist/installer/`.
 
-## Troubleshooting
+### Release assets
 
-- **Missing `yara` or `libmagic` on Linux**: Reinstall `yara-python` inside your active virtual environment and ensure `libmagic1` is installed via your OS package manager.
-- **Database Reset**: Close Sentinel completely and remove `sentinel.db` or `signatures.db` from the Sentinel data directory; both schemas and default definitions automatically regenerate on the next launch.
-- **Permission Errors During Full Scans**: System-protected OS paths are skipped gracefully without interrupting scans; run with appropriate permissions only when auditing privileged system directories.
+GitHub releases are produced by `.github/workflows/release.yml`. Stable asset names used by README direct links are:
+
+- `Sentinel-windows-x64.exe`
+- `Sentinel-windows-x64-portable.zip`
+- `Sentinel-linux-x64.tar.gz`
+- `SHA256SUMS.txt`
+
+---
+
+## 8. Troubleshooting
+
+- **Missing `yara` or `libmagic` on Linux**: reinstall `yara-python` in the active environment and install `libmagic1`.
+- **Qt/X11 errors on Linux**: install the XCB/GL/fontconfig packages listed above or run tests with `QT_QPA_PLATFORM=offscreen`.
+- **Permission errors during full scans**: protected OS paths are skipped gracefully; use appropriate privileges only when intentionally auditing privileged directories.
+- **Reset local state**: close Sentinel, then remove the relevant files under `%APPDATA%\Sentinel` or `~/Sentinel`. `core_definitions.db` and `signatures.db` regenerate/sync from the bundled baseline on next launch; `quarantine/` contains recoverable isolated files.
+- **Native service/driver unavailable**: user-mode scanning, CLI, desktop, service API, USB monitoring, and quarantine still work; kernel/minifilter features require built Windows binaries and elevation.

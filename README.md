@@ -1,247 +1,226 @@
 # Sentinel Security Suite
 
-<div align="center">
+[![Release](https://img.shields.io/github/v/release/zikani/simple_antivirus?label=Release&color=1FE3A8)](https://github.com/zikani/simple_antivirus/releases/latest)
+[![Definitions DB](https://img.shields.io/badge/Definitions%20DB-v1.3.3-4C8DFF)](data/signatures.json)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](packaging/installer/EULA.txt)
+[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
-[![Sentinel CI](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml)
-[![Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
-[![Downloads](https://img.shields.io/github/downloads/zikani/simple_antivirus/total?color=1FE3A8&label=Downloads)](https://github.com/zikani/simple_antivirus/releases)
-[![Issues](https://img.shields.io/github/issues/zikani/simple_antivirus?color=FFB238&label=Issues)](https://github.com/zikani/simple_antivirus/issues)
-[![Forks](https://img.shields.io/github/forks/zikani/simple_antivirus?color=4C8DFF&label=Forks)](https://github.com/zikani/simple_antivirus/forks)
-[![Pull Requests](https://img.shields.io/github/issues-pr/zikani/simple_antivirus?color=9B7CFF&label=Pull%20Requests)](https://github.com/zikani/simple_antivirus/pulls)
+**Sentinel** is an open-source endpoint protection suite with a PyQt6 desktop application, a headless CLI, a local HTTP service, a pluggable Python scanning engine, Windows native service/minifilter integration, and a signed threat-intelligence update pipeline.
 
-![Release](https://img.shields.io/badge/Release-v1.3.3-1FE3A8)
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
-![PyQt6](https://img.shields.io/badge/PyQt6-6.8%2B-green)
-![License](https://img.shields.io/badge/License-GPL--3.0-emerald)
-![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
-
-**Open-source, privacy-first desktop security suite powered by an independent PyQt6-free Python scanning engine (`Sentinel Core`), headless CLI, authenticated local REST daemon, and Windows Nuitka + Inno Setup packaging.**
-
-[Released Files](#-released-files) • [Highlights (v1.3.3)](#-highlights-in-v133) • [Detection Stack](#-detection-stack) • [CLI & Local REST API](#-headless-cli--local-rest-api) • [Installation](#-installation) • [Documentation](#-documentation) • [Community](#-repository--community)
-
-</div>
+> **Version note:** `sentinel/version.py` reports application version `1.3.3`, and the bundled `data/signatures.json` definition package is also version `1.3.3`. The latest *published GitHub release* may lag the source tree; the release badge above always shows the real published release version.
 
 ---
 
 ## Highlights in v1.3.3
 
-- **Tripled Verified Threat Intelligence & ClamAV / KicomAV Parity** — Ships **`60,318` verified SHA-256 definitions** (`3.16x` baseline) and **`515` provenance-checked YARA rules** (`3.20x` baseline), adds `ClamAVDetector` + `.hdb`/`.hsb`/`.ndb`/`.ldb`/`.fp`/`.cvd` signature importer, and expands container inspection (`CHM`, `MSI`, `DEB`, `RPM`, `ARJ`, `LZH`, `ALZ`, `EGG`, `ACE`, `NSIS`, `Inno Setup`, and PE SFX overlays).
-- **Zero-Bottleneck Async Batch & `mmap` File Pipeline** — Decouples bounded I/O prefetch pools from CPU detector workers (`run_async_batch_pipeline`), uses single-pass `mmap` slicing for `>= 512 KiB` files, skips inapplicable static analyzers via magic-byte gating, shares an immutable singleton definition/YARA cache, and exposes `scan_buffer()` for in-memory AMSI/IPC inspection.
-- **USB & Removable Media Protection + BadUSB Guard** — Introduces `USBMassStorageDaemon` monitoring Windows `GetDriveTypeW` (`DRIVE_REMOVABLE`), Linux `/sys/block/*/removable`, and macOS `/Volumes`, performing non-blocking background auto-scans on drive arrival alongside composite USB storage + HID keyboard spoofing (`BadUSB`) alerts.
-- **AV Self-Protection & Windows Defender-Parity (`K1–K5`) Foundation** — Adds PBKDF2-backed `TamperProtectionLock`, Defender-hardened Windows service SDDL ACLs, `SentinelRuntimeIntegrityManifest` checks, `ServiceWatchdogMonitor`, plus user-mode & native C contracts for `AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard` (`Ob`/`Cm`), and `ELAMBootStatusVerifier`.
-- **Native Windows Packaging & Supply-Chain SBOM** — Ships standalone Nuitka builds wrapped in an **Inno Setup 6** installer/uninstaller wizard (`SentinelAV-Setup-1.3.3-x64.exe`), automated **CycloneDX 1.5 SBOM** generation (`scripts/generate_sbom.py`), and zero telemetry or paywalls.
+- **10-module detection engine** — exact SHA-256, YARA, contextual indicators, heuristics, PE static analysis, similarity/fuzzy hashing, ELF static analysis, document analysis, script analysis, and optional ClamAV signature scanning.
+- **Broad archive & container coverage** — bounded inspection for ZIP, 7z, RAR, TAR/GZIP/XZ/BZ2, CAB, APK, OOXML/OLE2, CHM/MSI, DEB/RPM, legacy archive formats, OneNote, PyInstaller, and installer/SFX containers.
+- **Behavioral & real-time protection** — filesystem event monitoring, startup/watch-path reconciliation, USB mass-storage auto-scanning, BadUSB composite-device alerts, and persistent recovery queues.
+- **Recoverable quarantine vault** — encrypted, authenticated storage with verified restore, explicit unverified recovery, permanent deletion, audit records, and startup reconciliation.
+- **Signed definition updates** — Ed25519 manifest/package verification, HTTPS transport, anti-rollback checks, trusted-key rotation, last-known-good backups, and automatic update scheduling.
+- **Windows endpoint integration** — native service host, minifilter source, named-pipe IPC, Windows Event Log/ETW correlation, AMSI scanning, WFP network monitoring, process/obfuscation protection checks, tamper protection, and Windows Security Center registration.
+- **Local service API** — `python -m sentinel.service` exposes a loopback REST API for scans, quarantine, updates, protection status, and jobs.
+- **Desktop + CLI** — PyQt6 dashboard plus `python -m sentinel.cli` for scripted scans, status, USB monitoring, tamper checks, Windows integration, and kernel diagnostics.
+- **No telemetry, no paywall** — all core protection features are local-first and GPL-3.0 licensed.
+
+---
+
+## Architecture
+
+```text
+PyQt6 Desktop / CLI / REST Client
+              |
+       SentinelEngine public API
+              |
+   ScanOrchestrator + Detector Registry
+      /          |           \
+ File Scanning Event Pipeline Response Policy
+      |             |             |
+ Detector Modules Integrations   Quarantine
+ Archive Plugins USB/Behavioral Tamper/Audit
+      +-------------+-------------+
+                    |
+        DefinitionStore + ScanCache
+                    |
+      Signed Updates + LKG Recovery
+```
+
+The authoritative scanning implementation lives under `sentinel/engine/`:
+
+- `api.py`, `orchestrator.py`, `models.py`, `verdict.py`, `config.py`
+- `detection/` — pluggable detector modules
+- `scanning/` — traversal, snapshots, identity checks, cache, workers, USB monitor, and archive plugins
+- `behavioral/` — runtime behavior telemetry
+- `intelligence/` — authoritative SQLite definition store, signed updater, manifest verification, transport, ClamAV import, family classification, and auto-updater
+- `response/` — quarantine vault, tamper guard/watchdog, audit log, recovery
+- `integrations/` — Windows service bridge, event correlation, policy engine, Defender-parity checks, and Security Center registration
+
+`sentinel/core/` contains Qt-compatible adapters and compatibility views used by the desktop app. `sentinel/cli/` and `sentinel/service/` are the headless entry points. `native/` contains Windows kernel/service source, `protocol/` contains IPC schemas, and `packaging/` contains installer/build assets.
 
 ---
 
 ## Released Files
 
-Latest release builds and checksums are published on **[GitHub Releases](https://github.com/zikani/simple_antivirus/releases/latest)** via Nuitka native compilation and Inno Setup packaging *(replace `v1.3.3` in the URLs below with any target release tag)*:
+The direct links below resolve to the latest published GitHub release assets. Asset names are stable across releases; the release badge shows the actual tag.
 
-| Platform | Package | Direct Release Asset URL (`v1.3.3` example) | Checksum |
-| :--- | :--- | :--- | :--- |
-| **Windows (x64)** | Inno Setup 6 Installer (`Sentinel.exe` + CLI + Service + Uninstaller) | [`SentinelAV-Setup-1.3.3-x64.exe`](https://github.com/zikani/simple_antivirus/releases/download/v1.3.3/SentinelAV-Setup-1.3.3-x64.exe) | [`.sha256`](https://github.com/zikani/simple_antivirus/releases/download/v1.3.3/SentinelAV-Setup-1.3.3-x64.exe.sha256) |
-| **Windows (Portable)** | `.zip` (`Sentinel.exe` + `sentinel-cli.exe` + `sentinel-service.exe` + definitions/config) | [`SentinelAV-windows-x64-portable.zip`](https://github.com/zikani/simple_antivirus/releases/download/v1.3.3/SentinelAV-windows-x64-portable.zip) | [`.sha256`](https://github.com/zikani/simple_antivirus/releases/download/v1.3.3/SentinelAV-windows-x64-portable.zip.sha256) |
-| **Linux (x64)** | Compressed Nuitka bundle (`.tar.gz`) | [`SentinelAV-linux-x64.tar.gz`](https://github.com/zikani/simple_antivirus/releases/download/v1.3.3/SentinelAV-linux-x64.tar.gz) | [`.sha256`](https://github.com/zikani/simple_antivirus/releases/download/v1.3.3/SentinelAV-linux-x64.tar.gz.sha256) |
-| **Windows Kernel (CI)** | WDK 10 Minifilter (`sentinel_minifilter.sys` + `.inf.in`, unsigned telemetry artifact) | [`sentinel-minifilter-wdk-x64`](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml) | — |
-| **All Platforms** | Combined SHA-256 checksums | [`SHA256SUMS.txt`](https://github.com/zikani/simple_antivirus/releases/download/v1.3.3/SHA256SUMS.txt) | — |
+| Platform | Package | Direct Release Asset | Checksums |
+| --- | --- | --- | --- |
+| **Windows (x64)** | Windows executable / Inno Setup installer | [`Sentinel-windows-x64.exe`](https://github.com/zikani/simple_antivirus/releases/latest/download/Sentinel-windows-x64.exe) | [`SHA256SUMS.txt`](https://github.com/zikani/simple_antivirus/releases/latest/download/SHA256SUMS.txt) |
+| **Windows (Portable)** | `.zip` with GUI, CLI, service, definitions, and config | [`Sentinel-windows-x64-portable.zip`](https://github.com/zikani/simple_antivirus/releases/latest/download/Sentinel-windows-x64-portable.zip) | [`SHA256SUMS.txt`](https://github.com/zikani/simple_antivirus/releases/latest/download/SHA256SUMS.txt) |
+| **Linux (x64)** | Compressed Nuitka bundle (`.tar.gz`) | [`Sentinel-linux-x64.tar.gz`](https://github.com/zikani/simple_antivirus/releases/latest/download/Sentinel-linux-x64.tar.gz) | [`SHA256SUMS.txt`](https://github.com/zikani/simple_antivirus/releases/latest/download/SHA256SUMS.txt) |
 
-> **Verify Downloads**: Check downloaded installers and archives against `SHA256SUMS.txt` or per-file `.sha256` manifests (`certutil -hashfile SentinelAV-Setup-1.3.3-x64.exe SHA256` on Windows or `sha256sum -c SHA256SUMS.txt` on Linux).
+> **Verify Downloads**: check files against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt` on Linux/macOS, or `certutil -hashfile <file> SHA256` on Windows). Newer release pipelines may also attach per-file `.sha256` manifests.
 
----
+> **Release status**: the source tree is version `1.3.3`; the currently published release assets may be from an earlier tag until a `v1.3.3` release is cut. Do not assume `/releases/download/v1.3.3/...` exists until the tag is published.
 
-## Repository & Community
+## Quick Start
 
-- **Downloads & Releases**: [github.com/zikani/simple_antivirus/releases](https://github.com/zikani/simple_antivirus/releases)
-- **Issues & Bug Reports**: [github.com/zikani/simple_antivirus/issues](https://github.com/zikani/simple_antivirus/issues)
-- **Forks / Fork this Repository**: [github.com/zikani/simple_antivirus/forks](https://github.com/zikani/simple_antivirus/forks) ([Create Fork](https://github.com/zikani/simple_antivirus/fork))
-- **Pull Requests**: [github.com/zikani/simple_antivirus/pulls](https://github.com/zikani/simple_antivirus/pulls)
-- **GitHub Actions Workflows**: [Sentinel CI](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml) • [Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
-
----
-
-## Sentinel Core Engine
-
-`sentinel/engine/` is an independent, **PyQt6-free** Python scanning engine powering the desktop UI, real-time `watchdog` monitor, CLI, local REST daemon, and automated test suite:
-
-```python
-from pathlib import Path
-from sentinel.engine.api import SentinelEngine, ScanRequest
-
-engine = SentinelEngine.default()
-health = engine.get_protection_health()
-print(health.state.value, health.definition_version)
-
-result = engine.scan(ScanRequest(target=Path("sample.exe"), profile="standard"))
-print(result.summary)
-for item in result.files:
-    print(item.path, item.status.value, item.verdict.value)
-```
-
-### Detection Stack
-
-| Detector | Inspection Scope | Evidence Strength & Verdict Role |
-| :--- | :--- | :--- |
-| **`HashDetector`** | Streaming 64 KB SHA-256 matching + EICAR detection | `DEFINITIVE` (`malicious`) or safe `test_artifact` (never auto-quarantined) |
-| **`YaraDetector`** | Isolated YARA rule compilation with per-rule hit & latency metrics | `STRONG` / `MODERATE` depending on rule severity |
-| **`ClamAVDetector`** | ClamAV `.hdb`/`.hsb` SHA-1/MD5/SHA-256, `.ndb`/`.ldb` hex/logical rules, `.cvd` containers | `MODERATE` / `STRONG` |
-| **`PEStaticAnalyzer`** | Pure-Python PE headers, RWX/packer sections, IAT APIs, TLS, Authenticode bounds, overlays | `WEAK_CONTEXT` / `MODERATE` structural evidence |
-| **`SimilarityDetector`** | PE Import Hash (`imphash`) & bounded rolling fuzzy digests | Strictly `WEAK_CONTEXT` (corroborating cluster signal only) |
-| **`ELFStaticAnalyzer`** | ELF header, PT_INTERP/PT_DYNAMIC anomalies, UPX/packed segments | `WEAK_CONTEXT` / `MODERATE` |
-| **`DocumentStaticAnalyzer`** | OLE2/OOXML macro streams, PDF `/JavaScript` / `/OpenAction` / `/Launch` markers | `WEAK_CONTEXT` / `MODERATE` |
-| **`ScriptStaticAnalyzer`** | Non-executing inspection of `.ps1`, `.bat`, `.vbs`, `.js`, `.py` obfuscation & cradles | `WEAK_CONTEXT` / `MODERATE` |
-| **`SignatureIndicatorDetector`** | Provenance-backed filenames, registry persistence indicators, ports | `WEAK_CONTEXT` context signals |
-| **`HeuristicDetector`** | High-risk double extensions, drop-folder staging heuristics | Strictly `WEAK_CONTEXT` (cannot force `malicious` alone) |
-
-### Core Pipeline & Safety Guarantees
-
-- **Async Batch `mmap` Pipeline & Shared Cache** — Iterative `os.scandir(follow_symlinks=False)` traversal feeding decoupled async I/O prefetch + CPU detector pools (`run_async_batch_pipeline`), single-pass `mmap` slicing on `>= 512 KiB` files, magic-byte detector gating, cooperative cancellation, shared process-wide JSON/YARA baselines, and SQLite `ScanCache`.
-- **Hardened Archive & Container Inspection** — Recursive plugin stack covering `ZIP`, `RAR`, `7z`, `TAR/GZIP/XZ/BZ2`, `CAB`, `APK`, `OOXML/OLE2`, `OneNote`, `PyInstaller`, `CHM`, `MSI`, `DEB`, `RPM`, `ARJ`, `LZH`, `ALZ`, `EGG`, `ACE`, `NSIS`, `Inno Setup`, and PE SFX overlays under shared depth (`<= 5`), byte (`<= 256 MB`), entry (`<= 1000`), and compression-ratio (`<= 100:1`) budgets.
-- **Recoverable Encrypted Quarantine & Self-Defense** — Journaled AES-GCM `.quar` vault (`pending` → `stored` → `verified` → `restored` / `deleted`), startup crash reconciliation, PBKDF2 `TamperProtectionLock`, Defender-hardened Windows SDDL ACLs, and `definitions_lkg` auto-repair.
-- **Signed Intelligence Lifecycle** — Ed25519 & HMAC-SHA256 signed manifests, key revocation checks, strict SHA-256/YARA validation, anti-rollback protection, atomic DB staging, non-mutating verification, and last-known-good (`definitions_lkg`) rollback.
-
----
-
-## Headless CLI & Local REST API
-
-Both headless entrypoints run cleanly with **zero PyQt6 dependencies**.
-
-### CLI Quick Reference (`python -m sentinel.cli`)
-
-```bash
-# Inspect protection state, detector readiness, cache stats, and update history
-python -m sentinel.cli --json status
-
-# Scan a file or folder with a chosen profile (quick | standard | full)
-python -m sentinel.cli scan ./downloads --profile standard --json
-
-# Verify a signed definition manifest without modifying the active database
-python -m sentinel.cli update --file manifest.json --pubkey trusted.pub.pem --verify-only --json
-
-# List and safely restore quarantined entries
-python -m sentinel.cli quarantine list
-python -m sentinel.cli quarantine restore <entry_id>
-
-# Monitor and scan USB removable storage devices
-python -m sentinel.cli usb status --json
-python -m sentinel.cli usb scan --json
-python -m sentinel.cli usb watch --cycles 1 --json
-
-# Inspect and manage AV tamper protection
-python -m sentinel.cli tamper verify --json
-python -m sentinel.cli tamper enable --passphrase "<admin-passphrase>"
-```
-
-> Exit codes: `0` clean / success, `1` threat detected, `2` scan cancelled or incomplete, `3` operational error.
-
-### Authenticated Local REST Daemon (`python -m sentinel.service`)
-
-Binds strictly to loopback (`127.0.0.1:8765` by default) and requires `Authorization: Bearer <token>` on all operational endpoints:
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/v1/health` | Unauthenticated liveness & engine version probe |
-| `GET` | `/api/v1/status` | Unified `ProtectionHealth`, detectors, definitions, USB status, cache & vault counts |
-| `POST` / `GET` | `/api/v1/scans`, `/api/v1/scans/{id}` | Submit bounded async scans, poll status/results, or `POST .../cancel` |
-| `POST` | `/api/v1/scan/buffer` | Inspect raw or base64 in-memory script/binary payloads (AMSI/IPC stream entrypoint) |
-| `GET` | `/api/v1/threats` | Detected threat findings from recorded scan jobs |
-| `GET` / `POST` | `/api/v1/definitions`, `/api/v1/definitions/update` | Inspect DB health/history; verify-only (`verify_only: true`) or apply signed updates |
-| `GET` / `POST` | `/api/v1/quarantine`, `/api/v1/quarantine/{id}/restore` | List active quarantined items and trigger verified restore |
-| `GET` / `POST` | `/api/v1/usb/status`, `/api/v1/usb/scan` | List USB removable volumes/events or trigger on-demand removable drive scans |
-| `GET` / `POST` | `/api/v1/security/self-defense`, `/api/v1/security/tamper-lock` | Audit runtime/DB/SDDL self-defense status and configure `TamperProtectionLock` |
-| `GET` | `/api/v1/security/windows-center` | Windows Security Center product registration status (provider keys, `SecurityCenter2` WMI visibility, Defender state) |
-
----
-
-## Desktop Application Features
-
-- **Eight Functional Desktop Pages** — **Status**, **Scans** (Quick/Full/Custom + Scheduled Scans), **Quarantine**, **Firewall**, **Performance**, **Privacy**, **Network / VPN**, and **Settings** (General, Advanced, Clear Cache, Exclusions, Definition Updates).
-- **Real-Time Event Monitor** — Debounced `watchdog` monitor submitting stabilized writes to a bounded worker queue with tracked watch handles, vault/DB self-exclusion, and monitoring error telemetry.
-- **Zero Lock-In** — Runs offline out of the box with no accounts, license keys, or background cloud telemetry.
-
----
-
-## Installation
-
-### Windows Installer (Recommended)
-
-1. Download **`SentinelAV-Setup-1.3.3-x64.exe`** from **[GitHub Releases](https://github.com/zikani/simple_antivirus/releases/latest)**.
-2. Verify its SHA-256 checksum against `SHA256SUMS.txt` or `.sha256`.
-3. Run the Inno Setup 6 wizard (supports optional shell `"Scan with Sentinel"` context menu, PATH integration, and a dedicated Uninstall Wizard that **preserves your encrypted quarantine vault by default**).
-
-### Run from Source
-
-#### Prerequisites
-
-- Python 3.11 or higher
-- Windows 10/11 (primary), Linux (X11/Wayland or headless Xvfb), or macOS 12+
-
-#### Quick Start
+### Run from source
 
 ```bash
 git clone https://github.com/zikani/simple_antivirus.git
 cd simple_antivirus
 python -m venv .venv
-source .venv/bin/activate        # On Windows PowerShell: .\.venv\Scripts\Activate.ps1
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python asset_generator.py
-python main.py
+python main.py                    # PyQt6 desktop app
+python -m sentinel.cli --help     # headless CLI
+python -m sentinel.service        # local REST service on 127.0.0.1:8765
 ```
 
-### Build Installer & SBOM Locally
+Windows source runs require the Windows-only dependencies in `requirements.txt`; Linux/macOS source runs can omit `pywin32`/`python-magic-bin` when installing selectively.
 
-```bash
-# Stage Nuitka binaries + Inno Setup installer (pass --dry-run to validate layout first)
-python scripts/build_installer.py
+---
 
-# Generate CycloneDX 1.5 SBOM JSON and audit dependency pinning hygiene
-python scripts/generate_sbom.py --output sbom-cyclonedx.json --strict-hygiene
-```
+## Documentation
 
-For platform packages, Xvfb headless container setup, and Inno Setup build flags, see **[Installation Guide](docs/INSTALLATION.md)**.
+| Document | Contents |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Module map, scan pipeline, engine boundaries, and data stores |
+| [docs/API.md](docs/API.md) | `SentinelEngine`, models, service API, CLI, and integration entry points |
+| [docs/INSTALLATION.md](docs/INSTALLATION.md) | Binary, source, Windows service/minifilter, and development setup |
+| [docs/SECURITY_ARCHITECTURE.md](docs/SECURITY_ARCHITECTURE.md) | Trust boundaries, update signing, quarantine, tamper protection, and kernel notes |
+| [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Repository layout, development workflow, tests, and release process |
+| [DEEP_IMPLEMENTATION_PLAN.md](DEEP_IMPLEMENTATION_PLAN.md) | Engineering roadmap and benchmark goals |
+| [docs/kernel/](docs/kernel/) | Windows minifilter/service requirements and development environment |
 
 ---
 
 ## Repository Structure
 
 ```text
-sentinel/
-├── engine/         # PyQt6-free Core Engine (async mmap orchestrator, 10 detectors, USB daemon, self-defense, K1-K5 bridges)
-├── cli/            # Headless CLI (sentinel version/status/scan/update/quarantine/usb/tamper)
-├── service/        # Loopback Bearer-authenticated HTTP REST daemon & async job manager
-├── core/           # Qt thread adapters, real-time watchdog monitor, scheduler, performance & settings
-├── ui/             # PyQt6 desktop MainWindow, sidebar, theme, and 8 functional pages
-└── utils/          # Frozen/Nuitka path resolution & cross-platform helpers
-scripts/            # Nuitka & Inno Setup builders, IOC/YARA baseline builders, benchmarks, SBOM generator
-packaging/installer/# Inno Setup script (sentinel_setup.iss) & GPL-3.0 EULA
-native/             # WDK C minifilter source (sentinel_minifilter) & SCM host (sentinel_service)
-data/               # Verified baseline threat definitions (signatures.json v1.3.3)
-tests/              # Engine, detection, scanning, intelligence, security, packaging & UI test suites
+.
+├── main.py                     # Desktop entry point
+├── sentinel/
+│   ├── app.py                  # PyQt6 application bootstrap
+│   ├── cli/                    # Headless CLI (`python -m sentinel.cli`)
+│   ├── core/                   # Qt adapters, settings, scheduler, compatibility views
+│   ├── engine/                 # Authoritative scanning/protection engine
+│   │   ├── detection/          # Detector modules
+│   │   ├── scanning/           # Traversal, archives, cache, USB monitor
+│   │   ├── behavioral/         # Runtime behavior telemetry
+│   │   ├── intelligence/       # Definitions, updates, provenance
+│   │   ├── integrations/       # Windows service/events/security-center bridges
+│   │   └── response/           # Quarantine, tamper, audit, recovery
+│   ├── service/                # Local REST service (`python -m sentinel.service`)
+│   └── ui/                     # PyQt6 pages/widgets
+├── native/                     # Windows service host and minifilter WDK source
+├── protocol/                   # IPC/protocol schemas
+├── config/                     # Default configuration
+├── data/                       # Bundled signed/verified definition JSON baseline
+├── assets/                     # Generated UI/icon assets
+├── docs/                       # User/developer documentation
+├── packaging/                  # Installer script, Nuitka config, SBOM/build requirements
+├── scripts/                    # Build, migration, benchmark, and maintenance scripts
+└── tests/                      # Unit, integration, packaging, protocol, and kernel-contract tests
 ```
 
 ---
 
-## Documentation
+## Basic Usage
 
-- **[Engineering & Product Roadmap](plan.md)** — Completed Sentinel Core milestones and K0–K4 kernel integration status
-- **[Architecture Documentation](docs/ARCHITECTURE.md)** — `sentinel/engine/` architecture, native service bridge, verdict policy, concurrency, and quarantine safety
-- **[Security Architecture](docs/SECURITY_ARCHITECTURE.md)** — Hardening controls, cryptographic guarantees, and threat mitigations
-- **[API Documentation](docs/API.md)** — `SentinelEngine`, `sentinel.engine.integrations`, detectors, intelligence updater, and quarantine service
-- **[Kernel Integration Docs](docs/kernel/THREAT_MODEL.md)** — Threat model, WDK driver requirements, IPC protocol, VM testing, and Safe Mode recovery
-- **[Installation Guide](docs/INSTALLATION.md)** — Setup for Windows, Linux, macOS, and headless Xvfb
-- **[Contributing Guide](docs/CONTRIBUTING.md)** — CI/CD workflows, security checks, and testing
+### Desktop
 
----
+Launch `python main.py` or the installed `Sentinel.exe`. The dashboard exposes protection status, scans, quarantine, definitions, schedules, settings, firewall/VPN/privacy/performance pages, and module controls backed by `sentinel/core` adapters.
 
-## Testing & Verification
+### CLI
 
 ```bash
-QT_QPA_PLATFORM=offscreen pytest -v
+python -m sentinel.cli version
+python -m sentinel.cli status
+python -m sentinel.cli scan /path/to/target --json
+python -m sentinel.cli update
+python -m sentinel.cli usb status
+python -m sentinel.cli tamper verify
+python -m sentinel.cli windows status
+python -m sentinel.cli kernel status
 ```
 
-Tests cover `tests/engine/`, `tests/detection/`, `tests/scanning/`, `tests/intelligence/`, `tests/response/`, `tests/security/`, `tests/windows/`, `tests/integration/`, packaging/SBOM contracts (`tests/test_packaging_nuitka_inno.py`), and native C contract checks in `native/sentinel_service/`.
+### Local service
+
+```bash
+python -m sentinel.service
+```
+
+The service binds to `127.0.0.1:8765` by default and exposes endpoints for health, scans, scan jobs, quarantine, definitions, protection status, and USB state. See [docs/API.md](docs/API.md#5-local-rest-service--sentinelservice).
 
 ---
 
-## Scope & Limitations Disclaimer
+## Threat-Intel & Definitions
 
-> **Security Scope & Kernel Status**: Sentinel Core provides production user-mode file inspection, static analysis, archive checks, encrypted quarantine, plus the K0–K4 native service C host, telemetry-first minifilter C source, protocol schemas, and PyQt6-free event correlator/policy adapters. Live Windows `.sys` WDK compilation, Driver Verifier VM lifecycle testing, and Microsoft WHQL signing attestation are not yet completed; Sentinel must not be relied upon as a standalone replacement for signed commercial kernel endpoint protection until those release gates pass.
+The bundled baseline lives in `data/signatures.json` (`schema_version: "2.0"`, definition package `1.3.3`) and is imported into the authoritative SQLite `core_definitions.db` store. Runtime updates use signed manifests and packages; the engine keeps `definitions_lkg/` backups for recovery.
+
+Important distinction:
+
+- **Application version** — `sentinel/version.py` (`1.3.3` in this source tree).
+- **Definition package version** — `data/signatures.json` / `core_definitions.db` metadata (`1.3.3` baseline).
+- **GitHub release version** — the published tag shown by the Release badge (for example `v0.1.0` until a newer tag is published).
+
+---
+
+## Security Model (Summary)
+
+- File snapshots are identity-pinned and revalidated; detector errors, timeouts, unsupported archives, and partial inspection cannot silently produce `CLEAN`.
+- Verdicts are deterministic and evidence-backed via `VerdictPolicy`; weak contextual signals alone do not authorize quarantine.
+- Quarantine artifacts are encrypted/authenticated and restores require verified metadata/hash checks unless explicit unverified recovery is requested.
+- Definition updates require signed manifests/packages, trusted keys, monotonic versions, and LKG recovery.
+- Windows kernel/service paths are optional integrations; user-mode protection remains available when native components are absent.
+
+See [docs/SECURITY_ARCHITECTURE.md](docs/SECURITY_ARCHITECTURE.md) and [docs/kernel/THREAT_MODEL.md](docs/kernel/THREAT_MODEL.md) for details.
+
+---
+
+## Development
+
+```bash
+python -m compileall -q main.py sentinel/
+python -m pytest
+python scripts/generate_sbom.py --output dist/sbom.cdx.json
+python scripts/benchmark_engine.py --help
+```
+
+Release builds are handled by `.github/workflows/release.yml` and `scripts/build_nuitka.py` / `scripts/build_installer.py`. Stable release asset names are:
+
+- `Sentinel-windows-x64.exe`
+- `Sentinel-windows-x64-portable.zip`
+- `Sentinel-linux-x64.tar.gz`
+- `SHA256SUMS.txt`
+
+Versioned installer assets such as `SentinelAV-Setup-<version>-x64.exe` may also be attached by the release workflow.
+
+---
+
+## License
+
+Sentinel Security Suite is licensed under the [GNU General Public License v3.0](packaging/installer/EULA.txt).
+
+---
+
+<div align="center">
+
+**Sentinel Security Suite** — local-first endpoint protection for Windows and Linux.
+
+[Report an Issue](https://github.com/zikani/simple_antivirus/issues) • [Request a Feature](https://github.com/zikani/simple_antivirus/issues) • [Pull Requests](https://github.com/zikani/simple_antivirus/pulls) • [Contribute](docs/CONTRIBUTING.md) • [View Releases](https://github.com/zikani/simple_antivirus/releases)
+
+</div>

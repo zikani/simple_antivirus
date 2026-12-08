@@ -145,7 +145,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item dist/installer/SentinelAV-Setup-*.exe release-assets/
-          Compress-Archive -Path dist/installer_staging/* -DestinationPath release-assets/SentinelAV-windows-x64-portable.zip -Force
+          $setupExe = Get-ChildItem dist/installer -Filter "SentinelAV-Setup-*.exe" | Select-Object -First 1
+          Copy-Item $setupExe.FullName release-assets/Sentinel-windows-x64.exe
+          Compress-Archive -Path dist/installer_staging/* -DestinationPath release-assets/Sentinel-windows-x64-portable.zip -Force
 
       - uses: actions/upload-artifact@v4
         with:
@@ -189,7 +191,7 @@ jobs:
           test -x dist/nuitka_linux_staging/sentinel
           test -x dist/nuitka_linux_staging/sentinel-cli
           mkdir -p release-assets
-          tar -czf release-assets/SentinelAV-linux-x64.tar.gz -C dist/nuitka_linux_staging .
+          tar -czf release-assets/Sentinel-linux-x64.tar.gz -C dist/nuitka_linux_staging .
 
       - uses: actions/upload-artifact@v4
         with:
