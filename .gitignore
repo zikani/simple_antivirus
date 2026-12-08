@@ -226,5 +226,5 @@ native/**/ARM64/
 
 
 nul
-
-
+nuitka-crush-report.xml
+nuitka-report.xml

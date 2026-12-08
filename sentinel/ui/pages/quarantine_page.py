@@ -7,10 +7,12 @@ from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -43,8 +45,7 @@ class QuarantinePage(QWidget):
         content_layout.addSpacing(30)
         content_layout.addLayout(self._section_head("Quarantined files"))
         content_layout.addSpacing(14)
-        content_layout.addWidget(self._build_quarantine_table())
-        content_layout.addStretch()
+        content_layout.addWidget(self._build_quarantine_table(), 1)
 
         layout.addWidget(scroll)
 
@@ -111,7 +112,18 @@ class QuarantinePage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setMinimumHeight(240)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.table.verticalHeader().setDefaultSectionSize(36)
+
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 180)
+        self.table.setColumnWidth(4, 150)
         return self.table
 
     def refresh_data(self):
@@ -161,6 +173,7 @@ class QuarantinePage(QWidget):
                 delete_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
                 delete_btn.clicked.connect(lambda checked, r=record.id: self._delete_item(r))
 
+                actions_layout.addStretch()
                 actions_layout.addWidget(restore_btn)
                 actions_layout.addWidget(delete_btn)
                 actions_layout.addStretch()

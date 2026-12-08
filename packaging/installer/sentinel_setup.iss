@@ -127,23 +127,25 @@ Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel\command"; 
 
 ; Windows Security Center provider registration (HKLM\...\Provider\Av|Spyware\{GUID})
 ; GUID matches sentinel.engine.integrations.windows_security_center.DEFAULT_PRODUCT_GUID
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
+; Check: IsAdminInstallMode skips these cleanly in per-user installs instead of
+; failing every key write with access denied.
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
 
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
+Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 ; Best-effort SecurityCenter2 WMI product instance registration (registry keys above
 ; already carry the provider registration; this adds the WMI instance when permitted).
-Filename: "{app}\{#MyCliExeName}"; Parameters: "windows register"; Flags: runhidden waituntilterminated; Tasks: avregistration
+Filename: "{app}\{#MyCliExeName}"; Parameters: "windows register"; Flags: runhidden waituntilterminated; Tasks: avregistration; Check: IsAdminInstallMode
 
 [UninstallRun]
 ; Remove any WMI product instances before program files are deleted.
