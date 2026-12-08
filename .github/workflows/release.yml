@@ -95,8 +95,8 @@ jobs:
       - name: Optional Authenticode Sign Staged Binaries
         shell: pwsh
         env:
-          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
-          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          CERT_B64: ${{ secrets['WINDOWS_CERT_PFX_B64'] }}
+          CERT_PASS: ${{ secrets['WINDOWS_CERT_PASSWORD'] }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CERT_B64) -or [string]::IsNullOrWhiteSpace($env:CERT_PASS)) {
             Write-Host "Skipping Authenticode signing: WINDOWS_CERT_PFX_B64 / WINDOWS_CERT_PASSWORD not set."
@@ -128,8 +128,8 @@ jobs:
       - name: Optional Authenticode Sign Installer
         shell: pwsh
         env:
-          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
-          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          CERT_B64: ${{ secrets['WINDOWS_CERT_PFX_B64'] }}
+          CERT_PASS: ${{ secrets['WINDOWS_CERT_PASSWORD'] }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CERT_B64) -or [string]::IsNullOrWhiteSpace($env:CERT_PASS)) {
             exit 0

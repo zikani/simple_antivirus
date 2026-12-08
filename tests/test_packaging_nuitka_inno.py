@@ -271,7 +271,11 @@ def test_readme_and_workflows_consistency() -> None:
         "/releases/latest/download/",
         "/releases",
         "/issues",
+        "/forks",
+        "/fork",
         "/pulls",
+        "/actions/workflows/ci.yml",
+        "/actions/workflows/release.yml",
     ):
         assert expected in readme, f"README.md missing expected marker: {expected}"
 

@@ -1,13 +1,23 @@
 # Sentinel Security Suite
 
+<div align="center">
+
+[![Sentinel CI](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml)
+[![Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
+[![Downloads](https://img.shields.io/github/downloads/zikani/simple_antivirus/total?color=1FE3A8&label=Downloads)](https://github.com/zikani/simple_antivirus/releases)
 [![Release](https://img.shields.io/github/v/release/zikani/simple_antivirus?label=Release&color=1FE3A8)](https://github.com/zikani/simple_antivirus/releases/latest)
 [![Definitions DB](https://img.shields.io/badge/Definitions%20DB-v1.3.3-4C8DFF)](data/signatures.json)
+[![Issues](https://img.shields.io/github/issues/zikani/simple_antivirus?color=FFB238&label=Issues)](https://github.com/zikani/simple_antivirus/issues)
+[![Forks](https://img.shields.io/github/forks/zikani/simple_antivirus?color=4C8DFF&label=Forks)](https://github.com/zikani/simple_antivirus/forks)
+[![Pull Requests](https://img.shields.io/github/issues-pr/zikani/simple_antivirus?color=9B7CFF&label=Pull%20Requests)](https://github.com/zikani/simple_antivirus/pulls)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](packaging/installer/EULA.txt)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 
 **Sentinel** is an open-source endpoint protection suite with a PyQt6 desktop application, a headless CLI, a local HTTP service, a pluggable Python scanning engine, Windows native service/minifilter integration, and a signed threat-intelligence update pipeline.
 
 > **Version note:** `sentinel/version.py` reports application version `1.3.3`, and the bundled `data/signatures.json` definition package is also version `1.3.3`. The latest *published GitHub release* may lag the source tree; the release badge above always shows the real published release version.
+
+</div>
 
 ---
 
@@ -208,6 +218,16 @@ Release builds are handled by `.github/workflows/release.yml` and `scripts/build
 - `SHA256SUMS.txt`
 
 Versioned installer assets such as `SentinelAV-Setup-<version>-x64.exe` may also be attached by the release workflow.
+
+---
+
+## Repository & Community
+
+- **Downloads & Releases**: [github.com/zikani/simple_antivirus/releases](https://github.com/zikani/simple_antivirus/releases)
+- **Issues & Bug Reports**: [github.com/zikani/simple_antivirus/issues](https://github.com/zikani/simple_antivirus/issues)
+- **Forks / Fork this Repository**: [github.com/zikani/simple_antivirus/forks](https://github.com/zikani/simple_antivirus/forks) ([Create Fork](https://github.com/zikani/simple_antivirus/fork))
+- **Pull Requests**: [github.com/zikani/simple_antivirus/pulls](https://github.com/zikani/simple_antivirus/pulls)
+- **GitHub Actions Workflows**: [Sentinel CI](https://github.com/zikani/simple_antivirus/actions/workflows/ci.yml) • [Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
 
 ---
 
