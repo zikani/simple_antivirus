@@ -45,6 +45,7 @@ class ScanJob:
     use_cache: bool = True
     scan_archives: bool = True
     yara_enabled: bool = True
+    max_workers: int = 4
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
     processed: int = 0
@@ -122,6 +123,7 @@ class ScanJobManager:
                     f"Scan queue limit reached ({self.max_queued} queued jobs)."
                 )
             scan_id = f"scan_{uuid.uuid4().hex[:12]}"
+            clamped_workers = max(1, min(16, int(max_workers)))
             job = ScanJob(
                 scan_id=scan_id,
                 target=str(target),
@@ -131,6 +133,7 @@ class ScanJobManager:
                 use_cache=use_cache,
                 scan_archives=scan_archives,
                 yara_enabled=yara_enabled,
+                max_workers=clamped_workers,
             )
             self._jobs[scan_id] = job
             self._job_order.append(scan_id)
@@ -143,7 +146,6 @@ class ScanJobManager:
                     ScanJobStatus.FAILED,
                 ):
                     self._jobs.pop(oldest, None)
-            self._max_workers = max(1, int(max_workers))
             self._queue.put(scan_id)
             return job
 
@@ -218,7 +220,7 @@ class ScanJobManager:
                 use_cache=job.use_cache,
                 scan_archives=job.scan_archives,
                 yara_enabled=job.yara_enabled,
-                max_workers=getattr(self, "_max_workers", 4),
+                max_workers=job.max_workers,
                 cancellation_token=job.cancellation_token,
             )
             result = self.engine.scan(req, progress_callback=on_progress)

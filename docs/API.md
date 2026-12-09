@@ -291,7 +291,7 @@ Production driver/service binaries require Windows WDK/SDK and signing workflows
 ## 9. Versioning Notes
 
 - Application version: `sentinel/version.py` / `ENGINE_VERSION` context (`1.3.3` in this tree).
-- Definition package baseline: `data/signatures.json` version `1.3.4`, schema `2.0` (`59,841` verified SHA-256 definitions, `515` YARA rules, `433` contextual indicators).
+- Definition package baseline: `data/signatures.json` version `1.3.4`, schema `2.0` (`59,892` verified SHA-256 definitions, `515` YARA rules, `433` contextual indicators).
 - Runtime definition store: `core_definitions.db` `engine_metadata.version`.
 - GitHub release tag: independent published release version (dynamic README badge).
 

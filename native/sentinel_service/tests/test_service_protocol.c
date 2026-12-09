@@ -372,6 +372,113 @@ static void test_defender_parity_ops_amsi_and_wfp_validators(void) {
     TEST_CHECK(sentinel_validate_wfp_event(&wfp) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
 }
 
+static void test_utf16_malformed_boundaries_and_overflows(void) {
+    SentinelDriverRecordWire rec;
+    SentinelIpcMessage msg;
+    SentinelPolicySnapshot snap;
+    SentinelAmsiInspectRequest amsi;
+    uint16_t i;
+
+    /* Valid surrogate pair + max boundary path_chars (SENTINEL_DRV_MAX_PATH_CHARS - 1 = 511) */
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = SENTINEL_PROTO_MAGIC;
+    rec.protocol_version = SENTINEL_PROTO_VERSION;
+    rec.operation = SENTINEL_DRV_OP_CREATE;
+    rec.timestamp_utc_ns = 1732800000000000000ULL;
+    rec.path_chars = SENTINEL_DRV_MAX_PATH_CHARS - 1u;
+    for (i = 0u; i < rec.path_chars; ++i) {
+        rec.path_utf16[i] = (uint16_t)'a';
+    }
+    rec.path_utf16[rec.path_chars] = 0u;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_OK);
+
+    /* Boundary overflow: path_chars == SENTINEL_DRV_MAX_PATH_CHARS and UINT16_MAX */
+    rec.path_chars = SENTINEL_DRV_MAX_PATH_CHARS;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_LENGTH);
+    rec.path_chars = 0xFFFFu;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_INVALID_LENGTH);
+
+    /* Missing NUL terminator right at path_utf16[path_chars] */
+    rec.path_chars = 4u;
+    rec.path_utf16[0] = 'C';
+    rec.path_utf16[1] = ':';
+    rec.path_utf16[2] = '\\';
+    rec.path_utf16[3] = 'a';
+    rec.path_utf16[4] = 'b';
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+    rec.path_utf16[4] = 0u;
+
+    /* Lone high surrogate, lone low surrogate, reversed surrogate pair, noncharacter 0xFFFF, valid surrogate pair */
+    rec.path_chars = 2u;
+    rec.path_utf16[2] = 0u;
+    rec.path_utf16[0] = 0xD800u;
+    rec.path_utf16[1] = 0x0041u;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    rec.path_utf16[0] = 0xDC00u;
+    rec.path_utf16[1] = 0x0041u;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    rec.path_utf16[0] = 0xDC00u;
+    rec.path_utf16[1] = 0xD800u;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    rec.path_utf16[0] = 0xFFFFu;
+    rec.path_utf16[1] = 0x0041u;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    rec.path_utf16[0] = 0xD83Du;
+    rec.path_utf16[1] = 0xDE00u;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_OK);
+
+    /* Trailing unpaired high surrogate at end of string */
+    rec.path_chars = 1u;
+    rec.path_utf16[0] = 0xDBFFu;
+    rec.path_utf16[1] = 0u;
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec)) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    /* Size overflow / underflow on record_size */
+    rec.path_chars = 1u;
+    rec.path_utf16[0] = 'x';
+    TEST_CHECK(sentinel_validate_driver_record(&rec, SIZE_MAX) == SENTINEL_STATUS_INVALID_LENGTH);
+    TEST_CHECK(sentinel_validate_driver_record(&rec, sizeof(rec) + 1u) == SENTINEL_STATUS_INVALID_LENGTH);
+
+    /* Message header UINT32_MAX payload_length & valid max SENTINEL_MAX_PAYLOAD_BYTES */
+    msg = make_valid_file_event("bnd-1", "C:\\temp\\a.bin");
+    msg.header.payload_length = SENTINEL_MAX_PAYLOAD_BYTES;
+    TEST_CHECK(sentinel_validate_message(&msg) == SENTINEL_STATUS_OK);
+    msg.header.payload_length = 0xFFFFFFFFu;
+    TEST_CHECK(sentinel_validate_message(&msg) == SENTINEL_STATUS_INVALID_LENGTH);
+
+    /* Policy deadline/TTL boundaries & overflow */
+    snap.protocol_version = SENTINEL_PROTO_VERSION;
+    snap.policy_version = 10u;
+    snap.mode = SENTINEL_POLICY_CONTROLLED_ENFORCE;
+    snap.decision_deadline_ms = SENTINEL_MIN_DEADLINE_MS;
+    snap.timeout_fallback = SENTINEL_FALLBACK_AUDIT_AND_QUEUE;
+    snap.cache_ttl_seconds = 5u;
+    snap.enforce_known_malicious_only = 1u;
+    TEST_CHECK(sentinel_validate_policy_snapshot(&snap, 10u) == SENTINEL_STATUS_OK);
+
+    snap.decision_deadline_ms = 0xFFFFFFFFu;
+    TEST_CHECK(sentinel_validate_policy_snapshot(&snap, 10u) == SENTINEL_STATUS_POLICY_REJECTED);
+    snap.decision_deadline_ms = SENTINEL_MAX_DEADLINE_MS;
+    snap.cache_ttl_seconds = 3601u;
+    TEST_CHECK(sentinel_validate_policy_snapshot(&snap, 10u) == SENTINEL_STATUS_POLICY_REJECTED);
+
+    /* AMSI content_size UINT32_MAX overflow & valid 64MiB boundary */
+    memset(&amsi, 0, sizeof(amsi));
+    amsi.magic = SENTINEL_PROTO_MAGIC;
+    amsi.protocol_version = SENTINEL_PROTO_VERSION;
+    snprintf(amsi.app_name, sizeof(amsi.app_name), "pwsh.exe");
+    amsi.content_size = 64u * 1024u * 1024u;
+    TEST_CHECK(sentinel_validate_amsi_request(&amsi) == SENTINEL_STATUS_OK);
+    amsi.content_size = (64u * 1024u * 1024u) + 1u;
+    TEST_CHECK(sentinel_validate_amsi_request(&amsi) == SENTINEL_STATUS_INVALID_LENGTH);
+    amsi.content_size = 0xFFFFFFFFu;
+    TEST_CHECK(sentinel_validate_amsi_request(&amsi) == SENTINEL_STATUS_INVALID_LENGTH);
+}
+
 int main(void) {
     test_protocol_validation_rejects_bad_messages();
     test_driver_record_protocol_validation_and_ingestion();
@@ -380,6 +487,7 @@ int main(void) {
     test_policy_snapshot_monotonic_and_deadline_bounds();
     test_service_crash_recovery_utf16_validation_and_throughput();
     test_defender_parity_ops_amsi_and_wfp_validators();
+    test_utf16_malformed_boundaries_and_overflows();
     printf("All native service & protocol C tests passed.\n");
     return 0;
 }

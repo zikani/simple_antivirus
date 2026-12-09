@@ -19,6 +19,13 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.config import ENGINE_VERSION
+import re
+from sentinel.engine.errors import (
+    RollbackProtectionError,
+    SignatureVerificationError,
+    UpdateError,
+    ValidationError,
+)
 from sentinel.engine.models import ScanProfile
 from sentinel.engine.response.quarantine import (
     QuarantineError,
@@ -36,7 +43,57 @@ from sentinel.utils.paths import quarantine_dir
 logger = logging.getLogger("sentinel.service.http")
 
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
+MAX_SCAN_BUFFER_BYTES = MAX_REQUEST_BODY_BYTES
+MAX_SCAN_WORKERS = 16
+MAX_PATH_CHARS = 4096
+MAX_FILENAME_CHARS = 256
+_SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_ALLOWED_TAMPER_ACTIONS = frozenset({"status", "enable", "disable", "verify"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _is_valid_resource_id(value: str) -> bool:
+    return bool(_SAFE_RESOURCE_ID_RE.fullmatch(value or ""))
+
+
+def _validate_optional_bool(body: dict[str, Any], key: str, default: bool) -> bool:
+    if key not in body:
+        return default
+    val = body[key]
+    if not isinstance(val, bool):
+        raise ValueError(f"Field '{key}' must be a boolean")
+    return val
+
+
+def _validate_optional_int(
+    body: dict[str, Any], key: str, default: int, *, min_val: int, max_val: int
+) -> int:
+    if key not in body:
+        return default
+    val = body[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"Field '{key}' must be an integer")
+    if val < min_val or val > max_val:
+        raise ValueError(f"Field '{key}' must be between {min_val} and {max_val}")
+    return val
+
+
+def _validate_text_field(
+    val: Any,
+    *,
+    field: str,
+    max_len: int,
+    allow_empty: bool = False,
+) -> str:
+    if not isinstance(val, str):
+        raise ValueError(f"Field '{field}' must be a string")
+    if "\x00" in val:
+        raise ValueError(f"Field '{field}' contains invalid null byte")
+    if len(val) > max_len:
+        raise ValueError(f"Field '{field}' exceeds maximum length of {max_len}")
+    if not allow_empty and not val.strip():
+        raise ValueError(f"Field '{field}' cannot be empty")
+    return val
 
 
 def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHandler]:
@@ -46,13 +103,18 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
         def log_message(self, format: str, *args: Any) -> None:
             logger.debug("HTTP %s - " + format, self.address_string(), *args)
 
-        def _send_json(self, status: int, payload: Any) -> None:
+        def _send_json(
+            self, status: int, payload: Any, *, extra_headers: Optional[dict[str, str]] = None
+        ) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(body)
 
@@ -63,18 +125,25 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized"})
                 return False
             token = auth_header[len(prefix) :].strip()
-            if not hmac.compare_digest(token, service.auth_token):
+            if not token or len(token) > 512 or not hmac.compare_digest(token, service.auth_token):
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Unauthorized"})
                 return False
             return True
 
         def _read_json_body(self) -> Optional[dict[str, Any]]:
+            transfer_encoding = self.headers.get("Transfer-Encoding", "").strip()
+            if transfer_encoding:
+                self._send_json(
+                    HTTPStatus.LENGTH_REQUIRED,
+                    {"error": "Transfer-Encoding is not supported; provide fixed Content-Length"},
+                )
+                return None
+
             raw_len = self.headers.get("Content-Length", "0").strip()
-            try:
-                content_len = int(raw_len)
-            except ValueError:
+            if not raw_len.isdigit():
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                 return None
+            content_len = int(raw_len)
             if content_len < 0 or content_len > MAX_REQUEST_BODY_BYTES:
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
@@ -84,6 +153,9 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
             if content_len == 0:
                 return {}
             raw_bytes = self.rfile.read(content_len)
+            if len(raw_bytes) != content_len:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Truncated request body"})
+                return None
             try:
                 parsed = json.loads(raw_bytes.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -93,6 +165,32 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
                 return None
             return parsed
+
+        def _handle_unsupported_method(self) -> None:
+            path = urlparse(self.path).path.rstrip("/") or "/"
+            if path != "/api/v1/health":
+                if not self._check_auth():
+                    return
+            self._send_json(
+                HTTPStatus.METHOD_NOT_ALLOWED,
+                {"error": f"Method {self.command} not allowed"},
+                extra_headers={"Allow": "GET, POST"},
+            )
+
+        def do_PUT(self) -> None:
+            self._handle_unsupported_method()
+
+        def do_DELETE(self) -> None:
+            self._handle_unsupported_method()
+
+        def do_PATCH(self) -> None:
+            self._handle_unsupported_method()
+
+        def do_OPTIONS(self) -> None:
+            self._handle_unsupported_method()
+
+        def do_HEAD(self) -> None:
+            self._handle_unsupported_method()
 
         def do_GET(self) -> None:
             path = urlparse(self.path).path.rstrip("/") or "/"
@@ -115,6 +213,9 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
 
             if path.startswith("/api/v1/scans/"):
                 scan_id = path[len("/api/v1/scans/") :]
+                if not _is_valid_resource_id(scan_id):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid scan_id format"})
+                    return
                 job = service.jobs.get(scan_id)
                 if job is None:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Scan job not found"})
@@ -176,28 +277,39 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 body = self._read_json_body()
                 if body is None:
                     return
-                raw_target = body.get("target")
-                if not isinstance(raw_target, str) or not raw_target.strip():
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing 'target' path"})
+                try:
+                    raw_target = _validate_text_field(
+                        body.get("target"), field="target", max_len=MAX_PATH_CHARS
+                    )
+                    use_cache = _validate_optional_bool(body, "use_cache", True)
+                    scan_archives = _validate_optional_bool(body, "scan_archives", True)
+                    yara_enabled = _validate_optional_bool(body, "yara_enabled", True)
+                    max_workers = _validate_optional_int(
+                        body, "max_workers", 4, min_val=1, max_val=MAX_SCAN_WORKERS
+                    )
+                    raw_profile = body.get("profile", "standard")
+                    if not isinstance(raw_profile, str):
+                        raise ValueError("Field 'profile' must be a string")
+                    profile = ScanProfile(raw_profile.strip().lower())
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
+
                 target_path = Path(raw_target)
                 if not target_path.exists():
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Target not found: {target_path}"})
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST, {"error": f"Target not found: {target_path}"}
+                    )
                     return
-                raw_profile = str(body.get("profile", "standard")).lower()
-                try:
-                    profile = ScanProfile(raw_profile)
-                except ValueError:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid profile: {raw_profile}"})
-                    return
+
                 try:
                     job = service.jobs.submit(
                         target=target_path,
                         profile=profile,
-                        use_cache=bool(body.get("use_cache", True)),
-                        scan_archives=bool(body.get("scan_archives", True)),
-                        yara_enabled=bool(body.get("yara_enabled", True)),
-                        max_workers=int(body.get("max_workers", 4)),
+                        use_cache=use_cache,
+                        scan_archives=scan_archives,
+                        yara_enabled=yara_enabled,
+                        max_workers=max_workers,
                     )
                     self._send_json(HTTPStatus.ACCEPTED, job.to_dict())
                 except QueueFullError as exc:
@@ -208,6 +320,9 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if self._read_json_body() is None:
                     return
                 scan_id = path[len("/api/v1/scans/") : -len("/cancel")].strip("/")
+                if not _is_valid_resource_id(scan_id):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid scan_id format"})
+                    return
                 job = service.jobs.cancel(scan_id)
                 if job is None:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Scan job not found"})
@@ -222,29 +337,42 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 try:
                     payload = service.apply_definition_update(body)
                     self._send_json(HTTPStatus.OK, payload)
-                except ValueError as exc:
+                except SignatureVerificationError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
+                except (RollbackProtectionError, UpdateError, ValidationError, ValueError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                except TamperLockError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
                 except Exception as exc:
                     self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
                 return
 
             if path.startswith("/api/v1/quarantine/") and path.endswith("/restore"):
                 entry_id = path[len("/api/v1/quarantine/") : -len("/restore")].strip("/")
+                if not _is_valid_resource_id(entry_id):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid quarantine entry_id"})
+                    return
                 body = self._read_json_body()
                 if body is None:
                     return
                 try:
+                    overwrite = _validate_optional_bool(body, "overwrite", False)
+                    unverified = _validate_optional_bool(body, "unverified", False)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                try:
                     restored = service.restore_quarantine_entry(
                         entry_id,
-                        overwrite=bool(body.get("overwrite", False)),
-                        unverified=bool(body.get("unverified", False)),
+                        overwrite=overwrite,
+                        unverified=unverified,
                     )
                     self._send_json(
                         HTTPStatus.OK,
                         {
                             "entry_id": entry_id,
                             "restored_path": str(restored),
-                            "verified": not bool(body.get("unverified", False)),
+                            "verified": not unverified,
                         },
                     )
                 except QuarantineError as exc:
@@ -257,7 +385,16 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 body = self._read_json_body()
                 if body is None:
                     return
-                events = service.scan_usb(body.get("mount_path"))
+                mount_path = body.get("mount_path")
+                if mount_path is not None:
+                    try:
+                        mount_path = _validate_text_field(
+                            mount_path, field="mount_path", max_len=MAX_PATH_CHARS
+                        )
+                    except ValueError as exc:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                        return
+                events = service.scan_usb(mount_path)
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -272,17 +409,31 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 body = self._read_json_body()
                 if body is None:
                     return
-                action = str(body.get("action", "status")).lower()
+                raw_action = body.get("action", "status")
+                if not isinstance(raw_action, str):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Field 'action' must be a string"})
+                    return
+                action = raw_action.strip().lower()
+                if action not in _ALLOWED_TAMPER_ACTIONS:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"Unsupported tamper-lock action: {action!r}"},
+                    )
+                    return
                 passphrase = body.get("passphrase")
-                if not isinstance(passphrase, str):
-                    passphrase = ""
+                if passphrase is not None and not isinstance(passphrase, str):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST, {"error": "Field 'passphrase' must be a string"}
+                    )
+                    return
+                passphrase_str = passphrase if isinstance(passphrase, str) else ""
                 try:
                     if action == "enable":
-                        service.engine.tamper_lock.enable(passphrase)
+                        service.engine.tamper_lock.enable(passphrase_str)
                     elif action == "disable":
-                        service.engine.tamper_lock.disable(passphrase)
+                        service.engine.tamper_lock.disable(passphrase_str)
                     elif action == "verify":
-                        ok = service.engine.tamper_lock.verify_passphrase(passphrase)
+                        ok = service.engine.tamper_lock.verify_passphrase(passphrase_str)
                         self._send_json(
                             HTTPStatus.OK if ok else HTTPStatus.FORBIDDEN,
                             {"verified": ok, **service.engine.tamper_lock.status()},
@@ -301,15 +452,41 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 body = self._read_json_body()
                 if body is None:
                     return
+                try:
+                    filename = _validate_text_field(
+                        body.get("filename", "amsi_buffer.bin"),
+                        field="filename",
+                        max_len=MAX_FILENAME_CHARS,
+                    )
+                    source = _validate_text_field(
+                        body.get("source", "api"),
+                        field="source",
+                        max_len=64,
+                    )
+                    yara_enabled = _validate_optional_bool(body, "yara_enabled", True)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+
                 raw_b64 = body.get("content_base64")
                 raw_text = body.get("content")
-                if isinstance(raw_b64, str):
+                if raw_b64 is not None:
+                    if not isinstance(raw_b64, str):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST, {"error": "Field 'content_base64' must be a string"}
+                        )
+                        return
                     try:
                         buf = base64.b64decode(raw_b64.encode("ascii"), validate=True)
                     except Exception:
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid content_base64"})
                         return
-                elif isinstance(raw_text, str):
+                elif raw_text is not None:
+                    if not isinstance(raw_text, str):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST, {"error": "Field 'content' must be a string"}
+                        )
+                        return
                     buf = raw_text.encode("utf-8", errors="replace")
                 else:
                     self._send_json(
@@ -317,11 +494,19 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                         {"error": "Provide 'content_base64' or 'content'"},
                     )
                     return
+
+                if len(buf) > MAX_SCAN_BUFFER_BYTES:
+                    self._send_json(
+                        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                        {"error": f"Decoded buffer exceeds {MAX_SCAN_BUFFER_BYTES} bytes"},
+                    )
+                    return
+
                 res = service.engine.scan_buffer(
                     buf,
-                    filename=str(body.get("filename", "amsi_buffer.bin")),
-                    source=str(body.get("source", "api")),
-                    yara_enabled=bool(body.get("yara_enabled", True)),
+                    filename=filename,
+                    source=source,
+                    yara_enabled=yara_enabled,
                 )
                 self._send_json(HTTPStatus.OK, res.to_dict())
                 return
@@ -481,47 +666,65 @@ class SentinelLocalService:
         pubkey: Optional[Ed25519PublicKey] = None
         pubkey_pem = body.get("pubkey_pem")
         pubkey_file = body.get("pubkey_file")
-        if isinstance(pubkey_pem, str) and pubkey_pem.strip():
-            loaded = load_pem_public_key(pubkey_pem.encode("utf-8"))
-            if not isinstance(loaded, Ed25519PublicKey):
-                raise ValueError("pubkey_pem is not an Ed25519 public key")
-            pubkey = loaded
-        elif isinstance(pubkey_file, str) and pubkey_file.strip():
-            loaded = load_pem_public_key(Path(pubkey_file).read_bytes())
-            if not isinstance(loaded, Ed25519PublicKey):
-                raise ValueError("pubkey_file is not an Ed25519 public key")
-            pubkey = loaded
+        if pubkey_pem is not None:
+            pem_text = _validate_text_field(
+                pubkey_pem, field="pubkey_pem", max_len=16384, allow_empty=True
+            )
+            if pem_text.strip():
+                loaded = load_pem_public_key(pem_text.encode("utf-8"))
+                if not isinstance(loaded, Ed25519PublicKey):
+                    raise ValueError("pubkey_pem is not an Ed25519 public key")
+                pubkey = loaded
+        if pubkey is None and pubkey_file is not None:
+            key_path_str = _validate_text_field(
+                pubkey_file, field="pubkey_file", max_len=MAX_PATH_CHARS, allow_empty=True
+            )
+            if key_path_str.strip():
+                loaded = load_pem_public_key(Path(key_path_str).read_bytes())
+                if not isinstance(loaded, Ed25519PublicKey):
+                    raise ValueError("pubkey_file is not an Ed25519 public key")
+                pubkey = loaded
 
-        allow_rollback = bool(body.get("allow_rollback", False))
+        allow_rollback = _validate_optional_bool(body, "allow_rollback", False)
         if allow_rollback:
             passphrase = body.get("tamper_passphrase")
+            if passphrase is not None and not isinstance(passphrase, str):
+                raise ValueError("Field 'tamper_passphrase' must be a string")
             self.engine.tamper_lock.require_authorized(
                 passphrase if isinstance(passphrase, str) else None,
                 action="allow definition rollback",
             )
-        verify_only = bool(body.get("verify_only", False))
+        verify_only = _validate_optional_bool(body, "verify_only", False)
+        file_arg = body.get("file")
+        url_arg = body.get("url")
+        if file_arg is not None:
+            file_arg = _validate_text_field(file_arg, field="file", max_len=MAX_PATH_CHARS)
+        if url_arg is not None:
+            url_arg = _validate_text_field(url_arg, field="url", max_len=MAX_PATH_CHARS)
+
         if verify_only:
-            if not (isinstance(body.get("file"), str) and body["file"].strip()):
+            if not file_arg:
                 raise ValueError("verify_only requires a 'file' manifest path")
             return self.engine.verify_update_manifest(
-                Path(body["file"]),
+                Path(file_arg),
                 public_key=pubkey,
                 allow_rollback=allow_rollback,
             )
-        if isinstance(body.get("file"), str) and body["file"].strip():
+        if file_arg:
             res = self.engine.update_definitions_from_file(
-                Path(body["file"]),
+                Path(file_arg),
                 public_key=pubkey,
                 allow_rollback=allow_rollback,
             )
-        elif isinstance(body.get("url"), str) and body["url"].strip():
+        elif url_arg:
             res = self.engine.update_definitions_from_url(
-                body["url"],
+                url_arg,
                 public_key=pubkey,
                 allow_rollback=allow_rollback,
             )
         else:
-            synced = self.engine.sync_baseline_definitions(force=bool(body.get("force", False)))
+            force = _validate_optional_bool(body, "force", False)
+            synced = self.engine.sync_baseline_definitions(force=force)
             return {
                 "updated": synced,
                 "version": self.engine.definition_store.version,

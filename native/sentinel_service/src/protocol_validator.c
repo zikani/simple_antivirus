@@ -206,7 +206,19 @@ SentinelStatusCode sentinel_validate_driver_record(
     }
     for (i = 0u; i < record->path_chars; ++i) {
         uint16_t ch = record->path_utf16[i];
-        if (ch < 0x20u || ch == 0x7Fu) {
+        if (ch < 0x20u || ch == 0x7Fu || ch == 0xFFFEu || ch == 0xFFFFu) {
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
+        if (ch >= 0xD800u && ch <= 0xDBFFu) {
+            uint16_t low;
+            if ((uint32_t)i + 1u >= (uint32_t)record->path_chars) {
+                return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+            }
+            low = record->path_utf16[++i];
+            if (low < 0xDC00u || low > 0xDFFFu) {
+                return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+            }
+        } else if (ch >= 0xDC00u && ch <= 0xDFFFu) {
             return SENTINEL_STATUS_MALFORMED_PAYLOAD;
         }
     }
@@ -228,6 +240,9 @@ SentinelStatusCode sentinel_validate_amsi_request(const SentinelAmsiInspectReque
     }
     if (req->content_size == 0u || req->content_size > (64u * 1024u * 1024u)) {
         return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    if (req->reserved[0] != 0u || req->reserved[1] != 0u || req->reserved[2] != 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
     if (!has_valid_bounded_cstr(req->app_name, sizeof(req->app_name), 0) ||
         !has_valid_bounded_cstr(req->content_name, sizeof(req->content_name), 1) ||

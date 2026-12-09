@@ -144,7 +144,11 @@ class SentinelEngine:
         """Return health status and execution metrics for all registered detectors."""
         return self.orchestrator.get_detector_health()
 
-    def shutdown(self) -> None:
+    def get_executor_telemetry(self) -> dict[str, Any]:
+        """Return bounded detector executor queue, hung-detector, and stuck-worker telemetry."""
+        return self.orchestrator.get_executor_telemetry()
+
+    def shutdown(self, *, join_timeout: float = 0.5) -> dict[str, Any]:
         """Clean up registered detectors, kernel-bridge workers, and internal worker pools."""
         self.stop_realtime_protection()
         mgr = self._parity_manager
@@ -153,7 +157,7 @@ class SentinelEngine:
                 mgr.correlator.close()
             except Exception:
                 pass
-        self.orchestrator.shutdown()
+        return self.orchestrator.shutdown(join_timeout=join_timeout)
 
     # ------------------------------------------------------------------
     # Windows kernel/service real-time protection bridge (K1-K5 parity)
@@ -422,6 +426,12 @@ class SentinelEngine:
         elif kernel_verified:
             parity_mode = "kernel_minifilter_enforced"
 
+        exec_tel = self.get_executor_telemetry()
+        stuck_workers = int(exec_tel.get("stuck_workers", 0) or 0)
+        if stuck_workers > 0 and state != ProtectionState.FAILED:
+            reasons.append(f"{stuck_workers} detector worker thread(s) stuck")
+            state = ProtectionState.DEGRADED
+
         return ProtectionHealth(
             state=state,
             engine_version=self.config.engine_version,
@@ -437,6 +447,7 @@ class SentinelEngine:
             tamper_protection_enabled=self.tamper_lock.is_enabled,
             self_defense_healthy=watchdog_ok,
             defender_parity_mode=parity_mode,
+            stuck_detector_workers=stuck_workers,
         )
 
     def get_self_defense_status(self) -> dict[str, object]:

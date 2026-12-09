@@ -62,6 +62,9 @@ jobs:
       - name: Ruff static & syntax checks
         run: ruff check main.py sentinel/ scripts/ --select E9,F63,F7,F82
 
+      - name: Validate shipped definitions inventory, provenance & doc parity
+        run: python scripts/validate_definitions.py --check-docs
+
       - name: Bandit static security scan
         run: bandit -r sentinel/ scripts/ -ll -q
 

@@ -106,6 +106,7 @@ class ProtectionHealth:
     tamper_protection_enabled: bool = False
     self_defense_healthy: bool = True
     defender_parity_mode: str = "user_mode_bridge"
+    stuck_detector_workers: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -123,6 +124,7 @@ class ProtectionHealth:
             "tamper_protection_enabled": self.tamper_protection_enabled,
             "self_defense_healthy": self.self_defense_healthy,
             "defender_parity_mode": self.defender_parity_mode,
+            "stuck_detector_workers": self.stuck_detector_workers,
         }
 
 

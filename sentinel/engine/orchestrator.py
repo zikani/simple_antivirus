@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import multiprocessing
 import os
 import queue
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -44,67 +45,455 @@ from sentinel.engine.verdict import VerdictPolicy
 logger = logging.getLogger("sentinel.engine")
 
 
+class DetectorQueueFullError(RuntimeError):
+    """Raised when bounded detector execution queue capacity is exhausted."""
+
+
+class DetectorExecutionRejectedError(RuntimeError):
+    """Raised when detector execution is rejected by admission control or shutdown."""
+
+
+class DetectorHungError(TimeoutError):
+    """Raised immediately when an earlier invocation for a detector is still hung in-flight."""
+
+
+_GLOBAL_STUCK_LOCK = threading.Lock()
+_GLOBAL_STUCK_THREADS: list[threading.Thread] = []
+
+
+def _prune_global_stuck_threads() -> list[threading.Thread]:
+    with _GLOBAL_STUCK_LOCK:
+        alive = [t for t in _GLOBAL_STUCK_THREADS if t.is_alive()]
+        _GLOBAL_STUCK_THREADS[:] = alive
+        return list(alive)
+
+
+def get_global_stuck_worker_count() -> int:
+    """Return current live count of stuck daemon detector worker threads across executors."""
+    return len(_prune_global_stuck_threads())
+
+
+def _isolated_detector_worker(detector: Detector, context: FileContext, result_queue: Any) -> None:
+    """Child-process entrypoint for killable untrusted/third-party detector execution."""
+    try:
+        hits = list(detector.inspect(context) or [])
+        result_queue.put(("ok", hits))
+    except BaseException as exc:  # pragma: no cover - surfaced across IPC queue
+        result_queue.put(("err", f"{type(exc).__name__}: {exc}"))
+
+
+@dataclass
+class _ExecutorTask:
+    fn: Callable[[], Any]
+    detector_id: Optional[str]
+    result_box: list[Any] = field(default_factory=list)
+    exc_box: list[Optional[BaseException]] = field(default_factory=lambda: [None])
+    done_event: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    started: bool = False
+    cancelled: bool = False
+    timed_out_while_running: bool = False
+    finished: bool = False
+    worker_ident: Optional[int] = None
+
+
 class _DaemonTimeoutExecutor:
     """
-    Lightweight reusable daemon thread pool for per-detector timeout enforcement.
-    Because workers are daemon threads, an infinitely hung detector plugin cannot
-    hang process shutdown, and normal short-lived calls pay minimal overhead.
+    Bounded admission-controlled timeout executor for detector modules.
+
+    Safeguards against SA-01 & SA-02:
+    - Bounded task queue with non-blocking `put_nowait()` admission control.
+    - Tracks per-detector in-flight timed-out calls so hung detectors fail fast
+      without stacking queued work or exhausting remaining healthy workers, while
+      recovering automatically if/when the hung call finishes.
+    - Supports `process_isolated=True` / `untrusted=True` detectors in a killable
+      child process (`terminate()` / `kill()` on timeout or shutdown).
+    - Bounded `shutdown(join_timeout=...)` joins worker threads and reports accurate
+      live stuck-worker telemetry while capping global stuck-thread accumulation.
     """
 
-    def __init__(self, max_workers: int = 4) -> None:
+    def __init__(
+        self,
+        max_workers: int = 4,
+        *,
+        max_queue_size: Optional[int] = None,
+        max_global_stuck_workers: Optional[int] = None,
+    ) -> None:
         self._max_workers = max(2, int(max_workers))
-        self._tasks: queue.Queue[Optional[tuple[Callable[[], Any], list[Any], list[Optional[BaseException]], threading.Event]]] = queue.Queue()
+        self._max_queue_size = max(
+            self._max_workers,
+            int(max_queue_size if max_queue_size is not None else self._max_workers * 4),
+        )
+        self._max_global_stuck_workers = max(
+            self._max_workers,
+            int(
+                max_global_stuck_workers
+                if max_global_stuck_workers is not None
+                else max(12, self._max_workers * 2)
+            ),
+        )
+        self._tasks: queue.Queue[Optional[_ExecutorTask]] = queue.Queue(
+            maxsize=self._max_queue_size
+        )
         self._workers: list[threading.Thread] = []
+        self._busy_worker_idents: set[int] = set()
+        self._stuck_worker_idents: set[int] = set()
+        self._retired_stuck_threads: list[threading.Thread] = []
+        self._hung_detector_inflight: dict[str, int] = {}
+        self._active_procs: set[Any] = set()
+        self._worker_seq = 0
+        self._rejected_tasks = 0
+        self._timed_out_calls = 0
+        self._killed_isolated_processes = 0
+        self._stuck_workers_at_shutdown = 0
         self._lock = threading.Lock()
         self._closed = False
 
-    def _ensure_workers(self) -> None:
-        if len(self._workers) >= self._max_workers or self._closed:
+    def _spawn_worker_if_needed_locked(self) -> None:
+        if self._closed:
             return
-        with self._lock:
-            while len(self._workers) < self._max_workers and not self._closed:
-                t = threading.Thread(
-                    target=self._worker_loop,
-                    name=f"sentinel-detector-worker-{len(self._workers)}",
-                    daemon=True,
-                )
-                t.start()
-                self._workers.append(t)
+        # Prune any workers that exited unexpectedly
+        self._workers = [t for t in self._workers if t.is_alive()]
+        idle_workers = max(0, len(self._workers) - len(self._busy_worker_idents))
+        pending_needed = self._tasks.qsize() + 1 - idle_workers
+        if pending_needed <= 0 or len(self._workers) >= self._max_workers:
+            return
+        # Prevent unbounded worker thread growth across repeated create/shutdown cycles
+        global_stuck = len(_prune_global_stuck_threads())
+        if global_stuck + len(self._workers) >= (self._max_global_stuck_workers + self._max_workers):
+            return
+        self._worker_seq += 1
+        t = threading.Thread(
+            target=self._worker_loop,
+            name=f"sentinel-detector-worker-{self._worker_seq}",
+            daemon=True,
+        )
+        t.start()
+        self._workers.append(t)
 
     def _worker_loop(self) -> None:
-        while not self._closed:
+        tid = threading.get_ident()
+        while True:
             item = self._tasks.get()
             if item is None:
+                self._tasks.task_done()
                 return
-            fn, result_box, exc_box, done_event = item
+
+            run_task = False
+            with item.lock:
+                if not item.cancelled:
+                    item.started = True
+                    item.worker_ident = tid
+                    run_task = True
+
+            if not run_task:
+                with item.lock:
+                    item.finished = True
+                item.done_event.set()
+                self._tasks.task_done()
+                continue
+
+            with self._lock:
+                self._busy_worker_idents.add(tid)
+
             try:
-                result_box.append(fn())
+                item.result_box.append(item.fn())
             except BaseException as exc:  # pragma: no cover - captured onto caller
-                exc_box[0] = exc
+                item.exc_box[0] = exc
             finally:
-                done_event.set()
+                with item.lock:
+                    item.finished = True
+                    was_timed_out = item.timed_out_while_running
+                with self._lock:
+                    self._busy_worker_idents.discard(tid)
+                    self._stuck_worker_idents.discard(tid)
+                    if was_timed_out and item.detector_id:
+                        cur = self._hung_detector_inflight.get(item.detector_id, 0)
+                        if cur <= 1:
+                            self._hung_detector_inflight.pop(item.detector_id, None)
+                        else:
+                            self._hung_detector_inflight[item.detector_id] = cur - 1
+                item.done_event.set()
                 self._tasks.task_done()
 
-    def run(self, fn: Callable[[], Any], *, timeout: float) -> Any:
-        self._ensure_workers()
-        result_box: list[Any] = []
-        exc_box: list[Optional[BaseException]] = [None]
-        done = threading.Event()
-        self._tasks.put((fn, result_box, exc_box, done))
-        if not done.wait(timeout):
-            raise TimeoutError(f"Execution exceeded timeout of {timeout:.2f}s")
-        if exc_box[0] is not None:
-            raise exc_box[0]
-        return result_box[0] if result_box else []
-
-    def shutdown(self) -> None:
+    def run(
+        self,
+        fn: Callable[[], Any],
+        *,
+        timeout: float,
+        detector_id: Optional[str] = None,
+    ) -> Any:
+        task = _ExecutorTask(fn=fn, detector_id=detector_id)
         with self._lock:
             if self._closed:
-                return
+                self._rejected_tasks += 1
+                raise DetectorExecutionRejectedError("Detector executor is shut down.")
+            if detector_id and self._hung_detector_inflight.get(detector_id, 0) > 0:
+                self._rejected_tasks += 1
+                raise DetectorHungError(
+                    f"Detector {detector_id!r} still has a timed-out invocation running; failing fast."
+                )
+            global_stuck = len(_prune_global_stuck_threads())
+            if global_stuck >= self._max_global_stuck_workers:
+                self._rejected_tasks += 1
+                raise DetectorExecutionRejectedError(
+                    "Global stuck detector thread cap reached; rejecting execution."
+                )
+            self._spawn_worker_if_needed_locked()
+            try:
+                self._tasks.put_nowait(task)
+            except queue.Full as exc:
+                self._rejected_tasks += 1
+                raise DetectorQueueFullError(
+                    f"Detector execution queue full (max_queue_size={self._max_queue_size})."
+                ) from exc
+
+        if not task.done_event.wait(timeout):
+            with task.lock:
+                if task.finished:
+                    # Completed right as timeout fired
+                    if task.exc_box[0] is not None:
+                        raise task.exc_box[0]
+                    return task.result_box[0] if task.result_box else []
+                if task.started:
+                    task.timed_out_while_running = True
+                    worker_ident = task.worker_ident
+                    with self._lock:
+                        self._timed_out_calls += 1
+                        if worker_ident is not None:
+                            self._stuck_worker_idents.add(worker_ident)
+                        if detector_id:
+                            self._hung_detector_inflight[detector_id] = (
+                                self._hung_detector_inflight.get(detector_id, 0) + 1
+                            )
+                else:
+                    task.cancelled = True
+                    with self._lock:
+                        self._timed_out_calls += 1
+            raise TimeoutError(f"Execution exceeded timeout of {timeout:.2f}s")
+
+        if task.exc_box[0] is not None:
+            raise task.exc_box[0]
+        return task.result_box[0] if task.result_box else []
+
+    def run_process_isolated(
+        self,
+        detector: Detector,
+        context: FileContext,
+        *,
+        timeout: float,
+        detector_id: str,
+    ) -> list[DetectionEvidence]:
+        with self._lock:
+            if self._closed:
+                self._rejected_tasks += 1
+                raise DetectorExecutionRejectedError("Detector executor is shut down.")
+            if len(self._active_procs) >= self._max_workers:
+                self._rejected_tasks += 1
+                raise DetectorQueueFullError(
+                    f"Isolated detector process limit reached (max_workers={self._max_workers})."
+                )
+
+        # Strip unpicklable threading primitives from FileContext before crossing process boundary
+        snapshot_ctx = FileContext(
+            path=context.path,
+            file_type=context.file_type,
+            size_bytes=context.size_bytes,
+            sha256=context.sha256,
+            header=context.header,
+            yara_enabled=context.yara_enabled,
+            behavioral_enabled=context.behavioral_enabled,
+            heuristic_sensitivity=context.heuristic_sensitivity,
+            cancellation_token=None,
+            extra=dict(context.extra),
+            content=context.content,
+            content_complete=context.content_complete,
+            device_id=context.device_id,
+            inode=context.inode,
+            mtime_ns=context.mtime_ns,
+        )
+
+        mp_ctx = multiprocessing.get_context("spawn")
+        result_q = mp_ctx.Queue(maxsize=1)
+        proc = mp_ctx.Process(
+            target=_isolated_detector_worker,
+            args=(detector, snapshot_ctx, result_q),
+            daemon=True,
+        )
+        try:
+            proc.start()
+        except BaseException as exc:
+            try:
+                result_q.close()
+                result_q.cancel_join_thread()
+            except Exception:
+                pass
+            raise DetectorExecutionRejectedError(
+                f"Failed to launch isolated detector {detector_id!r}: {exc}"
+            ) from exc
+
+        with self._lock:
+            if self._closed:
+                try:
+                    proc.terminate()
+                    proc.join(timeout=0.2)
+                    if proc.is_alive():
+                        proc.kill()
+                        proc.join(timeout=0.5)
+                except Exception:
+                    pass
+                try:
+                    result_q.close()
+                    result_q.cancel_join_thread()
+                except Exception:
+                    pass
+                raise DetectorExecutionRejectedError("Detector executor shut down during isolated start.")
+            self._active_procs.add(proc)
+
+        try:
+            try:
+                status, payload = result_q.get(timeout=max(0.01, float(timeout)))
+            except queue.Empty as exc:
+                with self._lock:
+                    self._timed_out_calls += 1
+                    self._killed_isolated_processes += 1
+                try:
+                    if proc.is_alive():
+                        proc.terminate()
+                        proc.join(timeout=0.25)
+                    if proc.is_alive():
+                        proc.kill()
+                        proc.join(timeout=0.5)
+                except Exception:
+                    pass
+                raise TimeoutError(
+                    f"Isolated detector {detector_id!r} exceeded timeout of {timeout:.2f}s (process killed)"
+                ) from exc
+
+            proc.join(timeout=1.0)
+            if status == "err":
+                raise RuntimeError(str(payload))
+            return list(payload or [])
+        finally:
+            with self._lock:
+                self._active_procs.discard(proc)
+            try:
+                result_q.close()
+                result_q.cancel_join_thread()
+            except Exception:
+                pass
+
+    def run_detector(
+        self,
+        detector: Detector,
+        context: FileContext,
+        *,
+        timeout: float,
+    ) -> Any:
+        det_id = _detector_id_for(detector)
+        if bool(getattr(detector, "process_isolated", False) or getattr(detector, "untrusted", False)):
+            return self.run_process_isolated(
+                detector,
+                context,
+                timeout=timeout,
+                detector_id=det_id,
+            )
+        return self.run(
+            lambda d=detector, ctx=context: d.inspect(ctx),
+            timeout=timeout,
+            detector_id=det_id,
+        )
+
+    def telemetry(self) -> dict[str, Any]:
+        with self._lock:
+            self._retired_stuck_threads = [t for t in self._retired_stuck_threads if t.is_alive()]
+            live_workers = [t for t in self._workers if t.is_alive()]
+            stuck_count = len(self._stuck_worker_idents) + len(self._retired_stuck_threads)
+            return {
+                "max_workers": self._max_workers,
+                "max_queue_size": self._max_queue_size,
+                "queue_depth": self._tasks.qsize(),
+                "live_workers": len(live_workers),
+                "active_workers": len(self._busy_worker_idents),
+                "stuck_workers": stuck_count,
+                "retired_stuck_workers": len(self._retired_stuck_threads),
+                "stuck_workers_at_shutdown": self._stuck_workers_at_shutdown,
+                "hung_detector_ids": sorted(self._hung_detector_inflight.keys()),
+                "active_isolated_processes": len(self._active_procs),
+                "rejected_tasks": self._rejected_tasks,
+                "timed_out_calls": self._timed_out_calls,
+                "killed_isolated_processes": self._killed_isolated_processes,
+                "global_stuck_workers": len(_prune_global_stuck_threads()),
+                "closed": self._closed,
+            }
+
+    def shutdown(self, *, join_timeout: float = 0.5) -> dict[str, Any]:
+        with self._lock:
+            if self._closed:
+                return self.telemetry()
             self._closed = True
-            for _ in self._workers:
-                self._tasks.put(None)
+
+            # Drain and fail any unstarted queued tasks so waiters unblock immediately
+            while True:
+                try:
+                    pending = self._tasks.get_nowait()
+                except queue.Empty:
+                    break
+                if pending is not None:
+                    with pending.lock:
+                        if not pending.started:
+                            pending.cancelled = True
+                            pending.finished = True
+                            pending.exc_box[0] = DetectorExecutionRejectedError(
+                                "Executor shut down before task started."
+                            )
+                    pending.done_event.set()
+                self._tasks.task_done()
+
+            workers_snapshot = [t for t in self._workers if t.is_alive()]
+            for _ in workers_snapshot:
+                try:
+                    self._tasks.put_nowait(None)
+                except queue.Full:
+                    break
+            procs_snapshot = list(self._active_procs)
+
+        # Terminate any isolated child processes first
+        for proc in procs_snapshot:
+            try:
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=0.15)
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join(timeout=0.3)
+            except Exception:
+                pass
+
+        # Bounded worker join so blocked threads do not hang shutdown
+        deadline = time.monotonic() + max(0.0, float(join_timeout))
+        still_alive: list[threading.Thread] = []
+        for idx, t in enumerate(workers_snapshot):
+            remaining = max(0.0, deadline - time.monotonic())
+            per_thread = remaining / max(1, len(workers_snapshot) - idx)
+            t.join(timeout=per_thread)
+            if t.is_alive():
+                still_alive.append(t)
+
+        with _GLOBAL_STUCK_LOCK:
+            _GLOBAL_STUCK_THREADS[:] = [t for t in _GLOBAL_STUCK_THREADS if t.is_alive()]
+            for t in still_alive:
+                if t not in _GLOBAL_STUCK_THREADS:
+                    _GLOBAL_STUCK_THREADS.append(t)
+
+        with self._lock:
+            self._retired_stuck_threads = [
+                t for t in (self._retired_stuck_threads + still_alive) if t.is_alive()
+            ]
+            self._stuck_workers_at_shutdown = len(still_alive)
             self._workers.clear()
+
+        return self.telemetry()
 
 
 @dataclass
@@ -367,8 +756,12 @@ class ScanOrchestrator:
             )
         return snapshots
 
-    def shutdown(self) -> None:
-        """Clean up registered detectors and stop timeout worker threads."""
+    def get_executor_telemetry(self) -> dict[str, Any]:
+        """Return bounded executor queue, hung-detector, process, and stuck-worker telemetry."""
+        return self._timeout_executor.telemetry()
+
+    def shutdown(self, *, join_timeout: float = 0.5) -> dict[str, Any]:
+        """Clean up registered detectors and perform bounded shutdown on worker threads/processes."""
         with self._detectors_lock:
             snapshot = list(self._detectors)
         for det in snapshot:
@@ -378,7 +771,7 @@ class ScanOrchestrator:
                     cleanup_fn()
                 except Exception as exc:
                     logger.debug("Detector %s cleanup() raised: %s", det.name, exc)
-        self._timeout_executor.shutdown()
+        return self._timeout_executor.shutdown(join_timeout=join_timeout)
 
     def _definition_fingerprint(self) -> str:
         summary = self.definition_store.summary()
@@ -468,8 +861,9 @@ class ScanOrchestrator:
 
             t_det = time.perf_counter()
             try:
-                hits = self._timeout_executor.run(
-                    lambda d=detector, ctx=context: d.inspect(ctx),
+                hits = self._timeout_executor.run_detector(
+                    detector,
+                    context,
                     timeout=detector_timeout_seconds,
                 )
                 elapsed_ms = (time.perf_counter() - t_det) * 1000.0
@@ -489,7 +883,11 @@ class ScanOrchestrator:
                 logger.warning(
                     "Detector %s timed out on %s: %s", detector.name, context.path, exc
                 )
-                msg = f"{detector.name}: timeout after {detector_timeout_seconds:.2f}s"
+                msg = (
+                    f"{detector.name}: hung call in flight ({exc})"
+                    if isinstance(exc, DetectorHungError)
+                    else f"{detector.name}: timeout after {detector_timeout_seconds:.2f}s"
+                )
                 errors.append(msg)
                 with self._detectors_lock:
                     rec.calls += 1
@@ -1062,6 +1460,7 @@ class ScanOrchestrator:
             if status == FileOutcome.CLEAN:
                 status = FileOutcome.ERROR
                 verdict = Verdict.UNKNOWN
+                reason = f"Buffer inspection failed due to detector error(s): {'; '.join(detector_errors)}"
 
         return FileScanResult(
             path=virtual_path,

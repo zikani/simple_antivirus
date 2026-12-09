@@ -4,7 +4,7 @@
 
 Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint security suite featuring a **PyQt6 desktop application (`sentinel/ui/` & `sentinel/core/`)**, an **independent PyQt6-free Python scanning engine (`sentinel/engine/`)**, **headless CLI & loopback REST daemon (`sentinel/cli/`, `sentinel/service/`)**, and **native Windows service/minifilter foundations (`native/`)**. Sentinel is engineered **Windows-first** with **Linux (and macOS) secondary support**.
 
-- **Current Release Baseline**: `v1.3.3` App / `v1.3.4` Definitions DB (`59,841` verified SHA-256 definitions, `515` curated YARA rules, `433` contextual indicators, `10` static/ClamAV/heuristic/similarity detectors, async batch `mmap` worker pipeline, `USBMassStorageDaemon`, AV self-protection, Nuitka + Inno Setup 6 installer, CycloneDX 1.5 SBOM)
+- **Current Release Baseline**: `v1.3.3` App / `v1.3.4` Definitions DB (`59,892` verified SHA-256 definitions, `515` curated YARA rules, `433` contextual indicators, `10` static/ClamAV/heuristic/similarity detectors, async batch `mmap` worker pipeline, `USBMassStorageDaemon`, AV self-protection, Nuitka + Inno Setup 6 installer, CycloneDX 1.5 SBOM)
 - **Next Target Track**: `v1.4.0 – v2.0.0` (Signed WDK Kernel Enforcement & Microsoft WHQL / HLK Attestation)
 - **Primary Target**: Windows 10 / Windows 11 (x64; ARM64 post-x64 validation)
 - **Secondary Targets**: Desktop Linux (X11/Wayland + headless Xvfb/noVNC) and macOS
@@ -30,7 +30,7 @@ Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint securit
   - Ed25519 key rotation/revocation, `--verify-only` manifest validation, Nuitka + Inno Setup 6 installer/uninstaller wizard, and CI CycloneDX 1.5 SBOM generation.
 - ✅ **M7 — USB & Removable Media Protection (`v1.3.3`)**
   - Added cross-platform `USBMassStorageDaemon` (`sentinel/engine/scanning/usb_monitor.py`), composite HID BadUSB alerting, `RealTimeProtection` wiring, CLI `sentinel usb`, and REST `/api/v1/usb/*` endpoints.
-- ✅ **M8 — Expanded Threat Definitions (`v1.3.4` DB: `59,841` SHA-256 / `515` YARA / `433` Contextual) & ClamAV/KicomAV Parity**
+- ✅ **M8 — Expanded Threat Definitions (`v1.3.4` DB: `59,892` SHA-256 / `515` YARA / `433` Contextual) & ClamAV/KicomAV Parity**
   - Expanded verified corpus (`3.14x` hashes over `19,069` seed / `3.20x` YARA over `161` seed) across URLhaus, MalwareBazaar, SophosLabs IoCs, ESET malware-ioc, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu; implemented `ClamAVDetector` + `.hdb`/`.hsb`/`.ndb`/`.ldb`/`.fp`/`.cvd` importer; and added `CHM`, `MSI`, `DEB`, `RPM`, `ARJ`, `LZH`, `ALZ`, `EGG`, `ACE`, `NSIS`, `Inno`, and PE SFX archive plugins.
 - ✅ **M9 — Async Batch `mmap` Engine & Memory Optimization (`v1.3.3`)**
   - Eliminated CI `MemoryError` via shared immutable baseline/YARA caches and chunked SBOM hashing; added decoupled async I/O+CPU batch pipeline (`run_async_batch_pipeline`), single-pass `mmap` snapshots, magic-byte detector gating, and `scan_buffer()`.
@@ -109,4 +109,4 @@ Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint securit
 **Document Version**: 5.2  
 **Last Updated**: 2026-12-08  
 **Owner**: Sentinel Open-Source Contributors  
-**Status**: Active Development — `v1.3.3` App / `v1.3.4` Definitions DB Validated (59,841 SHA-256 + 515 YARA + 433 Contextual Indicators, Async Batch `mmap` Pipeline, USB + BadUSB Daemon, ClamAV/KicomAV Parity, Self-Protection & Defender K1–K5 Software Bridges); Hardware WDK/HLK/WHQL Signing Pending
+**Status**: Active Development — `v1.3.3` App / `v1.3.4` Definitions DB Validated (59,892 SHA-256 + 515 YARA + 433 Contextual Indicators, Async Batch `mmap` Pipeline, USB + BadUSB Daemon, ClamAV/KicomAV Parity, Self-Protection & Defender K1–K5 Software Bridges); Hardware WDK/HLK/WHQL Signing Pending

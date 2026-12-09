@@ -82,11 +82,25 @@ def _make_benign_docx(path: Path) -> None:
 
 
 def test_all_shipped_yara_rules_have_verified_provenance_and_compile():
+    from scripts.validate_definitions import check_or_sync_docs, validate_definitions_file
+
+    report = validate_definitions_file(
+        Path("data/signatures.json"),
+        expected_version="1.3.4",
+        min_hashes=57207,
+        min_yara=483,
+        min_contextual=433,
+        compile_yara=True,
+    )
+    assert report.version == "1.3.4"
+    assert report.verified_hashes >= 57207
+    assert report.yara_rules >= 483
+    assert report.contextual_indicators >= 433
+    assert report.yara_batch_compiled is True
+    assert check_or_sync_docs(report, sync=False) == []
+
     sig_data = json.loads(Path("data/signatures.json").read_text(encoding="utf-8"))
-    assert sig_data["version"] == "1.3.4"
-    assert len(sig_data.get("verified_definitions", [])) >= 57207
     rules = sig_data["yara_rules"]
-    assert len(rules) >= 483
     for idx, rule_text in enumerate(rules):
         meta = parse_yara_metadata(rule_text)
         name = rule_text.split()[1].rstrip("{")
