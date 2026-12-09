@@ -1,0 +1,682 @@
+Run python -m pytest tests/ --ignore=tests/performance -v --cov=. --cov-report=xml --cov-report=term
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe
+cachedir: .pytest_cache
+PyQt6 6.12.1 -- Qt runtime 6.12.1 -- Qt compiled 6.12.0
+rootdir: D:\a\spider_manager\spider_manager
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.9, asyncio-1.5.0, cov-7.1.0, mock-3.17.0, qt-4.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 375 items
+
+tests/test_audit_remediation.py::TestSM01ConcurrencyCeiling::test_dispatch_enforces_concurrency_ceiling[1] PASSED [  0%]
+tests/test_audit_remediation.py::TestSM01ConcurrencyCeiling::test_dispatch_enforces_concurrency_ceiling[3] PASSED [  0%]
+tests/test_audit_remediation.py::TestSM01ConcurrencyCeiling::test_dispatch_enforces_concurrency_ceiling[10] PASSED [  0%]
+tests/test_audit_remediation.py::TestSM01ConcurrencyCeiling::test_simultaneous_add_resume_paused_and_completion PASSED [  1%]
+tests/test_audit_remediation.py::TestSM02CompletionDrivenDispatch::test_terminal_completion_triggers_next_queued_task[completed] PASSED [  1%]
+tests/test_audit_remediation.py::TestSM02CompletionDrivenDispatch::test_terminal_completion_triggers_next_queued_task[error] PASSED [  1%]
+tests/test_audit_remediation.py::TestSM02CompletionDrivenDispatch::test_pause_and_cancel_and_plugin_completion_dispatch_next PASSED [  1%]
+tests/test_audit_remediation.py::TestSM03ClearAllSemantics::test_clear_all_stops_blocked_work_and_persists_empty PASSED [  2%]
+tests/test_audit_remediation.py::TestSM04DeterministicShutdown::test_shutdown_stops_active_tasks_closes_session_and_reloads PASSED [  2%]
+tests/test_audit_remediation.py::TestSM05AndSM06AtomicUnifiedPersistence::test_atomic_write_failure_preserves_existing_queue_and_backup_recovery PASSED [  2%]
+tests/test_audit_remediation.py::TestSM05AndSM06AtomicUnifiedPersistence::test_concurrent_mutation_during_save_is_lock_consistent PASSED [  2%]
+tests/test_audit_remediation.py::TestSM05AndSM06AtomicUnifiedPersistence::test_round_trip_all_task_fields_and_v1_migration PASSED [  3%]
+tests/test_audit_remediation.py::TestSM07AndRPCHardening::test_requires_strong_secret_and_loopback_host PASSED [  3%]
+tests/test_audit_remediation.py::TestSM07AndRPCHardening::test_cors_origin_auth_and_allowed_dirs PASSED [  3%]
+tests/test_audit_remediation.py::TestSM07AndRPCHardening::test_rpc_protocol_hardening_validation PASSED [  4%]
+tests/test_bittorrent_e2e.py::TestProtocolAndStateMapping::test_relative_subdir_and_lowercase_b32_supported PASSED [  4%]
+tests/test_bittorrent_e2e.py::TestProtocolAndStateMapping::test_lt_state_info_does_not_mark_downloading_as_finished PASSED [  4%]
+tests/test_bittorrent_e2e.py::TestRealTorrentMetadataAndProbe::test_metadata_from_local_file_uri_and_relative_path PASSED [  4%]
+tests/test_bittorrent_e2e.py::TestRealTorrentMetadataAndProbe::test_engine_probe_http_torrent_url_returns_torrent_metadata PASSED [  5%]
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_torrent_does_not_finish_prematurely_when_state_is_downloading PASSED [  5%]
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_pause_resume_reuses_handle_and_priorities_skip_unselected PASSED [  5%]
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_runs_real_torrent_to_completion PASSED [  5%]
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_real_p2p_loopback_transfer PASSED [  6%]
+tests/test_bittorrent_e2e.py::TestUIAndExtensionTorrentEntrypoints::test_main_window_has_open_torrent_action PASSED [  6%]
+tests/test_bittorrent_e2e.py::TestUIAndExtensionTorrentEntrypoints::test_add_download_dialog_detects_and_queues_real_torrent PASSED [  6%]
+tests/test_browser_extension.py::TestBrowserExtensionPlugin::test_host_name PASSED [  6%]
+tests/test_browser_extension.py::TestBrowserExtensionPlugin::test_pipe_name_defined PASSED [  7%]
+tests/test_browser_extension.py::TestBrowserExtensionPlugin::test_ipc_port_defined PASSED [  7%]
+tests/test_browser_extension.py::TestBrowserExtensionPlugin::test_send_message_format PASSED [  7%]
+tests/test_browser_extension.py::TestBrowserExtensionPlugin::test_read_message_format PASSED [  8%]
+tests/test_browser_extension.py::TestExtensionIPCHandler::test_initialization PASSED [  8%]
+tests/test_browser_extension.py::TestExtensionIPCHandler::test_pipe_name_constant PASSED [  8%]
+tests/test_browser_extension.py::TestMessageHandling::test_valid_url_detection PASSED [  8%]
+tests/test_browser_extension.py::TestMessageHandling::test_invalid_url_detection PASSED [  9%]
+tests/test_browser_extension.py::TestMessageHandling::test_message_structure PASSED [  9%]
+tests/test_browser_extension.py::TestNativeMessagingIntegration::test_manifest_structure PASSED [  9%]
+tests/test_browser_extension.py::TestNativeMessagingIntegration::test_host_wrapper_exists PASSED [  9%]
+tests/test_browser_extension.py::TestNativeMessagingIntegration::test_ipc_accepts_magnet_torrent_and_ftp PASSED [ 10%]
+tests/test_browser_extension.py::TestNativeMessagingIntegration::test_ipc_get_qualities_and_queue_status PASSED [ 10%]
+tests/test_browser_extension.py::TestNativeMessagingIntegration::test_extension_js_detects_and_lists_1080_720_540_videos PASSED [ 10%]
+tests/test_download_engine.py::test_segment_planning PASSED              [ 10%]
+tests/test_download_engine.py::test_segment_merge PASSED                 [ 11%]
+tests/test_download_engine.py::test_range_header_calculation PASSED      [ 11%]
+tests/test_download_engine_advanced.py::TestChecksumVerification::test_sha256_verification_success PASSED [ 11%]
+tests/test_download_engine_advanced.py::TestChecksumVerification::test_sha256_verification_failure PASSED [ 12%]
+tests/test_download_engine_advanced.py::TestChecksumVerification::test_md5_verification_success PASSED [ 12%]
+tests/test_download_engine_advanced.py::TestChecksumVerification::test_md5_verification_failure PASSED [ 12%]
+tests/test_download_engine_advanced.py::TestChecksumVerification::test_invalid_checksum_format PASSED [ 12%]
+tests/test_download_engine_advanced.py::TestChecksumVerification::test_unsupported_algorithm PASSED [ 13%]
+tests/test_download_engine_advanced.py::TestChecksumVerification::test_empty_checksum PASSED [ 13%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_master_basic PASSED [ 13%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_master_sorting PASSED [ 13%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_master_url_resolution PASSED [ 14%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_media_basic PASSED [ 14%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_media_with_encryption PASSED [ 14%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_media_byterange PASSED [ 14%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_master_with_m3u8_audio_group PASSED [ 15%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_parse_hls_media_fmp4_map_and_key_none PASSED [ 15%]
+tests/test_download_engine_advanced.py::TestHLSParser::test_run_hls_fmp4_m3u8_pipeline PASSED [ 15%]
+tests/test_download_engine_advanced.py::TestDownloadTaskProperties::test_progress_direct_download PASSED [ 16%]
+tests/test_download_engine_advanced.py::TestDownloadTaskProperties::test_progress_stream_hls PASSED [ 16%]
+tests/test_download_engine_advanced.py::TestDownloadTaskProperties::test_progress_zero_total_size PASSED [ 16%]
+tests/test_download_engine_advanced.py::TestDownloadTaskProperties::test_progress_capped_at_100 PASSED [ 16%]
+tests/test_download_engine_advanced.py::TestDownloadTaskProperties::test_elapsed_not_started PASSED [ 17%]
+tests/test_download_engine_advanced.py::TestDownloadTaskProperties::test_elapsed_in_progress PASSED [ 17%]
+tests/test_download_engine_advanced.py::TestDownloadTaskProperties::test_stats_snapshot PASSED [ 17%]
+tests/test_download_engine_advanced.py::TestDownloadSegmentProperties::test_expected_bytes PASSED [ 17%]
+tests/test_download_engine_advanced.py::TestDownloadSegmentProperties::test_expected_bytes_zero_end PASSED [ 18%]
+tests/test_download_engine_advanced.py::TestDownloadSegmentProperties::test_remaining_bytes PASSED [ 18%]
+tests/test_download_engine_advanced.py::TestDownloadSegmentProperties::test_remaining_bytes_complete PASSED [ 18%]
+tests/test_download_engine_advanced.py::TestSpeedLimiterIntegration::test_speed_limiter_applied PASSED [ 18%]
+tests/test_download_engine_advanced.py::TestSpeedLimiterIntegration::test_speed_limit_update_during_download PASSED [ 19%]
+tests/test_download_engine_advanced.py::TestErrorHandling::test_connection_timeout PASSED [ 19%]
+tests/test_download_engine_advanced.py::TestErrorHandling::test_server_error_500 PASSED [ 19%]
+tests/test_download_engine_advanced.py::TestErrorHandling::test_file_size_mismatch PASSED [ 20%]
+tests/test_download_engine_advanced.py::TestResumeHandlerEdgeCases::test_resume_with_corrupted_segment PASSED [ 20%]
+tests/test_download_engine_advanced.py::TestResumeHandlerEdgeCases::test_resume_with_missing_segment_file PASSED [ 20%]
+tests/test_download_engine_advanced.py::TestConcurrency::test_concurrent_segment_downloads PASSED [ 20%]
+tests/test_download_engine_advanced.py::TestConcurrency::test_segment_ordering_enforcement PASSED [ 21%]
+tests/test_download_engine_advanced.py::TestFFmpegDiscovery::test_find_ffmpeg_returns_string PASSED [ 21%]
+tests/test_download_engine_advanced.py::TestFFmpegDiscovery::test_find_ffmpeg_from_path PASSED [ 21%]
+tests/test_download_engine_advanced.py::TestFFmpegDiscovery::test_find_ffmpeg_fallback PASSED [ 21%]
+tests/test_download_engine_advanced.py::TestDownloadMode::test_download_mode_direct PASSED [ 22%]
+tests/test_download_engine_advanced.py::TestDownloadMode::test_download_mode_hls PASSED [ 22%]
+tests/test_download_engine_advanced.py::TestDownloadMode::test_download_mode_dash PASSED [ 22%]
+tests/test_download_engine_advanced.py::TestDownloadMode::test_download_mode_ytdlp PASSED [ 22%]
+tests/test_download_engine_advanced.py::TestDownloadMode::test_download_mode_blob PASSED [ 23%]
+tests/test_engine.py::test_probe_parses_headers PASSED                   [ 23%]
+tests/test_engine.py::test_plan_segments PASSED                          [ 23%]
+tests/test_engine.py::test_merge_creates_final_file PASSED               [ 24%]
+tests/test_engine.py::test_hydrate_partial_segments PASSED               [ 24%]
+tests/test_engine.py::test_direct_download_non_range_server_single_part PASSED [ 24%]
+tests/test_engine.py::test_direct_download_server_ignores_range_runtime PASSED [ 24%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_plugin_properties PASSED   [ 25%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_can_handle_ftp_url PASSED  [ 25%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_can_handle_invalid_url PASSED [ 25%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_process_ftp_url PASSED     [ 25%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_process_ftp_url_with_path PASSED [ 26%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_process_ftp_url_with_credentials PASSED [ 26%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_process_ftps_url PASSED    [ 26%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_extract_ftp_options PASSED [ 26%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_extract_ftp_options_defaults PASSED [ 27%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_get_file_size_success PASSED [ 27%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_get_file_size_no_aioftp PASSED [ 27%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_get_file_size_failure PASSED [ 28%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_get_metadata_success PASSED [ 28%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_get_metadata_fallback PASSED [ 28%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_list_directory_success PASSED [ 28%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_list_directory_failure PASSED [ 29%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_download_file_success PASSED [ 29%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_download_file_resume PASSED [ 29%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_download_file_with_progress_callback PASSED [ 29%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_download_file_no_aioftp PASSED [ 30%]
+tests/test_ftp_plugin.py::TestFTPPlugin::test_download_file_failure PASSED [ 30%]
+tests/test_ftp_plugin.py::TestFTPOptions::test_ftp_options_defaults PASSED [ 30%]
+tests/test_ftp_plugin.py::TestFTPOptions::test_ftp_options_custom PASSED [ 30%]
+tests/test_ghost_features.py::test_ed2k_md4_rfc1320_and_parse PASSED     [ 31%]
+tests/test_ghost_features.py::test_ed2k_engine_web_source_download_and_verify PASSED [ 31%]
+tests/test_ghost_features.py::test_mirror_accelerator_github_and_huggingface PASSED [ 31%]
+tests/test_ghost_features.py::test_ftp_client_kwargs_and_queue_plugin_routing PASSED [ 32%]
+tests/test_ghost_features.py::test_zero_merge_direct_offset_download FAILED [ 32%]
+tests/test_ghost_features.py::test_live_hls_recording_and_stop PASSED    [ 32%]
+tests/test_ghost_features.py::test_ytdlp_cmd_clip_and_subtitles PASSED   [ 32%]
+tests/test_ghost_features.py::test_mid_download_update_task_connection_preserves_parts PASSED [ 33%]
+tests/test_ghost_features.py::test_aria2_jsonrpc_server PASSED           [ 33%]
+tests/test_history_manager.py::TestHistoryManager::test_add_entry PASSED [ 33%]
+tests/test_history_manager.py::TestHistoryManager::test_update_entry PASSED [ 33%]
+tests/test_history_manager.py::TestHistoryManager::test_get_all_entries PASSED [ 34%]
+tests/test_history_manager.py::TestHistoryManager::test_filter_by_completed PASSED [ 34%]
+tests/test_history_manager.py::TestHistoryManager::test_filter_by_failed PASSED [ 34%]
+tests/test_history_manager.py::TestHistoryManager::test_search PASSED    [ 34%]
+tests/test_history_manager.py::TestHistoryManager::test_get_categories PASSED [ 35%]
+tests/test_history_manager.py::TestHistoryManager::test_get_stats PASSED [ 35%]
+tests/test_history_manager.py::TestHistoryManager::test_delete_entry PASSED [ 35%]
+tests/test_history_manager.py::TestHistoryManager::test_clear_all PASSED [ 36%]
+tests/test_history_manager.py::TestHistoryManager::test_clear_old_entries PASSED [ 36%]
+tests/test_history_manager.py::TestHistoryManager::test_export_to_csv PASSED [ 36%]
+tests/test_history_manager.py::TestHistoryManager::test_export_to_json PASSED [ 36%]
+tests/test_history_manager.py::TestHistoryEntry::test_progress_calculation PASSED [ 37%]
+tests/test_history_manager.py::TestHistoryEntry::test_duration_calculation PASSED [ 37%]
+tests/test_history_manager.py::TestHistoryEntry::test_size_str PASSED    [ 37%]
+tests/test_plugins.py::TestPluginBase::test_plugin_result_basic PASSED   [ 37%]
+tests/test_plugins.py::TestPluginBase::test_plugin_result_with_metadata PASSED [ 38%]
+tests/test_plugins.py::TestPluginBase::test_plugin_context_basic PASSED  [ 38%]
+tests/test_plugins.py::TestPluginBase::test_plugin_capability_flags PASSED [ 38%]
+tests/test_plugins.py::TestPluginBase::test_download_mode_enum PASSED    [ 38%]
+tests/test_plugins.py::TestPluginBase::test_media_format_dataclass PASSED [ 39%]
+tests/test_plugins.py::TestPluginErrors::test_plugin_error_basic PASSED  [ 39%]
+tests/test_plugins.py::TestPluginErrors::test_plugin_dependency_missing PASSED [ 39%]
+tests/test_plugins.py::TestPluginErrors::test_plugin_stream_error PASSED [ 40%]
+tests/test_plugins.py::TestStreamSegment::test_stream_segment_basic PASSED [ 40%]
+tests/test_plugins.py::TestStreamSegment::test_stream_segment_with_encryption PASSED [ 40%]
+tests/test_plugins.py::TestStreamSegment::test_stream_segment_with_byterange PASSED [ 40%]
+tests/test_plugins.py::TestYtDlpPlugin::test_plugin_initialization PASSED [ 41%]
+tests/test_plugins.py::TestYtDlpPlugin::test_can_handle_youtube_urls PASSED [ 41%]
+tests/test_plugins.py::TestYtDlpPlugin::test_can_handle_vimeo_urls PASSED [ 41%]
+tests/test_plugins.py::TestYtDlpPlugin::test_cannot_handle_direct_downloads PASSED [ 41%]
+tests/test_plugins.py::TestYtDlpPlugin::test_can_handle_twitch_urls PASSED [ 42%]
+tests/test_plugins.py::TestYtDlpPlugin::test_process_with_mock_ytdlp PASSED [ 42%]
+tests/test_plugins.py::TestYtDlpPlugin::test_domain_allowlist PASSED     [ 42%]
+tests/test_plugins.py::TestBrowserExtensionPluginAdvanced::test_plugin_handles_web_and_rejects_invalid_schemes PASSED [ 42%]
+tests/test_plugins.py::TestBrowserExtensionPluginAdvanced::test_plugin_priority PASSED [ 43%]
+tests/test_plugins.py::TestBrowserExtensionPluginAdvanced::test_plugin_capabilities PASSED [ 43%]
+tests/test_plugins.py::TestBrowserExtensionPluginAdvanced::test_ipc_port_constant PASSED [ 43%]
+tests/test_plugins.py::TestBrowserExtensionPluginAdvanced::test_pipe_name_constant PASSED [ 44%]
+tests/test_plugins.py::TestBrowserExtensionPluginAdvanced::test_host_name_constant PASSED [ 44%]
+tests/test_plugins.py::TestPluginContextAdvanced::test_context_with_cookie_string PASSED [ 44%]
+tests/test_plugins.py::TestPluginContextAdvanced::test_context_with_extra PASSED [ 44%]
+tests/test_plugins.py::TestPluginContextAdvanced::test_context_with_proxy PASSED [ 45%]
+tests/test_plugins.py::TestPluginContextAdvanced::test_context_with_subtitles PASSED [ 45%]
+tests/test_plugins.py::TestPluginResultAdvanced::test_result_with_stream_segments PASSED [ 45%]
+tests/test_plugins.py::TestPluginResultAdvanced::test_result_with_thumbnail PASSED [ 45%]
+tests/test_plugins.py::TestPluginResultAdvanced::test_result_with_formats PASSED [ 46%]
+tests/test_plugins.py::TestDownloadModeDetection::test_detect_hls_mode PASSED [ 46%]
+tests/test_plugins.py::TestDownloadModeDetection::test_detect_dash_mode PASSED [ 46%]
+tests/test_plugins.py::TestDownloadModeDetection::test_detect_blob_mode PASSED [ 46%]
+tests/test_plugins.py::TestDownloadModeDetection::test_detect_direct_mode PASSED [ 47%]
+tests/test_plugins.py::TestPluginIntegration::test_plugin_result_to_download_task PASSED [ 47%]
+tests/test_plugins.py::TestPluginIntegration::test_plugin_error_propagation PASSED [ 47%]
+tests/test_plugins.py::TestPluginCapabilities::test_capability_combination PASSED [ 48%]
+tests/test_plugins.py::TestPluginCapabilities::test_capability_none PASSED [ 48%]
+tests/test_plugins.py::TestPluginCapabilities::test_capability_all PASSED [ 48%]
+tests/test_plugins.py::TestStreamProcessing::test_stream_segment_url_resolution PASSED [ 48%]
+tests/test_plugins.py::TestStreamProcessing::test_stream_segment_duration_validation PASSED [ 49%]
+tests/test_plugins.py::TestStreamProcessing::test_stream_segment_index_ordering PASSED [ 49%]
+tests/test_plugins.py::TestPluginMetadata::test_plugin_name_property PASSED [ 49%]
+tests/test_plugins.py::TestPluginMetadata::test_plugin_description_property PASSED [ 49%]
+tests/test_plugins.py::TestPluginMetadata::test_plugin_version_property PASSED [ 50%]
+tests/test_plugins.py::TestM3U8PluginParsing::test_parse_hls_formats_master_and_media_m3u8 PASSED [ 50%]
+tests/test_protocol_handler.py::test_normalize_adds_https PASSED         [ 50%]
+tests/test_protocol_handler.py::test_normalize_keeps_scheme PASSED       [ 50%]
+tests/test_protocol_handler.py::test_rejects_unsupported_protocol PASSED [ 51%]
+tests/test_protocol_handler.py::test_accepts_ftp_ftps_and_ed2k PASSED    [ 51%]
+tests/test_protocol_handler.py::test_rejects_empty PASSED                [ 51%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_registry_initialization PASSED [ 52%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_register_handler PASSED [ 52%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_unregister_handler PASSED [ 52%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_get_handler PASSED [ 52%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_detect_protocol_http PASSED [ 53%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_detect_protocol_https PASSED [ 53%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_detect_protocol_magnet PASSED [ 53%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_detect_protocol_torrent PASSED [ 53%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_detect_protocol_default PASSED [ 54%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_is_protocol_supported PASSED [ 54%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_get_handler_for_url PASSED [ 54%]
+tests/test_protocol_handler.py::TestProtocolRegistry::test_get_handler_for_url_no_handler PASSED [ 54%]
+tests/test_protocol_handler.py::TestHTTPHandler::test_http_handler_protocol PASSED [ 55%]
+tests/test_protocol_handler.py::TestHTTPHandler::test_http_handler_supported_schemes PASSED [ 55%]
+tests/test_protocol_handler.py::TestHTTPHandler::test_http_handler_can_handle PASSED [ 55%]
+tests/test_protocol_handler.py::TestHTTPSHandler::test_https_handler_protocol PASSED [ 56%]
+tests/test_protocol_handler.py::TestHTTPSHandler::test_https_handler_supported_schemes PASSED [ 56%]
+tests/test_protocol_handler.py::TestHTTPSHandler::test_https_handler_can_handle PASSED [ 56%]
+tests/test_protocol_handler.py::TestRegisterDefaultHandlers::test_register_default_handlers PASSED [ 56%]
+tests/test_protocol_handler.py::TestRegisterDefaultHandlers::test_global_registry PASSED [ 57%]
+tests/test_protocol_handler.py::TestProtocolFallback::test_fallback_https_to_http PASSED [ 57%]
+tests/test_protocol_handler.py::TestMagnetAndTorrentSupport::test_normalize_magnet_variants PASSED [ 57%]
+tests/test_protocol_handler.py::TestMagnetAndTorrentSupport::test_normalize_bare_infohash_to_magnet PASSED [ 57%]
+tests/test_protocol_handler.py::TestMagnetAndTorrentSupport::test_normalize_torrent_urls_and_local_paths PASSED [ 58%]
+tests/test_protocol_handler.py::TestMagnetAndTorrentSupport::test_detect_protocol_torrent_and_magnet_variants PASSED [ 58%]
+tests/test_protocol_handler.py::TestMagnetAndTorrentSupport::test_download_engine_probe_supports_magnet_and_torrent PASSED [ 58%]
+tests/test_queue.py::test_dispatch_runs_engine PASSED                    [ 58%]
+tests/test_queue.py::test_resume_requeues_paused PASSED                  [ 59%]
+tests/test_queue_advanced.py::TestQueueOrdering::test_move_to_top_dispatched_first PASSED [ 59%]
+tests/test_queue_advanced.py::TestQueueOrdering::test_fifo_dispatch_order PASSED [ 59%]
+tests/test_queue_advanced.py::TestQueueOrdering::test_move_up_down_bottom PASSED [ 60%]
+tests/test_queue_advanced.py::TestCategoryFiltering::test_filter_by_category PASSED [ 60%]
+tests/test_queue_advanced.py::TestCategoryFiltering::test_stats_counts PASSED [ 60%]
+tests/test_queue_advanced.py::TestQueuePersistence::test_save_queue PASSED [ 60%]
+tests/test_queue_advanced.py::TestQueuePersistence::test_load_queue PASSED [ 61%]
+tests/test_queue_advanced.py::TestQueuePersistence::test_load_active_as_paused PASSED [ 61%]
+tests/test_queue_advanced.py::TestQueuePersistence::test_load_completed_tasks PASSED [ 61%]
+tests/test_queue_advanced.py::TestSchedulerIntegration::test_scheduler_blocks_dispatch PASSED [ 61%]
+tests/test_queue_advanced.py::TestSchedulerIntegration::test_scheduler_allows_dispatch PASSED [ 62%]
+tests/test_queue_advanced.py::TestSchedulerIntegration::test_scheduler_dynamic_change PASSED [ 62%]
+tests/test_queue_advanced.py::TestConcurrentLimit::test_max_concurrent_respected PASSED [ 62%]
+tests/test_queue_advanced.py::TestConcurrentLimit::test_concurrent_limit_zero PASSED [ 62%]
+tests/test_queue_advanced.py::TestConcurrentLimit::test_concurrent_limit_update PASSED [ 63%]
+tests/test_queue_advanced.py::TestTaskStateTransitions::test_queued_to_downloading PASSED [ 63%]
+tests/test_queue_advanced.py::TestTaskStateTransitions::test_downloading_to_completed PASSED [ 63%]
+tests/test_queue_advanced.py::TestTaskStateTransitions::test_downloading_to_error PASSED [ 64%]
+tests/test_queue_advanced.py::TestTaskStateTransitions::test_pause_resume_cycle PASSED [ 64%]
+tests/test_queue_advanced.py::TestSignalEmission::test_download_completed_signal PASSED [ 64%]
+tests/test_queue_advanced.py::TestSignalEmission::test_download_failed_signal PASSED [ 64%]
+tests/test_queue_advanced.py::TestSignalEmission::test_queue_finished_signal PASSED [ 65%]
+tests/test_queue_advanced.py::TestTaskManagement::test_remove_task_from_queue PASSED [ 65%]
+tests/test_queue_advanced.py::TestTaskManagement::test_clear_queue PASSED [ 65%]
+tests/test_queue_advanced.py::TestTaskManagement::test_restart_failed PASSED [ 65%]
+tests/test_queue_advanced.py::TestTaskManagement::test_get_task_by_id PASSED [ 66%]
+tests/test_scheduler.py::test_scheduler_disabled_always_allows PASSED    [ 66%]
+tests/test_scheduler.py::test_same_day_window_inside PASSED              [ 66%]
+tests/test_scheduler.py::test_overnight_window PASSED                    [ 66%]
+tests/test_scheduler.py::test_window_boundaries_touch PASSED             [ 67%]
+tests/test_speed_limiter.py::test_unlimited_skips_sleep PASSED           [ 67%]
+tests/test_speed_limiter.py::test_cap_adds_delay PASSED                  [ 67%]
+tests/test_system_installer.py::test_linux_install_and_uninstall_preserve_and_wipe_user_data PASSED [ 68%]
+tests/test_system_installer.py::test_linux_appimage_avoids_tmp_mount_in_desktop_entry PASSED [ 68%]
+tests/test_system_installer.py::test_windows_and_macos_layouts_and_clean_uninstall PASSED [ 68%]
+tests/test_system_installer.py::test_deploy_nuitka_and_inno_setup_spec PASSED [ 68%]
+tests/test_system_installer.py::test_gui_installer_and_uninstaller_wizard PASSED [ 69%]
+tests/test_tag_manager.py::TestTagManager::test_create_tag PASSED        [ 69%]
+tests/test_tag_manager.py::TestTagManager::test_create_duplicate_tag PASSED [ 69%]
+tests/test_tag_manager.py::TestTagManager::test_update_tag PASSED        [ 69%]
+tests/test_tag_manager.py::TestTagManager::test_delete_tag PASSED        [ 70%]
+tests/test_tag_manager.py::TestTagManager::test_get_all_tags PASSED      [ 70%]
+tests/test_tag_manager.py::TestTagManager::test_search_tags PASSED       [ 70%]
+tests/test_tag_manager.py::TestTagManager::test_increment_usage PASSED   [ 70%]
+tests/test_tag_manager.py::TestTagManager::test_decrement_usage PASSED   [ 71%]
+tests/test_tag_manager.py::TestTagManager::test_get_popular_tags PASSED  [ 71%]
+tests/test_tag_manager.py::TestTagManager::test_get_statistics PASSED    [ 71%]
+tests/test_tag_manager.py::TestTagManager::test_export_tags PASSED       [ 72%]
+tests/test_tag_manager.py::TestTagManager::test_import_tags PASSED       [ 72%]
+tests/test_tag_manager.py::TestTag::test_tag_creation PASSED             [ 72%]
+tests/test_tag_manager.py::TestTag::test_tag_defaults PASSED             [ 72%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_plugin_properties PASSED [ 73%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_can_handle_torrent_url PASSED [ 73%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_can_handle_invalid_url PASSED [ 73%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_check_libtorrent_success PASSED [ 73%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_check_libtorrent_missing PASSED [ 74%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_process_magnet_link PASSED [ 74%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_process_torrent_file PASSED [ 74%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_parse_magnet_link PASSED [ 74%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_parse_magnet_link_minimal PASSED [ 75%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_extract_torrent_options_defaults PASSED [ 75%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_extract_torrent_options_custom PASSED [ 75%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_get_metadata_magnet PASSED [ 76%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_get_metadata_torrent_file PASSED [ 76%]
+tests/test_torrent_plugin.py::TestTorrentPlugin::test_get_metadata_failure PASSED [ 76%]
+tests/test_torrent_plugin.py::TestTorrentOptions::test_torrent_options_defaults PASSED [ 76%]
+tests/test_torrent_plugin.py::TestTorrentOptions::test_torrent_options_custom PASSED [ 77%]
+tests/test_torrent_plugin.py::TestTorrentPluginExtendedSources::test_can_handle_extended_sources PASSED [ 77%]
+tests/test_torrent_plugin.py::TestTorrentPluginExtendedSources::test_add_torrent_source_magnet_is_not_paused SKIPPED [ 77%]
+tests/test_ui.py::TestDownloadModelAndTable::test_model_initialization PASSED [ 77%]
+tests/test_ui.py::TestDownloadModelAndTable::test_add_and_remove_task PASSED [ 78%]
+tests/test_ui.py::TestDownloadModelAndTable::test_filter_and_search PASSED [ 78%]
+tests/test_ui.py::TestDownloadModelAndTable::test_data_display_and_header PASSED [ 78%]
+tests/test_ui.py::TestDownloadModelAndTable::test_table_widget_initialization PASSED [ 78%]
+tests/test_ui.py::TestSpeedGraph::test_initialization PASSED             [ 79%]
+tests/test_ui.py::TestSpeedGraph::test_add_sample_mbps PASSED            [ 79%]
+tests/test_ui.py::TestSpeedGraph::test_max_points_limit PASSED           [ 79%]
+tests/test_ui.py::TestCategoryPanel::test_initialization_and_update_counts PASSED [ 80%]
+tests/test_ui.py::TestCategoryPanel::test_select_filter_emits_signal PASSED [ 80%]
+tests/test_ui.py::TestThemeManager::test_apply_dark_and_light_theme PASSED [ 80%]
+tests/test_ui.py::TestDialogs::test_add_download_dialog_initialization PASSED [ 80%]
+tests/test_ui.py::TestDialogs::test_preferences_dialog_initialization PASSED [ 81%]
+tests/test_ui.py::TestDialogs::test_batch_download_dialog_initialization PASSED [ 81%]
+tests/test_ui.py::TestDialogs::test_scheduler_dialog_initialization PASSED [ 81%]
+tests/test_ui.py::TestProgressDelegate::test_delegate_initialization PASSED [ 81%]
+tests/test_ui.py::TestStatusBar::test_status_bar_update_stats PASSED     [ 82%]
+tests/test_ui.py::TestToolbar::test_toolbar_initialization_and_actions PASSED [ 82%]
+tests/test_ui.py::TestSystemTray::test_tray_initialization_and_speed_badge PASSED [ 82%]
+tests/test_ui.py::TestClipboardMonitor::test_clipboard_monitor_initialization PASSED [ 82%]
+tests/test_utils.py::TestSanitizeFilename::test_empty_returns_default PASSED [ 83%]
+tests/test_utils.py::TestSanitizeFilename::test_strips_illegal_chars PASSED [ 83%]
+tests/test_utils.py::TestSanitizeFilename::test_strips_control_chars PASSED [ 83%]
+tests/test_utils.py::TestSanitizeFilename::test_trims_trailing_dots_and_spaces PASSED [ 84%]
+tests/test_utils.py::TestSanitizeFilename::test_reserved_basename_prefixed PASSED [ 84%]
+tests/test_utils.py::TestSanitizeFilename::test_truncates_to_max_length_keeping_ext PASSED [ 84%]
+tests/test_utils.py::TestSanitizeFilename::test_only_dots_and_spaces_falls_back PASSED [ 84%]
+tests/test_utils.py::TestSanitizeFilename::test_only_illegal_chars_replaces_them PASSED [ 85%]
+tests/test_utils.py::TestUniquePath::test_returns_same_when_no_collision PASSED [ 85%]
+tests/test_utils.py::TestUniquePath::test_appends_counter_on_collision PASSED [ 85%]
+tests/test_utils.py::TestUniquePath::test_increments_until_free PASSED   [ 85%]
+tests/test_utils.py::TestDiskHelpers::test_get_free_space_returns_positive PASSED [ 86%]
+tests/test_utils.py::TestDiskHelpers::test_get_free_space_walks_to_existing_ancestor PASSED [ 86%]
+tests/test_utils.py::TestDiskHelpers::test_ensure_directory_creates PASSED [ 86%]
+tests/test_utils.py::TestDiskHelpers::test_format_size PASSED            [ 86%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[video/mp4-Video] PASSED [ 87%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[audio/mpeg-Audio] PASSED [ 87%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[image/png-Image] PASSED [ 87%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[application/pdf-Document] PASSED [ 88%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[application/zip-Archive] PASSED [ 88%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[application/x-msdownload-Program] PASSED [ 88%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[text/plain-Document] PASSED [ 88%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[application/octet-stream-None] PASSED [ 89%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[-None] PASSED [ 89%]
+tests/test_utils.py::TestMimeDetector::test_category_for_mime[garbage-None] PASSED [ 89%]
+tests/test_utils.py::TestMimeDetector::test_category_handles_charset_param PASSED [ 89%]
+tests/test_utils.py::TestMimeDetector::test_metadata_filename_wins_over_unknown_mime PASSED [ 90%]
+tests/test_utils.py::TestMimeDetector::test_metadata_falls_back_to_mime_when_extension_unknown PASSED [ 90%]
+tests/test_utils.py::TestMimeDetector::test_metadata_returns_other_when_nothing_matches PASSED [ 90%]
+tests/test_utils.py::TestMimeDetector::test_extension_from_mime PASSED   [ 90%]
+tests/test_utils.py::TestUrlParser::test_is_valid_url_accepts_supported_protocols PASSED [ 91%]
+tests/test_utils.py::TestUrlParser::test_is_valid_url_rejects_unsupported_or_empty PASSED [ 91%]
+tests/test_utils.py::TestUrlParser::test_extract_filename_from_url_path PASSED [ 91%]
+tests/test_utils.py::TestUrlParser::test_extract_filename_strips_query PASSED [ 92%]
+tests/test_utils.py::TestUrlParser::test_extract_filename_percent_decoded PASSED [ 92%]
+tests/test_utils.py::TestUrlParser::test_extract_filename_from_content_disposition_quoted PASSED [ 92%]
+tests/test_utils.py::TestUrlParser::test_extract_filename_from_content_disposition_bare PASSED [ 92%]
+tests/test_utils.py::TestUrlParser::test_extract_filename_rfc5987 PASSED [ 93%]
+tests/test_utils.py::TestUrlParser::test_extract_filename_falls_back_to_default PASSED [ 93%]
+tests/test_utils.py::TestUrlParser::test_safe_filename_sanitizes PASSED  [ 93%]
+tests/test_utils.py::TestNetworkUtils::test_build_proxy_url_basic PASSED [ 93%]
+tests/test_utils.py::TestNetworkUtils::test_build_proxy_url_with_auth PASSED [ 94%]
+tests/test_utils.py::TestNetworkUtils::test_build_proxy_url_user_only PASSED [ 94%]
+tests/test_utils.py::TestNetworkUtils::test_build_proxy_url_quotes_special_chars PASSED [ 94%]
+tests/test_utils.py::TestNetworkUtils::test_build_proxy_url_empty_host PASSED [ 94%]
+tests/test_utils.py::TestNetworkUtils::test_build_proxy_url_no_port PASSED [ 95%]
+tests/test_utils.py::TestNetworkUtils::test_system_proxy_reads_env PASSED [ 95%]
+tests/test_utils.py::TestNetworkUtils::test_resolve_ip_invalid_host PASSED [ 95%]
+tests/test_utils.py::TestNetworkUtils::test_is_reachable_invalid_host PASSED [ 96%]
+tests/test_utils.py::TestLogger::test_setup_logging_creates_log_file PASSED [ 96%]
+tests/test_utils.py::TestLogger::test_get_logger_returns_named_logger PASSED [ 96%]
+tests/test_wreq_plugin.py::test_wreq_available_and_emulation_matching PASSED [ 96%]
+tests/test_wreq_plugin.py::test_register_wreq_handler_and_ytdlp_urlopen PASSED [ 97%]
+tests/test_wreq_plugin.py::test_wreq_async_helpers_and_probe PASSED      [ 97%]
+tests/test_wreq_plugin.py::test_download_engine_probe_falls_back_to_wreq_on_403 PASSED [ 97%]
+tests/test_wreq_plugin.py::test_build_ytdlp_cmd_uses_wreq_cli_and_impersonate PASSED [ 97%]
+tests/test_wreq_plugin.py::test_run_ytdlp_youtube_antibot_fallback PASSED [ 98%]
+tests/test_wreq_plugin.py::test_ytdlp_plugin_process_retries_youtube_antibot PASSED [ 98%]
+tests/test_wreq_plugin.py::test_wreq_profiles_identity_presets_and_header_filtering PASSED [ 98%]
+tests/test_wreq_plugin.py::test_wreq_ignores_env_proxy_when_proxy_none PASSED [ 98%]
+tests/test_wreq_plugin.py::test_wreq_probe_rfc2231_and_cf_mitigated_permanent_error PASSED [ 99%]
+tests/test_wreq_plugin.py::test_user_cookie_to_netscape_and_format_pair_selection PASSED [ 99%]
+tests/test_wreq_plugin.py::test_ytdlp_plugin_retries_without_cookies_when_format_unavailable PASSED [ 99%]
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\coverage\report_core.py:122: CoverageWarning: Couldn't parse 'D:\a\spider_manager\spider_manager\wreq\_proactor.py': No source for code: 'D:\a\spider_manager\spider_manager\wreq\_proactor.py'. (couldnt-parse); see https://coverage.readthedocs.io/en/7.18.0/messages.html#warning-couldnt-parse
+  coverage._warn(msg, slug="couldnt-parse")
+tests/test_wreq_plugin.py::test_run_ytdlp_split_reextracts_expired_and_merges PASSED [100%]
+
+================================== FAILURES ===================================
+___________________ test_zero_merge_direct_offset_download ____________________
+
+tmp_path = WindowsPath('C:/Users/runneradmin/AppData/Local/Temp/pytest-of-runneradmin/pytest-0/test_zero_merge_direct_offset_0')
+
+    def test_zero_merge_direct_offset_download(tmp_path):
+        payload = bytes(((i * 17 + 3) % 256) for i in range(3 * 1024 * 1024))
+    
+        class _RangeHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+    
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+    
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    start_s, end_s = rng[6:].split("-", 1)
+                    start = int(start_s)
+                    end = int(end_s) if end_s else len(payload) - 1
+                    chunk = payload[start : end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+    
+        srv = HTTPServer(("127.0.0.1", 0), _RangeHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            host, port = srv.server_address
+            url = f"http://{host}:{port}/zero_merge.bin"
+    
+            async def _run():
+                engine = DownloadEngine(segments=3)
+                task = DownloadTask(
+                    id="zm_task_1",
+                    url=url,
+                    filename="zero_merge.bin",
+                    save_path=str(tmp_path),
+                    total_size=len(payload),
+                    accepts_ranges=True,
+                    zero_merge=True,
+                )
+                with patch.object(engine, "_temp_dir_for", return_value=str(tmp_path)):
+                    await engine.start(task)
+                assert task.state == DownloadState.COMPLETED
+                assert (tmp_path / "zero_merge.bin").read_bytes() == payload
+                assert list(tmp_path.glob("*.part*")) == []
+                await engine.close()
+    
+>           asyncio.run(_run())
+
+tests\test_ghost_features.py:248: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\asyncio\base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    async def _run():
+        engine = DownloadEngine(segments=3)
+        task = DownloadTask(
+            id="zm_task_1",
+            url=url,
+            filename="zero_merge.bin",
+            save_path=str(tmp_path),
+            total_size=len(payload),
+            accepts_ranges=True,
+            zero_merge=True,
+        )
+        with patch.object(engine, "_temp_dir_for", return_value=str(tmp_path)):
+            await engine.start(task)
+>       assert task.state == DownloadState.COMPLETED
+E       AssertionError: assert 'error' == 'completed'
+E         
+E         - completed
+E         + error
+
+tests\test_ghost_features.py:243: AssertionError
+------------------------------ Captured log call ------------------------------
+ERROR    core.download_engine:download_engine.py:1559 [direct:zero-merge] zero_merge.bin failed: Size mismatch after zero-merge write: expected 3,145,728 B, got 3,145,984 B for zero_merge.bin
+============================== warnings summary ===============================
+tests/test_audit_remediation.py::TestSM04DeterministicShutdown::test_shutdown_stops_active_tasks_closes_session_and_reloads
+tests/test_engine.py::test_direct_download_non_range_server_single_part
+tests/test_engine.py::test_direct_download_server_ignores_range_runtime
+tests/test_ghost_features.py::test_zero_merge_direct_offset_download
+tests/test_ghost_features.py::test_live_hls_recording_and_stop
+  C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\aiohttp\connector.py:1002: DeprecationWarning: enable_cleanup_closed ignored because https://github.com/python/cpython/pull/118960 is fixed in Python version sys.version_info(major=3, minor=12, micro=10, releaselevel='final', serial=0)
+    super().__init__(
+
+tests/test_bittorrent_e2e.py: 10 warnings
+  D:\a\spider_manager\spider_manager\plugins\torrent_plugin.py:134: DeprecationWarning: files() is deprecated
+    files_storage = torrent_info.files()
+
+tests/test_bittorrent_e2e.py::TestRealTorrentMetadataAndProbe::test_metadata_from_local_file_uri_and_relative_path
+tests/test_bittorrent_e2e.py::TestRealTorrentMetadataAndProbe::test_metadata_from_local_file_uri_and_relative_path
+tests/test_bittorrent_e2e.py::TestRealTorrentMetadataAndProbe::test_metadata_from_local_file_uri_and_relative_path
+tests/test_bittorrent_e2e.py::TestRealTorrentMetadataAndProbe::test_engine_probe_http_torrent_url_returns_torrent_metadata
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_pause_resume_reuses_handle_and_priorities_skip_unselected
+tests/test_bittorrent_e2e.py::TestUIAndExtensionTorrentEntrypoints::test_add_download_dialog_detects_and_queues_real_torrent
+  D:\a\spider_manager\spider_manager\plugins\torrent_plugin.py:181: DeprecationWarning: trackers() is deprecated
+    for tr in torrent_info.trackers():
+
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_pause_resume_reuses_handle_and_priorities_skip_unselected
+  D:\a\spider_manager\spider_manager\plugins\torrent_plugin.py:628: DeprecationWarning: files() is deprecated
+    num_files = torrent_info.files().num_files()
+
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_pause_resume_reuses_handle_and_priorities_skip_unselected
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_runs_real_torrent_to_completion
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_real_p2p_loopback_transfer
+  D:\a\spider_manager\spider_manager\plugins\torrent_plugin.py:1205: DeprecationWarning: files() is deprecated
+    file_storage = ti.files()
+
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_pause_resume_reuses_handle_and_priorities_skip_unselected
+  D:\a\spider_manager\spider_manager\plugins\torrent_plugin.py:617: DeprecationWarning: files() is deprecated
+    num_files = torrent_info.files().num_files()
+
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_runs_real_torrent_to_completion
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_runs_real_torrent_to_completion
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_real_p2p_loopback_transfer
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_real_p2p_loopback_transfer
+  D:\a\spider_manager\spider_manager\plugins\torrent_plugin.py:976: DeprecationWarning: has_metadata() is deprecated
+    has_meta = handle.has_metadata()
+
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_runs_real_torrent_to_completion
+tests/test_bittorrent_e2e.py::TestRealTorrentExecutionLifecycle::test_download_engine_real_p2p_loopback_transfer
+  D:\a\spider_manager\spider_manager\plugins\torrent_plugin.py:991: DeprecationWarning: files() is deprecated
+    fs = ti.files()
+
+tests/test_download_engine_advanced.py::TestErrorHandling::test_connection_timeout
+  D:\a\spider_manager\spider_manager\core\download_engine.py:1197: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    async with session.head(url, headers=h, allow_redirects=True, proxy=proxy) as resp:
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_download_engine_advanced.py::TestErrorHandling::test_connection_timeout
+tests/test_download_engine_advanced.py::TestErrorHandling::test_server_error_500
+  D:\a\spider_manager\spider_manager\core\download_engine.py:1212: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    resp.raise_for_status()
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_download_engine_advanced.py::TestErrorHandling::test_connection_timeout
+tests/test_download_engine_advanced.py::TestErrorHandling::test_server_error_500
+  D:\a\spider_manager\spider_manager\core\download_engine.py:1244: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    raw_filename = extract_filename(final_url, dict(resp.headers))
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_ftp_plugin.py::TestFTPPlugin::test_list_directory_failure
+  D:\a\spider_manager\spider_manager\plugins\ftp_plugin.py:226: RuntimeWarning: coroutine 'AsyncMockMixin._execute_mock_call' was never awaited
+    async for path, info in client.list(parsed.path or "/"):
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=============================== tests coverage ================================
+______________ coverage: platform win32, python 3.12.10-final-0 _______________
+
+Name                                     Stmts   Miss  Cover
+------------------------------------------------------------
+asset_generator.py                         197    197     0%
+config\__init__.py                           0      0   100%
+config\constants.py                         51      0   100%
+config\settings.py                         336    136    60%
+core\__init__.py                             0      0   100%
+core\aria2_rpc.py                          415    117    72%
+core\download_engine.py                   2339   1063    55%
+core\history_manager.py                    245     29    88%
+core\mirror_accelerator.py                  53     11    79%
+core\protocol_handler.py                   288     55    81%
+core\queue_manager.py                      499    104    79%
+core\resume_handler.py                      24      5    79%
+core\scheduler.py                           22      0   100%
+core\search_engine.py                      173    173     0%
+core\speed_limiter.py                       35      1    97%
+core\system_installer.py                   612    174    72%
+core\tag_manager.py                        137     10    93%
+main.py                                    180    138    23%
+plugins\__init__.py                          0      0   100%
+plugins\browser_extension.py               463    246    47%
+plugins\ed2k_plugin.py                     326    136    58%
+plugins\ftp_plugin.py                      158     20    87%
+plugins\plugin_base.py                     381    129    66%
+plugins\torrent_plugin.py                  766    307    60%
+plugins\wreq_client.py                     717    207    71%
+plugins\wreq_ytdlp_cli.py                   10     10     0%
+plugins\yt_dlp_plugin.py                   935    409    56%
+resources\icons\icons.py                    87      1    99%
+scripts\deploy.py                          249    118    53%
+tests\__init__.py                            0      0   100%
+tests\test_audit_remediation.py            408      7    98%
+tests\test_bittorrent_e2e.py               280      2    99%
+tests\test_browser_extension.py            140      4    97%
+tests\test_download_engine.py              116     21    82%
+tests\test_download_engine_advanced.py     330      1    99%
+tests\test_engine.py                       114      4    96%
+tests\test_ftp_plugin.py                   241      0   100%
+tests\test_ghost_features.py               276     13    95%
+tests\test_history_manager.py              124      0   100%
+tests\test_plugins.py                      262      0   100%
+tests\test_protocol_handler.py             172      1    99%
+tests\test_queue.py                         34      0   100%
+tests\test_queue_advanced.py               431      0   100%
+tests\test_scheduler.py                     14      0   100%
+tests\test_speed_limiter.py                 18      0   100%
+tests\test_system_installer.py             188      0   100%
+tests\test_tag_manager.py                   93      0   100%
+tests\test_torrent_plugin.py               177     15    92%
+tests\test_ui.py                           191      3    98%
+tests\test_utils.py                        173      2    99%
+tests\test_wreq_plugin.py                  346     13    96%
+ui\__init__.py                               0      0   100%
+ui\dialogs\__init__.py                       0      0   100%
+ui\dialogs\about.py                        146    123    16%
+ui\dialogs\add_download.py                 650    368    43%
+ui\dialogs\batch_download.py               126     77    39%
+ui\dialogs\changelog_dialog.py             135    115    15%
+ui\dialogs\check_updates_dialog.py         112     91    19%
+ui\dialogs\documentation_dialog.py          42     31    26%
+ui\dialogs\download_file_info.py           387    360     7%
+ui\dialogs\download_progress.py            382    350     8%
+ui\dialogs\help_dialog.py                   79     67    15%
+ui\dialogs\history_dialog.py               324    324     0%
+ui\dialogs\installer_dialog.py             391     58    85%
+ui\dialogs\license_dialog.py                95     79    17%
+ui\dialogs\preferences.py                  483     96    80%
+ui\dialogs\properties_window.py            304    304     0%
+ui\dialogs\protocol_options_dialog.py      238    238     0%
+ui\dialogs\report_issue_dialog.py          130    113    13%
+ui\dialogs\scheduler_dialog.py              53      4    92%
+ui\dialogs\search_dialog.py                446    446     0%
+ui\dialogs\send_feedback_dialog.py         161    143    11%
+ui\dialogs\speed_limiter_dialog.py          41     34    17%
+ui\dialogs\tags_dialog.py                  291    291     0%
+ui\dialogs\tutorial_dialog.py               79     61    23%
+ui\download_bridge.py                        7      0   100%
+ui\downloads_window.py                      91     74    19%
+ui\main_window.py                         1308    747    43%
+ui\system_tray.py                           74      6    92%
+ui\themes\__init__.py                        0      0   100%
+ui\themes\dark_theme.py                      1      0   100%
+ui\themes\light_theme.py                     1      0   100%
+ui\themes\theme_manager.py                  13      0   100%
+ui\tray_icon.py                             35     35     0%
+ui\widgets\__init__.py                       0      0   100%
+ui\widgets\category_panel.py               197     49    75%
+ui\widgets\download_table.py               520    373    28%
+ui\widgets\frameless_dialog.py             198     94    53%
+ui\widgets\progress_delegate.py             70     61    13%
+ui\widgets\speed_graph.py                   79     50    37%
+ui\widgets\status_bar.py                    69      2    97%
+ui\widgets\toolbar.py                       53      0   100%
+utils\__init__.py                            0      0   100%
+utils\checksum.py                           24     24     0%
+utils\clipboard_monitor.py                  44      6    86%
+utils\file_categorizer.py                  236    150    36%
+utils\file_utils.py                         57      8    86%
+utils\icon_manager.py                       21      1    95%
+utils\logger.py                             50      9    82%
+utils\mime_detector.py                      45      0   100%
+utils\network_utils.py                      51      3    94%
+utils\persistence.py                       157     35    78%
+utils\sound_manager.py                      82     60    27%
+utils\url_parser.py                         49      5    90%
+------------------------------------------------------------
+TOTAL                                    22453   9447    58%
+Coverage XML written to file coverage.xml
+=========================== short test summary info ===========================
+FAILED tests/test_ghost_features.py::test_zero_merge_direct_offset_download - AssertionError: assert 'error' == 'completed'
+  
+  - completed
+  + error
+====== 1 failed, 373 passed, 1 skipped, 38 warnings in 64.76s (0:01:04) =======
+Error: Process completed with exit code 1.
