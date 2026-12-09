@@ -258,7 +258,7 @@ def test_readme_and_workflows_consistency() -> None:
     assert '#define MyAppVersion "1.3.3"' in iss_text
 
     sig_meta = json.loads((repo_root / "data" / "signatures.json").read_text(encoding="utf-8"))
-    assert sig_meta["version"] == "1.3.3"
+    assert sig_meta["version"] == "1.3.4"
 
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     for expected in (

@@ -6,7 +6,7 @@
 [![Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
 [![Downloads](https://img.shields.io/github/downloads/zikani/simple_antivirus/total?color=1FE3A8&label=Downloads)](https://github.com/zikani/simple_antivirus/releases)
 [![Release](https://img.shields.io/github/v/release/zikani/simple_antivirus?label=Release&color=1FE3A8)](https://github.com/zikani/simple_antivirus/releases/latest)
-[![Definitions DB](https://img.shields.io/badge/Definitions%20DB-v1.3.3-4C8DFF)](data/signatures.json)
+[![Definitions DB](https://img.shields.io/badge/Definitions%20DB-v1.3.4-4C8DFF)](data/signatures.json)
 [![Issues](https://img.shields.io/github/issues/zikani/simple_antivirus?color=FFB238&label=Issues)](https://github.com/zikani/simple_antivirus/issues)
 [![Forks](https://img.shields.io/github/forks/zikani/simple_antivirus?color=4C8DFF&label=Forks)](https://github.com/zikani/simple_antivirus/forks)
 [![Pull Requests](https://img.shields.io/github/issues-pr/zikani/simple_antivirus?color=9B7CFF&label=Pull%20Requests)](https://github.com/zikani/simple_antivirus/pulls)
@@ -15,14 +15,15 @@
 
 **Sentinel** is an open-source endpoint protection suite with a PyQt6 desktop application, a headless CLI, a local HTTP service, a pluggable Python scanning engine, Windows native service/minifilter integration, and a signed threat-intelligence update pipeline.
 
-> **Version note:** `sentinel/version.py` reports application version `1.3.3`, and the bundled `data/signatures.json` definition package is also version `1.3.3`. The latest *published GitHub release* may lag the source tree; the release badge above always shows the real published release version.
+> **Version note:** `sentinel/version.py` reports application version `1.3.3`, and the bundled `data/signatures.json` definition database is version `1.3.4` (`59,841` verified SHA-256 definitions, `515` YARA rules, `433` contextual indicators). The latest *published GitHub release* may lag the source tree; the release badge above always shows the real published release version.
 
 </div>
 
 ---
 
-## Highlights in v1.3.3
+## Highlights in v1.3.3 (Definitions DB v1.3.4)
 
+- **Expanded threat intelligence (`v1.3.4` DB)** — `59,841` verified SHA-256 definitions (over `3x` the `19,069` seed baseline across URLhaus, MalwareBazaar, SophosLabs IoCs, ESET malware-ioc, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu), `515` provenance-verified YARA rules, and `433` contextual behavioral indicators.
 - **10-module detection engine** — exact SHA-256, YARA, contextual indicators, heuristics, PE static analysis, similarity/fuzzy hashing, ELF static analysis, document analysis, script analysis, and optional ClamAV signature scanning.
 - **Broad archive & container coverage** — bounded inspection for ZIP, 7z, RAR, TAR/GZIP/XZ/BZ2, CAB, APK, OOXML/OLE2, CHM/MSI, DEB/RPM, legacy archive formats, OneNote, PyInstaller, and installer/SFX containers.
 - **Behavioral & real-time protection** — filesystem event monitoring, startup/watch-path reconciliation, USB mass-storage auto-scanning, BadUSB composite-device alerts, and persistent recovery queues.
@@ -179,12 +180,12 @@ The service binds to `127.0.0.1:8765` by default and exposes endpoints for healt
 
 ## Threat-Intel & Definitions
 
-The bundled baseline lives in `data/signatures.json` (`schema_version: "2.0"`, definition package `1.3.3`) and is imported into the authoritative SQLite `core_definitions.db` store. Runtime updates use signed manifests and packages; the engine keeps `definitions_lkg/` backups for recovery.
+The bundled baseline lives in `data/signatures.json` (`schema_version: "2.0"`, definition package `1.3.4` with `59,841` verified SHA-256 definitions, `515` YARA rules, and `433` contextual indicators) and is imported into the authoritative SQLite `core_definitions.db` store. Runtime updates use signed manifests and packages; the engine keeps `definitions_lkg/` backups for recovery.
 
 Important distinction:
 
 - **Application version** — `sentinel/version.py` (`1.3.3` in this source tree).
-- **Definition package version** — `data/signatures.json` / `core_definitions.db` metadata (`1.3.3` baseline).
+- **Definition package version** — `data/signatures.json` / `core_definitions.db` metadata (`1.3.4` baseline).
 - **GitHub release version** — the published tag shown by the Release badge (for example `v0.1.0` until a newer tag is published).
 
 ---

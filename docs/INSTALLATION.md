@@ -30,7 +30,7 @@ sha256sum -c SHA256SUMS.txt                 # Linux/macOS
 certutil -hashfile Sentinel-windows-x64.exe SHA256   # Windows
 ```
 
-> The source tree is version `1.3.3`; published binaries may be from an earlier tag until a newer GitHub release is published. Versioned installer names such as `SentinelAV-Setup-<version>-x64.exe` can also appear on the release page.
+> The source tree is application version `1.3.3` with bundled definitions DB `1.3.4` (`59,841` verified SHA-256 definitions, `515` YARA rules); published binaries may be from an earlier tag until a newer GitHub release is published. Versioned installer names such as `SentinelAV-Setup-<version>-x64.exe` can also appear on the release page.
 
 ---
 

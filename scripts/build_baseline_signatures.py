@@ -23,7 +23,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SIGNATURES_PATH = PROJECT_ROOT / "data" / "signatures.json"
-NEW_VERSION = "1.3.3"
+NEW_VERSION = "1.3.4"
 
 # ---------------------------------------------------------------------------
 # Curated YARA rules (raw strings; '\n' handled by json.dump)

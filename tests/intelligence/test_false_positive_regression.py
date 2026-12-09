@@ -83,7 +83,7 @@ def _make_benign_docx(path: Path) -> None:
 
 def test_all_shipped_yara_rules_have_verified_provenance_and_compile():
     sig_data = json.loads(Path("data/signatures.json").read_text(encoding="utf-8"))
-    assert sig_data["version"] == "1.3.3"
+    assert sig_data["version"] == "1.3.4"
     assert len(sig_data.get("verified_definitions", [])) >= 57207
     rules = sig_data["yara_rules"]
     assert len(rules) >= 483

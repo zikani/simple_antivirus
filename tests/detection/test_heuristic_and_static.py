@@ -120,4 +120,5 @@ def test_script_analyzer_ordinary_vs_obfuscated_cradle(tmp_path: Path):
         cache=ScanCache(tmp_path / "cache.db"),
     )
     assert engine.scan_file(clean_ps1).status == FileOutcome.CLEAN
-    assert engine.scan_file(obf_ps1).status == FileOutcome.SUSPICIOUS
+    assert engine.scan_file(obf_ps1, yara_enabled=False).status == FileOutcome.SUSPICIOUS
+    assert engine.scan_file(obf_ps1).status in (FileOutcome.SUSPICIOUS, FileOutcome.MALICIOUS)

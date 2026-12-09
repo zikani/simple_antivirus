@@ -155,9 +155,9 @@ def test_verify_only_update_and_protection_health(tmp_path: Path, capsys) -> Non
     ph = engine.get_protection_health()
     assert ph.state == ProtectionState.ACTIVE
     assert ph.detectors_ready >= 10
-    assert ph.definition_version == "1.3.3"
+    assert ph.definition_version == "1.3.4"
 
-    # Build a valid signed v1.3.4 manifest and verify via verify-only (must NOT mutate DB)
+    # Build a valid signed v1.3.5 manifest and verify via verify-only (must NOT mutate DB)
     priv = Ed25519PrivateKey.generate()
     pub = priv.public_key()
     pub_path = tmp_path / "verify.pub.pem"
@@ -169,7 +169,7 @@ def test_verify_only_update_and_protection_health(tmp_path: Path, capsys) -> Non
     )
     now = datetime.now(timezone.utc)
     manifest = DefinitionManifest(
-        version="1.3.4",
+        version="1.3.5",
         created_at=now.isoformat(),
         expires_at=(now + timedelta(days=30)).isoformat(),
         payload_sha256="",
@@ -179,19 +179,19 @@ def test_verify_only_update_and_protection_health(tmp_path: Path, capsys) -> Non
                 "category": "malware",
                 "family": "Test.VerifyOnly",
                 "source": "UnitTest",
-                "version": "1.3.4",
+                "version": "1.3.5",
             }
         ],
     )
     manifest.sign_ed25519(priv, key_id="unit-key")
-    manifest_path = tmp_path / "manifest_134.json"
+    manifest_path = tmp_path / "manifest_135.json"
     manifest_path.write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
 
     verify_summary = engine.verify_update_manifest(manifest_path, public_key=pub)
     assert verify_summary["valid"] is True
-    assert verify_summary["target_version"] == "1.3.4"
-    # Active store must still be 1.3.3
-    assert engine.definition_store.version == "1.3.3"
+    assert verify_summary["target_version"] == "1.3.5"
+    # Active store must still be 1.3.4
+    assert engine.definition_store.version == "1.3.4"
 
     engine.shutdown()
 
@@ -212,14 +212,14 @@ def test_verify_only_update_and_protection_health(tmp_path: Path, capsys) -> Non
     assert code == EXIT_CLEAN
     out = json.loads(capsys.readouterr().out)
     assert out["valid"] is True
-    assert out["target_version"] == "1.3.4"
+    assert out["target_version"] == "1.3.5"
 
     # Stale timestamp reports DEGRADED health
     bad_code = cli_main(["--definitions-db", str(db_path), "--json", "status"])
     assert bad_code == EXIT_CLEAN
     status_out = json.loads(capsys.readouterr().out)
     assert status_out["protection_health"]["state"] == "active"
-    assert status_out["definitions"]["version"] == "1.3.3"
+    assert status_out["definitions"]["version"] == "1.3.4"
     assert isinstance(status_out["update_history"], list)
 
     # Corrupted empty store reports FAILED

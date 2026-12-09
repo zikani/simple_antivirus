@@ -92,7 +92,7 @@ URLHAUS_MIRROR_URL = "https://raw.githubusercontent.com/romainmarcoux/malicious-
 URLHAUS_MIRROR_REF = "https://github.com/romainmarcoux/malicious-hash/blob/main/sources/urlhaus.abuse.ch.sha256.txt"
 BOTVRIJ_SHA256_URL = "https://www.botvrij.eu/data/ioclist.sha256"
 
-USER_AGENT = "sentinel-ioc-updater/1.3.3 (+https://github.com/)"
+USER_AGENT = "sentinel-ioc-updater/1.3.4 (+https://github.com/)"
 _SHA256_LEN = 64
 
 
