@@ -83,3 +83,28 @@ The validator checks magic/version/type/length/flags/status, bounded IDs, file i
 ## Audit limitations
 
 The detector, file identity and native validation paths have direct line evidence. Quarantine, updater, service and verdict modules received focused rather than exhaustive line-range review. This document is not a certification that Sentinel is malware-proof or that its Windows kernel driver/service is safe for production deployment.
+
+
+## Update — current-main commit review (9 Dec 2026)
+
+**New source/data commit reviewed:** `7514f3eaa2be587832d7a4fe9076a3ed6f6b0d28` — `chore: update signature database to v1.3.4 and documentation`. The engine source blobs central to SA-01 and the file-identity safeguards remain unchanged; the commit primarily changes the definition database, documentation, build/update scripts and tests.
+
+### New finding SA-03 — shipped definitions database does not match the v1.3.4 claims or its own regression test
+**Severity: High — release-integrity / detection-coverage gate**  
+**Locations:** `data/signatures.json` (current blob `90b3a4ff0fb76fe795c13215a2ef1e561bd25fa6`); `README.md:9,18,26,183`; `tests/intelligence/test_false_positive_regression.py:86–87`.
+
+The current checked-in JSON parses as version `1.3.3`, contains **19,069** `verified_definitions`, **515** YARA rules, and no `contextual_indicators` array. The updated README claims a v1.3.4 database with 59,841 verified hashes and 433 contextual indicators. The updated regression test requires `version == "1.3.4"` and at least 57,207 verified definitions. Therefore the current artifact cannot satisfy the test: the version assertion fails first, and the hash-count assertion would also fail if reached. The 515 YARA rules do meet the test's minimum of 483, but that does not make the database v1.3.4.
+
+**Impact:** Documentation and release claims overstate the threat-intelligence package actually shipped in the repository. CI should fail at the exact database-version assertion, and users may believe they have a larger definition baseline than the checked-in artifact provides. Do not treat the claimed 59,841 hashes / 433 indicators as verified until the artifact itself contains and validates them.
+
+**Required fix:** Regenerate and commit the intended v1.3.4 `data/signatures.json` artifact, or revert the README/docs/tests to the actual v1.3.3 counts. Add a single manifest/inventory validation step that checks the version, hash count, YARA count, contextual-indicator count, schema, duplicate entries, SHA-256 formatting and provenance fields against the actual JSON. Generate documentation counts from the parsed artifact rather than hard-coding them in multiple files.
+
+**Required tests:** Parse the committed JSON in CI and assert the exact intended version and minimum inventory counts; verify every SHA-256 is 64 lowercase hex characters, entries are unique, every definition has provenance/review metadata, all YARA rules compile and carry required provenance, and all contextual indicators pass schema validation. The current `test_all_shipped_yara_rules_have_verified_provenance_and_compile` should fail against the current file at line 86; no test execution is claimed here.
+
+### Commit-level disposition
+
+- The signature-data/documentation update does **not** fix SA-01 (unbounded detector admission / non-terminating timed-out threads) or SA-02 (shutdown without joining workers).
+- Preserve SA-G1 through SA-G4; the definition update is not evidence that file identity, traversal, quarantine integrity or native IPC validation changed.
+- Current `sentinel/engine/orchestrator.py` remains blob `b46ce9eb0248add9b91715dbaea455522c6a2769` (1,197 lines); current scanning worker pipeline is blob `876b901440d250c8785409ffe3ec2824e0787bf8` (253 lines). The worker pipeline still needs its own complete review.
+
+**Validation boundary:** The database was parsed and its inventory counted directly from the current GitHub file. No malware samples were executed and no test suite was run for this documentation update.
