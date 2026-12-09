@@ -108,3 +108,16 @@ The current checked-in JSON parses as version `1.3.3`, contains **19,069** `veri
 - Current `sentinel/engine/orchestrator.py` remains blob `b46ce9eb0248add9b91715dbaea455522c6a2769` (1,197 lines); current scanning worker pipeline is blob `876b901440d250c8785409ffe3ec2824e0787bf8` (253 lines). The worker pipeline still needs its own complete review.
 
 **Validation boundary:** The database was parsed and its inventory counted directly from the current GitHub file. No malware samples were executed and no test suite was run for this documentation update.
+
+
+## Update — pushed commit review (9 Dec 2026, second pass)
+
+**Commit reviewed:** `53835909136dd9dab8999058cf9e04e86a0889ab` — `refactor(ui): remove unused ScansPage import in tests`.
+
+### Commit disposition
+
+- The source change in `tests/conftest_ui.py` removes a local `ScansPage` import from the fixture. The fixture navigates through `main_window._navigate_to_page("scans")` and retrieves the registered page from `main_window.pages`; this is a reasonable reduction of an unused import and does not alter production scanning code.
+- `assets/manifest.json` only receives a generated timestamp update.
+- **Repository hygiene finding SA-04 — unrelated test-run transcript committed as a public asset (Low).** The commit adds `public/assets/aistudio/Paste_December_09__2026_-_12_01PM_9f0e465b`, a 682-line Windows pytest/coverage transcript whose contents identify the Spider Manager project, its runner paths and its test results. This is unrelated to Simple Antivirus runtime assets and should not be shipped from the public assets directory. Remove it and add an appropriate ignore/workflow rule for pasted logs and generated test output.
+
+**Validation boundary:** The commit contains no production engine, detector, quarantine, updater or service code changes. The committed transcript is not evidence of Simple Antivirus test results; it records a Spider Manager run and includes a failing Spider Manager test. No new Simple Antivirus test run is claimed here. SA-01 through SA-03 remain unresolved unless separately fixed in source/data.
