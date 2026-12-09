@@ -1,157 +1,85 @@
-# Simple Antivirus / Sentinel — Audit Fix Plan
+# Simple Antivirus / Sentinel — Deep Source Audit & Remediation
 
-**Audit baseline:** `main` at `238c51a1799a5e4e0cf9e90e5602cdc1ef943c5c` (8 Dec 2026)  
-**Document status:** Security-engineering remediation plan.  
-**Scope:** Detector execution isolation, verdict integrity, file identity, quarantine/recovery, definition updates and service boundaries.
+**Audit scope:** Detector execution/timeout handling, scan worker pipeline, file identity and traversal, verdict flow, quarantine/recovery, update trust boundary and service IPC.  
+**Audit posture:** Preserve conservative verdict semantics and existing identity/integrity safeguards. No malware samples were executed outside controlled tests.
 
-## Executive summary
+## Source evidence reviewed
 
-Sentinel's latest CI run 78 passed. The architecture includes meaningful security controls: structured verdicts, file identity checks, quarantine integrity, signed update metadata and service request validation.
+| File | Blob SHA | Lines | Reviewed areas |
+|---|---|---:|---|
+| `sentinel/engine/orchestrator.py` | `b46ce9eb0248add9b91715dbaea455522c6a2769` | 1197 | detector executor, registration, detector execution and timeout telemetry |
+| `sentinel/engine/scanning/workers.py` | current source fetched | >320 | bounded producer/consumer and async batch worker pipeline (partial review) |
+| `sentinel/engine/scanning/file_reader.py` | `be9bb5dbd6624cd413ebb3df1479f49fb168506c` | 259 | no-follow open, bounded read, pre/post file identity |
+| `sentinel/engine/scanning/traversal.py` | `445773b8aeb342dddd7882aaaf4188781621e026` | 229 | symlink handling, exclusions, directory identity and traversal |
+| `sentinel/engine/verdict.py` | current source fetched | — | verdict policy and evidence threshold (partial review) |
+| `sentinel/engine/response/quarantine.py` | `6abb8451637e4457203f5abecc82d24f8b75d4f1` | 1179 | vault security, transactional storage and atomic metadata helper (partial review) |
+| `sentinel/engine/response/recovery.py` | current source fetched | 117 | interrupted-state reconciliation |
+| `sentinel/engine/intelligence/updater.py` | current source fetched | — | signed update/manifest path (partial review) |
+| `sentinel/service/server.py`, `native/sentinel_service/src/protocol_validator.c` | current source fetched | — | HTTP service routes and native message validation (partial review) |
 
-The highest-priority finding is detector execution resource exhaustion. A timeout does not terminate a Python thread, and the inspected daemon executor uses a fixed worker count with an unbounded task queue. A sufficiently large number of hung detectors can occupy all workers while additional tasks accumulate.
+## Confirmed findings
 
-## Findings and remediation
+### SA-01 — Detector timeout does not terminate the detector thread; pending work queue is unbounded
+**Severity: High**  
+**Locations:** `sentinel/engine/orchestrator.py:34–98, 421–515`
 
-### SA-01 — Detector timeouts do not stop hung worker functions
+`_DaemonTimeoutExecutor` constructs a standard unbounded `queue.Queue` at line 34. `run()` enqueues every detector call with `put()` at lines 83–85, then waits for a timeout. When the wait expires, it raises TimeoutError but does not cancel or terminate the worker currently executing that function. The worker continues until the detector returns. `_run_detectors()` records a timeout and proceeds to later detectors at 471–502.
 
-**Severity:** High  
-**Primary file:** `sentinel/engine/orchestrator.py` — `_DaemonTimeoutExecutor`  
-**Evidence:** Detector work is submitted to a fixed set of daemon workers backed by an unbounded `queue.Queue`. A caller timeout does not terminate the running worker function.
+**Impact:** A detector that hangs permanently can occupy a worker indefinitely. Repeated timeouts can occupy all workers while additional calls continue accumulating in the unbounded queue. Later scans can suffer starvation and memory growth. A timeout is not a thread kill.
 
-**Risk:** Repeated permanently hung detector calls can consume every worker. New work continues to queue, allowing resource growth and scan starvation.
+**Required fix:** Bound queue capacity and use non-blocking admission control. Track timed-out detector identities and prevent unbounded resubmission while an earlier call is still running. For third-party/untrusted detectors, use process isolation with a killable worker boundary. Ensure skipped/timed-out detector work marks inspection incomplete and can never silently contribute to a clean verdict.
 
-**Fix**
-1. Replace the unbounded queue with a bounded queue and explicit admission control.
-2. Define a maximum pending detector workload.
-3. Add per-detector timeout/circuit-breaker state and avoid repeatedly scheduling a detector that is already stuck.
-4. Expose worker saturation and rejected-work metrics.
-5. For untrusted or potentially unstable detector implementations, use process isolation with enforceable termination.
-6. Ensure a timed-out or skipped detector makes the scan incomplete/unknown; never convert it into a clean verdict.
-7. Add a bounded shutdown procedure for workers and child processes.
+**Required tests:** Hang all detector workers, submit more scans, and assert queue/memory remains bounded, scan result reports incomplete inspection, and service remains responsive. Verify detector recovery after timeout and process termination policy.
 
-**Acceptance tests**
-- Submit more permanently blocked tasks than worker capacity.
-- Assert pending queue size remains bounded.
-- Assert new work is rejected or deferred with an explicit incomplete result.
-- Verify no timeout path returns a clean verdict.
-- Verify healthy detectors continue after a faulty detector is quarantined/disabled.
-- Verify shutdown does not hang indefinitely.
+### SA-02 — Executor shutdown cannot guarantee worker termination
+**Severity: Medium**  
+**Location:** `sentinel/engine/orchestrator.py:100–107`
 
-### SA-02 — Preserve conservative verdict semantics
+Shutdown sets `_closed`, enqueues one sentinel per worker, then clears the worker list. It does not join workers. A worker blocked forever inside a detector will never consume its sentinel. Daemon status prevents that thread from holding process exit open, but does not reclaim its resources during the process lifetime.
 
-**Severity:** High (regression guard)  
-**Primary files:** `sentinel/engine/verdict.py`, `sentinel/engine/orchestrator.py`  
-**Evidence:** The inspected verdict model distinguishes evidence strengths, deduplicates correlated evidence and restricts automatic quarantine to malicious verdicts. The orchestrator tracks detector errors and incomplete inspection.
+**Impact:** Repeated engine creation/shutdown or reload cycles can leave stuck daemon workers alive until process exit.
 
-**Fix**
-1. Treat unreadable files, detector timeouts, parser failures and cancelled scans as incomplete/unknown.
-2. Do not cache incomplete results as clean.
-3. Keep weak heuristic evidence from independently authorising destructive response.
-4. Require strong, explainable evidence for automatic quarantine.
-5. Record the detector identity, version and evidence provenance for every verdict.
+**Required fix:** Pair process-isolated detector execution with explicit worker lifecycle and bounded join. If threads remain supported, report stuck worker count and prevent unbounded executor recreation.
 
-**Acceptance tests**
-- Detector timeout plus no positive evidence is not clean.
-- Weak evidence alone does not auto-quarantine.
-- Correlated duplicate evidence does not inflate confidence.
-- Cancelled and partially scanned directories remain incomplete.
-- Cache cannot turn a prior incomplete result into clean.
+**Required tests:** Shut down with a blocked detector; assert bounded shutdown behaviour, accurate stuck-worker telemetry and no unbounded accumulation after repeated cycles.
 
-### SA-03 — Maintain file identity protections through the full scan lifecycle
+## Verified safeguards to preserve
 
-**Severity:** High  
-**Primary files:** `sentinel/engine/scanning/file_reader.py`, `sentinel/engine/scanning/traversal.py`, file identity helpers  
-**Evidence:** The inspected reader/traversal code uses file descriptors, no-follow protections where available, pre/post identity checks and directory identity tracking.
+### SA-G1 — File scanning opens the file once and validates identity
+**Locations:** `sentinel/engine/scanning/file_reader.py:37–56, 156–180`
 
-**Fix**
-1. Preserve descriptor-based reads and identity checks during refactors.
-2. Revalidate identity immediately before response actions such as quarantine.
-3. Ensure quarantine operates on the object that was scanned, not merely the same pathname.
-4. Handle platform-specific reparse points, hard links and file replacement explicitly.
-5. Log identity mismatch as a scan/response failure, not a clean result.
+The reader opens with `O_NOFOLLOW` where supported, verifies a regular file, hashes through the open descriptor and compares pre/post device, inode, size and mtime identity. Content is withheld if identity verification fails (165–176). Preserve this single-snapshot model; add Windows reparse-point and race tests.
 
-**Acceptance tests**
-- Replace a file between discovery, scanning and quarantine.
-- Swap symlink/reparse-point targets.
-- Modify file size or identity while scanning.
-- Verify response never quarantines an unrelated replacement file.
+### SA-G2 — Traversal explicitly skips symlinks and tracks directory identity
+**Locations:** `sentinel/engine/scanning/traversal.py:47–69, 161–209`
 
-### SA-04 — Quarantine and recovery require end-to-end fault injection
+Traversal uses scandir, does not follow symlinks, tracks directory device/inode pairs to avoid loops, and emits explicit skipped/inaccessible outcomes. Preserve explicit completeness accounting.
 
-**Severity:** High  
-**Primary files:** `sentinel/engine/response/quarantine.py`, recovery modules and integrity tests  
-**Evidence:** The inspected implementation includes encrypted payloads, metadata integrity checks and recovery validation. These controls need end-to-end failure testing across interruption boundaries.
+### SA-G3 — Quarantine vault has meaningful integrity/security controls
+**Locations:** `sentinel/engine/response/quarantine.py:551–590` and atomic metadata helper around 539–548.
 
-**Fix**
-1. Test every stage: source capture, encryption, metadata write, atomic commit, source removal, restore and cleanup.
-2. Ensure the original file is not removed until the quarantined payload and metadata are durably committed.
-3. Use atomic file replacement and restrictive permissions where supported.
-4. Prevent path traversal and destination overwrite during restore.
-5. Verify integrity before restoring any bytes.
-6. Preserve recoverable state if a crash occurs between commit stages.
+The service rejects symlinked vault/index paths, applies restrictive permissions, uses encryption/HMAC key material and verifies vault security during initialization. The metadata helper writes a temporary file then replaces the target. These are valuable controls; do not simplify them into plain file moves.
 
-**Acceptance tests**
-- Inject process termination/failure at every transition.
-- Tamper with payload and metadata.
-- Restore to an existing destination and verify safe refusal/explicit overwrite policy.
-- Test permission failures and disk-full conditions.
-- Confirm failed quarantine never reports success or silently deletes the original.
+### SA-G4 — Native IPC validator enforces fixed-size and field constraints
+**Location:** `native/sentinel_service/src/protocol_validator.c:1–`
 
-### SA-05 — Signed definition updates need adversarial validation
+The validator checks magic/version/type/length/flags/status, bounded IDs, file identity flags, policy version/deadline/cache limits and fixed payload sizes. Preserve these checks and extend fuzzing for malformed UTF-16, boundary lengths and integer overflow.
 
-**Severity:** High  
-**Primary files:** `sentinel/engine/intelligence/updater.py`, update validator and manifest code  
-**Evidence:** The inspected update path includes signed metadata, hash verification and anti-rollback controls.
+## Further review requirements
 
-**Fix**
-1. Keep signature verification before installation.
-2. Bind each artifact hash, version, platform and channel to the signed manifest.
-3. Reject expired, malformed, unsupported or rollback manifests.
-4. Stage updates separately and atomically activate only after validation.
-5. Preserve the previous known-good definitions if activation fails.
-6. Enforce download size and timeout limits.
+- Exercise every quarantine state transition with crash injection: before payload commit, after payload commit, during DB update, during restore copy and after destination verification. Recovery code must never mark unverified bytes as restored.
+- Review all verdict branches against incomplete scan, timeout, archive extraction failure, cancellation and detector error. Incomplete inspection must remain distinct from clean.
+- Service endpoints should enforce request-body size limits, authentication on every non-health route, strict schema validation and bounded job submission. The native protocol's message limits do not automatically protect the Python HTTP surface.
+- Signed definition updates should be tested for key rotation, rollback, malformed manifests, duplicate names, path traversal, archive bombs and interrupted activation.
 
-**Acceptance tests**
-- Invalid signature, altered artifact, rollback version and wrong-platform package are rejected.
-- Interrupted download does not replace active definitions.
-- Failed activation restores previous known-good definitions.
-- Redirect and TLS policy are tested.
+## Priority
 
-### SA-06 — Native service and IPC boundaries require protocol fuzzing
+1. P0: SA-01 bounded detector admission and killable isolation.
+2. P1: SA-02 worker lifecycle/telemetry.
+3. P1: end-to-end quarantine/recovery failure injection.
+4. P1: incomplete-scan verdict matrix.
+5. P2: service/native IPC fuzzing and updater adversarial tests.
 
-**Severity:** Medium  
-**Primary files:** `sentinel/service/server.py`, `sentinel/service/job_manager.py`, `native/sentinel_service/src/protocol_validator.c`, `native/sentinel_service/src/service_core.c`
+## Audit limitations
 
-**Fix**
-1. Validate message length, type, schema and allowed operation before dispatch.
-2. Enforce authentication/authorisation at the service boundary.
-3. Bound request queues, concurrent jobs and per-client resource use.
-4. Reject duplicate, malformed and out-of-order protocol messages safely.
-5. Avoid trusting client-supplied filesystem paths or privileged operation parameters.
-
-**Acceptance tests**
-- Fuzz malformed lengths, truncated messages, invalid enum values and oversized payloads.
-- Test unauthorised requests and replayed requests.
-- Assert service remains responsive after invalid input.
-- Run native sanitizers where supported.
-
-## Implementation order
-
-1. **P0:** SA-01 bounded detector execution and isolation.
-2. **P1:** SA-02 conservative verdict regression suite.
-3. **P1:** SA-04 quarantine/recovery fault injection.
-4. **P1:** SA-05 update integrity and rollback tests.
-5. **P2:** SA-03 file identity regression tests.
-6. **P2:** SA-06 IPC fuzzing and resource limits.
-
-## Security release gate
-
-- [ ] Hung detectors cannot exhaust unbounded resources.
-- [ ] Incomplete scans never become clean.
-- [ ] File identity is revalidated before destructive response.
-- [ ] Quarantine is crash-safe and recovery verifies integrity.
-- [ ] Definition updates require valid signed metadata.
-- [ ] Service IPC rejects malformed and unauthorised operations.
-- [ ] Native driver/service claims match what is actually built, signed and runtime-tested.
-
-**Audit limitation:** CI passing does not prove antivirus effectiveness or driver readiness. This plan is based on source inspection and existing tests; no malware corpus, kernel driver or hostile production environment was exercised during this audit.
+The detector, file identity and native validation paths have direct line evidence. Quarantine, updater, service and verdict modules received focused rather than exhaustive line-range review. This document is not a certification that Sentinel is malware-proof or that its Windows kernel driver/service is safe for production deployment.
