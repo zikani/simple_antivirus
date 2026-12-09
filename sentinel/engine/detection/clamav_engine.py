@@ -10,7 +10,6 @@ from typing import Any, Optional
 
 from sentinel.engine.detection.base import BaseDetector, FileContext
 from sentinel.engine.intelligence.clamav_importer import (
-    ClamAVLogicalSignature,
     ClamAVSignatureImporter,
     ClamAVSignatureSet,
     parse_clamav_ldb_lines,

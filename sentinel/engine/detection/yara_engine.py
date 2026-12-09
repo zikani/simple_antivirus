@@ -8,16 +8,16 @@ import time
 from collections import OrderedDict
 from typing import Any, Optional
 
+from sentinel.engine.detection.base import BaseDetector, FileContext
+from sentinel.engine.intelligence.definitions import DefinitionStore, YaraRuleDefinition
+from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
+
 try:
     import yara
     YARA_AVAILABLE = True
 except ImportError:  # pragma: no cover
     yara = None
     YARA_AVAILABLE = False
-
-from sentinel.engine.detection.base import BaseDetector, FileContext
-from sentinel.engine.intelligence.definitions import DefinitionStore, YaraRuleDefinition
-from sentinel.engine.models import DetectionEvidence, DetectorCapability, EvidenceStrength
 
 _DEFAULT_EXTERNALS = {
     "filepath": "",

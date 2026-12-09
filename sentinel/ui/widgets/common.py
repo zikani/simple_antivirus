@@ -1,6 +1,5 @@
 """Shared UI helper widgets with modern glass-card styling and high-contrast typography."""
 
-from pathlib import Path
 import sys
 
 from PyQt6.QtCore import QRectF, Qt
@@ -20,7 +19,6 @@ from sentinel.core.constants import (
     MINT,
     MINT_DIM,
     TEXT,
-    TEXT_DIM,
     TEXT_FAINT,
 )
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch

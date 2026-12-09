@@ -6,8 +6,7 @@ from pathlib import Path
 
 from scripts.benchmark_engine import run_benchmark
 from sentinel.engine.api import SentinelEngine
-from sentinel.engine.intelligence.definitions import YaraRuleDefinition
-from sentinel.engine.models import FileOutcome, InspectionCompleteness, ScanProfile
+from sentinel.engine.models import FileOutcome, ScanProfile
 from sentinel.engine.scanning.cache import ScanCache
 
 

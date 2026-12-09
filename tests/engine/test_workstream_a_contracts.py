@@ -14,7 +14,6 @@ from sentinel.engine.models import (
     DetectionEvidence,
     DetectorCapability,
     DetectorHealthState,
-    EvidenceStrength,
     FileOutcome,
     InspectionCompleteness,
     ScanRequest,

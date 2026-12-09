@@ -639,6 +639,41 @@ def parse_extra_hashes_file(path: Path, *, version: str) -> tuple[list[dict[str,
 # ---------------------------------------------------------------------------
 
 
+def _compact_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Strip default-valued keys so large verified_definitions lists serialize compactly."""
+    sha = str(entry["sha256"]).strip().lower()
+    cat = str(entry.get("category", "malware") or "malware").strip()
+    fam = str(entry.get("family", cat) or cat).strip()
+    src = str(entry.get("source", "")).strip()
+    ident = str(entry.get("identifier", sha[:16]) or sha[:16]).strip()
+    ver = str(entry.get("version", "1.0.0") or "1.0.0").strip()
+    review = str(entry.get("review_status", "verified") or "verified").strip().lower()
+    conf = str(entry.get("confidence", "high") or "high").strip().lower()
+    default_tier = "test_only" if cat == "test_artifact" else "upstream_feed"
+    tier = str(entry.get("validation_tier", default_tier) or default_tier).strip().lower()
+
+    compact: dict[str, Any] = {"sha256": sha, "source": src, "version": ver}
+    if cat != "malware":
+        compact["category"] = cat
+    if fam != cat:
+        compact["family"] = fam
+    if ident != sha[:16]:
+        compact["identifier"] = ident
+    if review != "verified":
+        compact["review_status"] = review
+    if conf != "high":
+        compact["confidence"] = conf
+    if tier != default_tier:
+        compact["validation_tier"] = tier
+    if entry.get("expires_at"):
+        compact["expires_at"] = entry["expires_at"]
+    if entry.get("superseded_by"):
+        compact["superseded_by"] = entry["superseded_by"]
+    if entry.get("revoked"):
+        compact["revoked"] = True
+    return compact
+
+
 def _validated_unique(
     candidates: list[dict[str, Any]],
     existing_shas: set[str],
@@ -711,7 +746,7 @@ def _generate_keypair(key_dir: Path) -> None:
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
         )
     )
-    print(f"Generated Ed25519 signing keypair:")
+    print("Generated Ed25519 signing keypair:")
     print(f"  private: {priv_path}  (keep secret, never ship)")
     print(f"  public:  {pub_path}   (ship with Sentinel / set as definition_public_key_path)")
 
@@ -854,7 +889,12 @@ def main() -> int:
         print("No new IOC hashes fetched; leaving signatures.json unchanged.")
         return 0
 
-    data.setdefault("verified_definitions", []).extend(kept)
+    merged = [
+        _compact_definition_entry(e)
+        for e in (list(data.get("verified_definitions", [])) + kept)
+        if isinstance(e, dict) and e.get("sha256") and e.get("source")
+    ]
+    data["verified_definitions"] = merged
     data["version"] = new_version
     data["description"] = (
         f"Sentinel verified local definition baseline "
@@ -863,7 +903,7 @@ def main() -> int:
         f"and expanded contextual indicators)."
     )
     SIGNATURES_PATH.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(data, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8"
     )
     print(f"Wrote {SIGNATURES_PATH} -> v{new_version} "
           f"({len(data['verified_definitions'])} total verified definitions)")

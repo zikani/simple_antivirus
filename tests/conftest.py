@@ -23,8 +23,10 @@ sys.path.insert(0, str(project_root))
 def isolated_sentinel_appdata() -> Generator[Path, None, None]:
     """Isolate Sentinel app_data_dir during tests so real user data isn't modified."""
     prev_appdata = os.environ.get("APPDATA")
+    prev_xdg = os.environ.get("XDG_CONFIG_HOME")
     tmp_dir = Path(tempfile.mkdtemp(prefix="sentinel_pytest_appdata_"))
     os.environ["APPDATA"] = str(tmp_dir)
+    os.environ["XDG_CONFIG_HOME"] = str(tmp_dir / "xdg_config")
     try:
         yield tmp_dir
     finally:
@@ -37,6 +39,10 @@ def isolated_sentinel_appdata() -> Generator[Path, None, None]:
             os.environ.pop("APPDATA", None)
         else:
             os.environ["APPDATA"] = prev_appdata
+        if prev_xdg is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = prev_xdg
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 

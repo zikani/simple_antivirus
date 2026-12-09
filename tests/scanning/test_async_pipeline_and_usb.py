@@ -16,7 +16,7 @@ from sentinel.engine.config import EICAR_STRING
 from sentinel.engine.detection.base import FileContext
 from sentinel.engine.detection.elf_analyzer import ELFStaticAnalyzer
 from sentinel.engine.detection.static_analyzer import PEStaticAnalyzer
-from sentinel.engine.models import CancellationToken, FileOutcome, ScanProfile, ScanRequest
+from sentinel.engine.models import CancellationToken, FileOutcome, ScanProfile
 from sentinel.engine.orchestrator import _detector_applies
 from sentinel.engine.scanning.file_reader import MMAP_THRESHOLD, read_snapshot_for_scan
 from sentinel.engine.scanning.usb_monitor import (

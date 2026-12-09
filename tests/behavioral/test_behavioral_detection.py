@@ -10,7 +10,6 @@ from sentinel.engine.behavioral import (
     BehaviorCategory,
     BehaviorSeverity,
     FileActivityEvent,
-    FilePersistenceEvent,
     NetworkEvent,
     ProcessEvent,
     RegistryModificationEvent,

@@ -1,6 +1,7 @@
 """Tests for scans page UI."""
 
 import pytest
+from PyQt6.QtWidgets import QProgressBar, QPushButton, QTableWidget
 
 from sentinel.core.models import ScanType
 

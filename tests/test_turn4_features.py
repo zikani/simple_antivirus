@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
-from pathlib import Path
 
 from PyQt6.QtCore import QAbstractAnimation, QPoint, QSize, Qt
 from PyQt6.QtTest import QTest
@@ -113,7 +112,11 @@ def test_modern_ui_buttons_cards_and_sidebar(main_window, status_page):
     assert main_window.nav_buttons["status"].isChecked() is True
 
 
-def test_general_and_advanced_settings_ui_and_persistence(settings_page, tmp_path):
+def test_general_and_advanced_settings_ui_and_persistence(settings_page, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "sentinel.ui.pages.settings_page.set_startup_enabled",
+        lambda _enabled: (True, "ok"),
+    )
     s = settings_page.main_window.settings
     assert isinstance(s, SettingsStore)
 
@@ -126,6 +129,7 @@ def test_general_and_advanced_settings_ui_and_persistence(settings_page, tmp_pat
         "notifications",
     ):
         assert key in settings_page.toggles
+    assert "start_on_startup" not in settings_page.toggles
 
     # Advanced toggles & widgets present & wired
     for key in ("scan_large_files", "yara_enabled", "behavioral_enabled", "scan_cache_enabled", "local_diagnostics"):
@@ -333,5 +337,179 @@ def test_settings_page_definition_update_and_lkg_restore(settings_page, tmp_path
         settings_page.def_status_lbl.text()
     )
     assert settings_page.sig_db.version != "2.5.0"
+
+
+def test_desktop_notification_click_opens_quarantine_page(main_window, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
+    from sentinel.core.models import ThreatItem, ThreatType
+
+    shown_messages: list[tuple[str, str, int]] = []
+    monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    monkeypatch.setattr(main_window.tray_icon, "isVisible", lambda: True)
+    monkeypatch.setattr(
+        main_window.tray_icon,
+        "showMessage",
+        lambda title, msg, _icon=QSystemTrayIcon.MessageIcon.Warning, msecs=5000: shown_messages.append(
+            (title, msg, msecs)
+        ),
+    )
+
+    # Start hidden in tray on another page
+    main_window._navigate_to("settings")
+    main_window._hide_window()
+    assert main_window.isVisible() is False
+
+    threat = ThreatItem(
+        path=str(tmp_path / "payload.exe"),
+        threat_type=ThreatType.KNOWN,
+        reason="Test signature match",
+        severity="high",
+        action="quarantined",
+    )
+    main_window._on_realtime_threat(threat)
+
+    assert len(shown_messages) == 1
+    assert "payload.exe" in shown_messages[0][1]
+
+    # Clicking the desktop notification restores the window directly to Quarantine
+    main_window.tray_icon.messageClicked.emit()
+    QApplication.processEvents()
+
+    assert main_window.isVisible() is True
+    assert not main_window.isMinimized()
+    assert main_window.stack.currentWidget() is main_window.pages["quarantine"]
+    assert main_window.nav_buttons["quarantine"].isChecked() is True
+
+
+def test_start_on_startup_always_registers_and_launches_to_tray(main_window, settings_page, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QApplication
+    from sentinel.app import apply_launch_window_mode, parse_launch_args
+    from sentinel.core import startup
+
+    # 1) Linux XDG autostart writes --tray
+    linux_dir = tmp_path / "autostart"
+    ok, msg = startup.set_startup_enabled(
+        True,
+        platform_name="linux",
+        autostart_dir=linux_dir,
+        executable="/usr/bin/python3",
+        frozen=False,
+        root_dir=tmp_path,
+    )
+    assert ok is True, msg
+    desktop_file = linux_dir / startup.LINUX_AUTOSTART_FILENAME
+    assert desktop_file.is_file()
+    desktop_text = desktop_file.read_text(encoding="utf-8")
+    assert "--tray" in desktop_text
+    assert "Terminal=false" in desktop_text
+    assert startup.is_startup_enabled(platform_name="linux", autostart_dir=linux_dir) is True
+    startup.set_startup_enabled(False, platform_name="linux", autostart_dir=linux_dir)
+    assert startup.is_startup_enabled(platform_name="linux", autostart_dir=linux_dir) is False
+
+    # 2) Windows Run registry entry includes --tray
+    fake_store: dict[tuple[str, str], str] = {}
+
+    class _FakeWinReg:
+        HKEY_CURRENT_USER = "HKCU"
+        KEY_READ = 1
+        KEY_SET_VALUE = 2
+        REG_SZ = 1
+
+        @staticmethod
+        def CreateKeyEx(_root, subkey, _res, _access):
+            return subkey
+
+        @staticmethod
+        def OpenKey(_root, subkey, _res, _access):
+            return subkey
+
+        @staticmethod
+        def SetValueEx(subkey, name, _res, _typ, val):
+            fake_store[(subkey, name)] = val
+
+        @staticmethod
+        def QueryValueEx(subkey, name):
+            if (subkey, name) not in fake_store:
+                raise FileNotFoundError(name)
+            return fake_store[(subkey, name)], 1
+
+        @staticmethod
+        def DeleteValue(subkey, name):
+            if (subkey, name) not in fake_store:
+                raise FileNotFoundError(name)
+            del fake_store[(subkey, name)]
+
+        @staticmethod
+        def CloseKey(_key):
+            pass
+
+    ok_w, _ = startup.set_startup_enabled(
+        True,
+        platform_name="win32",
+        winreg_module=_FakeWinReg,
+        frozen=True,
+        executable="C:/Program Files/Sentinel/Sentinel.exe",
+    )
+    assert ok_w is True
+    reg_cmd = fake_store[(startup.WINDOWS_RUN_SUBKEY, startup.WINDOWS_RUN_VALUE_NAME)]
+    assert reg_cmd.endswith(" --tray")
+    assert startup.is_startup_enabled(platform_name="win32", winreg_module=_FakeWinReg) is True
+    startup.set_startup_enabled(False, platform_name="win32", winreg_module=_FakeWinReg)
+    assert startup.is_startup_enabled(platform_name="win32", winreg_module=_FakeWinReg) is False
+
+    # 3) Single start_minimized UI toggle wires start_minimized -> set_startup_enabled(--tray)
+    recorded: list[bool] = []
+    monkeypatch.setattr(
+        "sentinel.ui.pages.settings_page.set_startup_enabled",
+        lambda enabled: recorded.append(bool(enabled)) or (True, "ok"),
+    )
+    if settings_page.toggles["start_minimized"].isChecked():
+        settings_page.toggles["start_minimized"].setChecked(False)
+        recorded.clear()
+    settings_page.toggles["start_minimized"].setChecked(True)
+    assert main_window.settings.start_minimized is True
+    assert recorded == [True]
+    settings_page.toggles["start_minimized"].setChecked(False)
+    assert main_window.settings.start_minimized is False
+    assert recorded == [True, False]
+
+    # 4) Launch args (--tray / --startup) & delayed systray availability keep window silently in tray
+    assert parse_launch_args(["--tray"]).tray is True
+    assert parse_launch_args(["--startup"]).tray is True
+    assert parse_launch_args(["--minimized"]).tray is True
+    assert parse_launch_args([]).tray is False
+
+    app = QApplication.instance()
+    prev_quit_last = app.quitOnLastWindowClosed() if app is not None else True
+    try:
+        # Even if system tray isn't ready at t=0 of OS login, window must NOT flash open
+        mode_delayed = apply_launch_window_mode(
+            main_window,
+            start_in_tray=True,
+            tray_available=False,
+            tray_visible=False,
+        )
+        assert mode_delayed == "tray"
+        assert main_window.isVisible() is False
+        assert main_window.show_action.text() == "Show Sentinel"
+        assert main_window._tray_retry_timer is not None
+        assert main_window._tray_retry_timer.isActive() is True
+
+        # Clean up delayed timer and verify ready-tray path
+        main_window._tray_retry_timer.stop()
+        mode = apply_launch_window_mode(
+            main_window,
+            start_in_tray=True,
+            tray_available=True,
+            tray_visible=True,
+        )
+        assert mode == "tray"
+        assert main_window.isVisible() is False
+        if app is not None:
+            assert app.quitOnLastWindowClosed() is False
+    finally:
+        if app is not None:
+            app.setQuitOnLastWindowClosed(prev_quit_last)
+
 
 

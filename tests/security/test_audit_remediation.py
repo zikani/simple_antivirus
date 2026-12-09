@@ -5,10 +5,6 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
-import os
-import sqlite3
-import subprocess
-import tempfile
 import threading
 import time
 import zipfile
@@ -33,23 +29,19 @@ from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.manifest import DefinitionManifest
 from sentinel.engine.intelligence.updater import DefinitionUpdater
 from sentinel.engine.models import (
-    CancellationToken,
     DetectionEvidence,
     EvidenceStrength,
     FileOutcome,
-    InspectionCompleteness,
     ProtectionState,
     ScanRequest,
     Verdict,
 )
 from sentinel.engine.orchestrator import (
     DetectorQueueFullError,
-    ScanOrchestrator,
     _DaemonTimeoutExecutor,
     get_global_stuck_worker_count,
 )
 from sentinel.engine.response.quarantine import (
-    QuarantineIntegrityError,
     QuarantineState,
     RecoverableQuarantineService,
 )

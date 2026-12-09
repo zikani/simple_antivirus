@@ -238,3 +238,7 @@ class QuarantinePage(QWidget):
                 QMessageBox.information(self, "Success", "File deleted permanently.")
             else:
                 QMessageBox.warning(self, "Error", "Failed to delete the file.")
+
+    def refresh_data(self):
+        """Refresh quarantine list and counters when navigating to this page."""
+        self._refresh_quarantine()

@@ -14,15 +14,11 @@ from sentinel.engine.config import EICAR_STRING
 from sentinel.engine.integrations.windows_events import (
     ProcessObProtectionGuard,
     WindowsDefenderParityManager,
-    WindowsPolicyEngine,
 )
 from sentinel.engine.integrations.windows_service import (
-    AMSIScanBridge,
     AmsiResultCode,
     ELAMBootStatusVerifier,
-    WFPNetworkMonitorBridge,
 )
-from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.response.tamper import (
     SentinelRuntimeIntegrityManifest,
     ServiceWatchdogMonitor,

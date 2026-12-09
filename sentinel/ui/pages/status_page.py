@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 
 from PyQt6.QtCore import Qt, QSize, pyqtSignal
@@ -366,7 +365,7 @@ class StatusPage(QWidget):
             "behavior_shield": "behavior_shield",
         }
         defs = list(self.main_window.modules.get_module_definitions())
-        for idx, (key, name, desc, default, premium) in enumerate(defs):
+        for idx, (key, name, desc, _default, _premium) in enumerate(defs):
             checked = self.main_window.modules.get_module_state(key)
             icon_name = icon_mapping.get(key, "shield_check")
             card = ModuleCard(
@@ -832,3 +831,9 @@ class StatusPage(QWidget):
         quarantine_page = self.main_window.pages.get("quarantine")
         if quarantine_page and hasattr(quarantine_page, "_refresh_quarantine"):
             quarantine_page._refresh_quarantine()
+        if report.threats_found > 0 and hasattr(self.main_window, "notify_desktop"):
+            self.main_window.notify_desktop(
+                "Sentinel Threat Detected",
+                f"{report.threats_found} threat(s) found during scan. Click to open Quarantine.",
+                target_page="quarantine",
+            )

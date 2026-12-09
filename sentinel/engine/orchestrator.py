@@ -39,7 +39,7 @@ from sentinel.engine.scanning.cache import ScanCache
 from sentinel.engine.scanning.file_identity import identify_file_type
 from sentinel.engine.scanning.file_reader import FileSnapshot, read_snapshot_for_scan
 from sentinel.engine.scanning.traversal import DiscoveredItem, iter_scan_targets
-from sentinel.engine.scanning.workers import run_async_batch_pipeline, run_bounded_pipeline
+from sentinel.engine.scanning.workers import run_async_batch_pipeline
 from sentinel.engine.verdict import VerdictPolicy
 
 logger = logging.getLogger("sentinel.engine")

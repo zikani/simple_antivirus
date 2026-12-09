@@ -25,7 +25,6 @@ from sentinel.engine.models import (
     DetectionEvidence,
     FileOutcome,
     InspectionCompleteness,
-    ScanRequest,
     Verdict,
 )
 from sentinel.engine.response.quarantine import (

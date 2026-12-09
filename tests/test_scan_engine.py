@@ -2,9 +2,8 @@
 
 from pathlib import Path
 
-from sentinel.core.models import ScanType, ThreatItem, ThreatType
+from sentinel.core.models import ScanType, ThreatType
 from sentinel.core.scanner import ScanEngine
-from sentinel.core.settings import SettingsStore
 
 
 class TestScanEngine:

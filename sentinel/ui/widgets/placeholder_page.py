@@ -3,7 +3,7 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFrame, QLabel
 
-from sentinel.core.constants import FONT_DISPLAY, MINT, TEXT_DIM
+from sentinel.core.constants import MINT, TEXT_DIM
 
 
 class PlaceholderPage(QWidget):

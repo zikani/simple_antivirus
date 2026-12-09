@@ -22,7 +22,7 @@ from sentinel.engine.integrations.windows_service import (
     WindowsServiceBridge,
 )
 from sentinel.engine.intelligence.definitions import DefinitionStore
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength, FileOutcome, Verdict
+from sentinel.engine.models import DetectionEvidence, FileOutcome, Verdict
 from sentinel.engine.scanning.cache import ScanCache
 
 EICAR_BYTES = (

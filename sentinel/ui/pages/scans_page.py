@@ -444,6 +444,12 @@ class ScansPage(QWidget):
         quarantine_page = self.main_window.pages.get("quarantine")
         if quarantine_page and hasattr(quarantine_page, "_refresh_quarantine"):
             quarantine_page._refresh_quarantine()
+        if report.threats_found > 0 and hasattr(self.main_window, "notify_desktop"):
+            self.main_window.notify_desktop(
+                "Sentinel Threat Detected",
+                f"{report.threats_found} threat(s) detected. Click to open Quarantine.",
+                target_page="quarantine",
+            )
 
     def _refresh_history(self):
         history = self.main_window.db.get_scan_history(50)

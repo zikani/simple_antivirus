@@ -1,7 +1,6 @@
 """Circular protection status indicator with smooth progress, idle orbit, and scan radar sweep."""
 
 import math
-from pathlib import Path
 import sys
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, pyqtProperty

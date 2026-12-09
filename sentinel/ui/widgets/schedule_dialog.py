@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core.constants import CORAL, FONT_DISPLAY, FONT_MONO, MINT, TEXT, TEXT_DIM
+from sentinel.core.constants import CORAL, FONT_DISPLAY, FONT_MONO, TEXT, TEXT_DIM
 from sentinel.core.models import ScanType
 from sentinel.core.scheduler import ScanScheduler, ScheduleFrequency
 

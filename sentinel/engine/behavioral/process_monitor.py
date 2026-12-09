@@ -8,19 +8,19 @@ import time
 from pathlib import PureWindowsPath
 from typing import Optional
 
-try:
-    import psutil
-    PSUTIL_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    psutil = None  # type: ignore[assignment]
-    PSUTIL_AVAILABLE = False
-
 from sentinel.engine.behavioral.models import (
     BehaviorCategory,
     BehaviorSeverity,
     BehavioralAlert,
     ProcessEvent,
 )
+
+try:
+    import psutil
+    PSUTIL_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    psutil = None  # type: ignore[assignment]
+    PSUTIL_AVAILABLE = False
 
 # Parent apps that should rarely spawn command interpreters / script engines
 _SUSPICIOUS_PARENTS = frozenset(

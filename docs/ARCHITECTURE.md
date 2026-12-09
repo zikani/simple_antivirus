@@ -157,7 +157,7 @@ All archive inspection is bounded by configured depth, entry count, expanded byt
 - contextual indicators
 - update history and revoked keys
 
-`data/signatures.json` is the bundled baseline seed (`v1.3.4`, `59,892` verified SHA-256 definitions, `515` YARA rules, and `433` contextual indicators). It is imported/synced into SQLite on engine startup; `signatures.db` remains a legacy compatibility store used by desktop adapters.
+`data/signatures.json` is the bundled baseline seed (`v1.3.4`, `60,000` verified SHA-256 definitions, `515` YARA rules, and `433` contextual indicators). It is imported/synced into SQLite on engine startup; `signatures.db` remains a legacy compatibility store used by desktop adapters.
 
 `DefinitionUpdater` and `AutomatedDefinitionUpdater` implement signed manifest/package verification, trusted Ed25519 keys, revoked-key checks, HTTPS transport, anti-rollback version checks, atomic activation, `definitions_lkg/` backups, and update audit history.
 

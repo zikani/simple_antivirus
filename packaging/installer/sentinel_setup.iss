@@ -91,7 +91,7 @@ Name: "docs"; Description: "Architecture, API & Kernel Documentation"; Types: fu
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "startmenu"; Description: "Create Start Menu shortcuts"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "autostart"; Description: "Start Sentinel automatically when signing in to Windows"; GroupDescription: "Startup & Real-Time Protection:"; Flags: unchecked
+Name: "autostart"; Description: "Start Sentinel automatically in system tray when signing in to Windows"; GroupDescription: "Startup & Real-Time Protection:"; Flags: unchecked
 Name: "addpath"; Description: "Add Sentinel CLI to PATH environment variable"; GroupDescription: "Command-Line & Shell Integration:"; Components: cli
 Name: "contextmenu"; Description: "Add 'Scan with Sentinel' to Windows Explorer context menu"; GroupDescription: "Command-Line & Shell Integration:"; Components: cli
 Name: "avregistration"; Description: "Register Sentinel with Windows Security Center as an antivirus product"; GroupDescription: "Protection & Security:"; Components: cli
@@ -113,8 +113,8 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"; IconFilename
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-; Optional Windows sign-in launch for current user
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Sentinel"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
+; Optional Windows sign-in launch into system tray for current user
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Sentinel"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
 
 ; Windows Explorer right-click 'Scan with Sentinel' for files and folders (HKLM/HKCU via HKA)
 Root: HKA; Subkey: "Software\Classes\*\shell\ScanWithSentinel"; ValueType: string; ValueName: ""; ValueData: "Scan with Sentinel"; Tasks: contextmenu; Flags: uninsdeletekey

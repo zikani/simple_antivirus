@@ -3507,9 +3507,13 @@ def main() -> int:
         behavioral[kind] = _merge_unique(behavioral.get(kind, []), values)
     data["behavioral_signatures"] = behavioral
 
-    SIGNATURES_PATH.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    use_compact = len(data.get("verified_definitions", [])) > 15000
+    serialized = (
+        json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+        if use_compact
+        else json.dumps(data, indent=2, ensure_ascii=False)
     )
+    SIGNATURES_PATH.write_text(serialized + "\n", encoding="utf-8")
 
     print(f"Wrote {SIGNATURES_PATH}")
     print(f"  version: {data['version']}")

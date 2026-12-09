@@ -179,6 +179,7 @@ def test_inno_setup_script_and_uninstall_wizard_contracts() -> None:
     assert "ChangesEnvironment=yes" in iss_text
     assert "Uninstallable=yes" in iss_text
     assert "ScanWithSentinel" in iss_text
+    assert 'ValueName: "Sentinel"; ValueData: """{app}\\{#MyAppExeName}"" --tray"; Tasks: autostart' in iss_text
 
     # Dedicated Uninstall Wizard & quarantine preservation safety
     for symbol in (

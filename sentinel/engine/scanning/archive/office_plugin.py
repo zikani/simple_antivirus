@@ -8,8 +8,6 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from sentinel.engine.config import ENGINE_VERSION
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength
 from sentinel.engine.scanning.archive.base import (
     ArchivePlugin,
     ArchiveScanContext,

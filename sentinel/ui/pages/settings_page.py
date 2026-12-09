@@ -37,6 +37,7 @@ from sentinel.core.constants import (
 )
 from sentinel.core.signature_db import SignatureDatabase
 from sentinel.core.signatures import SignatureChecker
+from sentinel.core.startup import set_startup_enabled
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.errors import SentinelEngineError
 from sentinel.engine.intelligence.definitions import DefinitionStore
@@ -253,9 +254,9 @@ class SettingsPage(QWidget):
         lay.addWidget(hline())
         self._add_toggle_row(
             lay,
-            "Start minimized to system tray",
+            "Start silently in system tray on startup",
             "start_minimized",
-            "Launch Sentinel silently into the system tray without opening the main window.",
+            "Launch Sentinel automatically at sign-in silently into the system tray without opening the main window.",
         )
         lay.addWidget(hline())
         self._add_toggle_row(
@@ -700,6 +701,12 @@ class SettingsPage(QWidget):
     def _on_setting_toggle(self, key: str, checked: bool):
         setattr(self.main_window.settings, key, checked)
         self.main_window.logger.log("INFO", f"Updated setting '{key}' -> {checked}")
+        if key == "start_minimized":
+            ok, msg = set_startup_enabled(bool(checked))
+            if ok:
+                self.main_window.logger.log("INFO", msg)
+            else:
+                self.main_window.logger.log("WARNING", msg)
 
     def _on_max_size_changed(self, value: int):
         self.main_window.settings.max_file_size_mb = value
@@ -781,6 +788,7 @@ class SettingsPage(QWidget):
         if reply != QMessageBox.StandardButton.Yes:
             return
         self.main_window.settings.reset_defaults()
+        set_startup_enabled(False)
         self.refresh_data()
         status_page = self.main_window.pages.get("status")
         if status_page:

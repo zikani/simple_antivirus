@@ -2242,9 +2242,9 @@ class NativeComponentManager:
 
     def uninstall(self) -> NativeComponentStatus:
         """Stop SentinelService, unload the minifilter, and delete the service."""
-        status = self.stop_service()
+        self.stop_service()
         try:
-            status = self.unload_driver()
+            self.unload_driver()
         except NativeComponentError:
             pass
         return self.delete_service()

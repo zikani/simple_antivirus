@@ -14,7 +14,6 @@ from sentinel.engine.integrations.windows_events import EventAction, WindowsPoli
 from sentinel.engine.integrations.windows_service import (
     MAX_PAYLOAD_BYTES,
     PROTOCOL_VERSION,
-    DriverMessage,
     FileIdentity,
     MessageType,
     PolicyMode,

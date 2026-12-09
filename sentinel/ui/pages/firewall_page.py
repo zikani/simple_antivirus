@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, FONT_MONO, MINT, MINT_DIM, TEXT, TEXT_DIM, TEXT_FAINT
+from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, MINT, MINT_DIM, TEXT, TEXT_DIM, TEXT_FAINT
 from sentinel.core.signature_db import SignatureDatabase
 from sentinel.ui.widgets.common import make_icon_label
 
