@@ -121,3 +121,17 @@ The current checked-in JSON parses as version `1.3.3`, contains **19,069** `veri
 - **Repository hygiene finding SA-04 — unrelated test-run transcript committed as a public asset (Low).** The commit adds `public/assets/aistudio/Paste_December_09__2026_-_12_01PM_9f0e465b`, a 682-line Windows pytest/coverage transcript whose contents identify the Spider Manager project, its runner paths and its test results. This is unrelated to Simple Antivirus runtime assets and should not be shipped from the public assets directory. Remove it and add an appropriate ignore/workflow rule for pasted logs and generated test output.
 
 **Validation boundary:** The commit contains no production engine, detector, quarantine, updater or service code changes. The committed transcript is not evidence of Simple Antivirus test results; it records a Spider Manager run and includes a failing Spider Manager test. No new Simple Antivirus test run is claimed here. SA-01 through SA-03 remain unresolved unless separately fixed in source/data.
+
+
+## Latest commit re-audit — 9 Dec 2026
+
+**Commit:** `c7fb5639409a27be93b9844ba60edd3129502fe4` — `refactor(engine): implement lazy loading for package exports`.  
+**Changed files:** `sentinel/engine/__init__.py`, `sentinel/engine/intelligence/__init__.py`.
+
+### Review
+
+Both package initializers replace eager imports with a `_LAZY_EXPORTS` map and module-level `__getattr__`. On first attribute access, the target module is imported, the export is cached in `globals()`, and unknown names raise `AttributeError`. `__all__` retains the public export set and `__dir__` exposes it for introspection. This is a conventional lazy-export pattern and the diff preserves the names previously exported.
+
+**CI evidence:** The Sentinel CI workflow for this exact commit completed successfully. No new production defect was confirmed in this commit. Add/retain a small API compatibility test for direct imports, `from sentinel.engine import *`, `from sentinel.engine.intelligence import ...`, and unknown attributes so future export-map edits cannot silently break consumers.
+
+**Disposition:** No prior SA finding is fixed by this import refactor. SA-01 through SA-04 remain open as previously documented. No local test suite was executed during this review.
