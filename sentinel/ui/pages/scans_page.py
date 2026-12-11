@@ -279,7 +279,7 @@ class ScansPage(QWidget):
         scan_type: ScanType,
         custom_path: str = None,
         *,
-        low_priority: Optional[bool] = None,
+        low_priority: bool | None = None,
     ):
         if self.scanning:
             return
