@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-import sys
 
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QCursor
@@ -28,18 +27,6 @@ from sentinel.core import ScanEngine, ScanType, ThreatItem
 from sentinel.core.constants import AMBER, AMBER_DIM, BLUE, BLUE_DIM, CORAL, MINT, MINT_DIM, TEXT, TEXT_DIM
 from sentinel.ui.widgets.common import make_calendar_icon
 from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
-from sentinel.utils.paths import assets_dir
-
-ASSETS_DIR = assets_dir()
-
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
 
 
 class ScansPage(QWidget):

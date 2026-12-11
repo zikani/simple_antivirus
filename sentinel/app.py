@@ -7,7 +7,6 @@ import sys
 from typing import Sequence
 
 from sentinel.utils.headless_display import ensure_display
-from sentinel.utils.paths import assets_dir
 
 
 def parse_launch_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -28,15 +27,9 @@ def parse_launch_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def _load_app_icon():
-    from PyQt6.QtGui import QIcon
+    from sentinel.ui.icons import load_app_icon
 
-    icon = QIcon()
-    icons_dir = assets_dir() / "icons"
-    for size in (16, 24, 32, 48, 64, 128, 256, 512):
-        candidate = icons_dir / f"sentinel_{size}.png"
-        if candidate.exists():
-            icon.addFile(str(candidate))
-    return icon
+    return load_app_icon()
 
 
 def create_app():

@@ -16,11 +16,13 @@ def _create_resource_tree(root: Path) -> None:
     (root / "config").mkdir(parents=True, exist_ok=True)
     (root / "data").mkdir(parents=True, exist_ok=True)
     (root / "assets" / "icons").mkdir(parents=True, exist_ok=True)
+    (root / "assets" / "png" / "mint" / "64").mkdir(parents=True, exist_ok=True)
     (root / "config" / "default_config.json").write_text("{}", encoding="utf-8")
     (root / "data" / "signatures.json").write_text("{}", encoding="utf-8")
     (root / "assets" / "manifest.json").write_text("{}", encoding="utf-8")
     (root / "assets" / "icons_loader.py").write_text("", encoding="utf-8")
     (root / "assets" / "icons" / "sentinel.ico").write_bytes(b"\x00\x00\x01\x00")
+    (root / "assets" / "png" / "mint" / "64" / "shield_check.png").write_bytes(b"PNG")
 
 
 def test_frozen_resource_resolution_for_nuitka(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,6 +126,9 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
     gui_cfg.dist_dir.mkdir(parents=True, exist_ok=True)
     (gui_cfg.dist_dir / "Sentinel.exe").write_bytes(b"MZ_GUI")
     (gui_cfg.dist_dir / "python311.dll").write_bytes(b"DLL")
+    # Simulate a partial assets folder created during Nuitka bundling
+    (gui_cfg.dist_dir / "assets").mkdir(parents=True, exist_ok=True)
+    (gui_cfg.dist_dir / "assets" / "manifest.json").write_text("{}", encoding="utf-8")
     cli_cfg.output_dir.mkdir(parents=True, exist_ok=True)
     cli_cfg.expected_binary_path.write_bytes(b"MZ_CLI")
     svc_cfg.output_dir.mkdir(parents=True, exist_ok=True)
@@ -143,8 +148,44 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
     assert (result_dir / "data" / "signatures.json").is_file()
     assert (result_dir / "config" / "default_config.json").is_file()
     assert (result_dir / "assets" / "icons" / "sentinel.ico").is_file()
+    assert (result_dir / "assets" / "png" / "mint" / "64" / "shield_check.png").is_file()
     assert (result_dir / "LICENSE.txt").is_file()
     assert (result_dir / "docs" / "INSTALLATION.md").is_file()
+
+
+def test_compiled_ui_icons_load_without_external_icons_loader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qapp: Any
+) -> None:
+    import sys
+    from PyQt6.QtGui import QImage
+    from sentinel.ui import icons as ui_icons
+
+    install_dir = tmp_path / "InstalledSentinel"
+    png_dir = install_dir / "assets" / "png" / "mint" / "64"
+    icons_dir = install_dir / "assets" / "icons"
+    png_dir.mkdir(parents=True, exist_ok=True)
+    icons_dir.mkdir(parents=True, exist_ok=True)
+
+    img = QImage(64, 64, QImage.Format.Format_ARGB32)
+    img.fill(0xFF1FE3A8)
+    assert img.save(str(png_dir / "shield_check.png"), "PNG")
+    assert img.save(str(icons_dir / "sentinel_64.png"), "PNG")
+
+    fake_exe = install_dir / "Sentinel.exe"
+    fake_exe.write_bytes(b"MZ")
+
+    monkeypatch.delenv("SENTINEL_RESOURCE_ROOT", raising=False)
+    monkeypatch.setitem(sys.modules, "icons_loader", None)
+    monkeypatch.setitem(paths.__dict__, "__compiled__", SimpleNamespace(containing_dir=str(install_dir)))
+    monkeypatch.setattr(paths.sys, "executable", str(fake_exe))
+
+    loaded_icon = ui_icons.get_icon("shield_check", "mint", 64)
+    loaded_pix = ui_icons.get_pixmap("shield_check", "mint", 64)
+    app_icon = ui_icons.load_app_icon()
+
+    assert not loaded_icon.isNull()
+    assert not loaded_pix.isNull()
+    assert not app_icon.isNull()
 
 
 def test_inno_setup_script_and_uninstall_wizard_contracts() -> None:
@@ -180,6 +221,11 @@ def test_inno_setup_script_and_uninstall_wizard_contracts() -> None:
     assert "Uninstallable=yes" in iss_text
     assert "ScanWithSentinel" in iss_text
     assert 'ValueName: "Sentinel"; ValueData: """{app}\\{#MyAppExeName}"" --tray"; Tasks: autostart' in iss_text
+    # Phase 0: installer must never write protected Security Center provider keys or spoof registration
+    assert "Security Center\\Provider" not in iss_text
+    assert "avregistration" not in iss_text
+    assert "windows register" not in iss_text
+    assert "windows unregister" not in iss_text
 
     # Dedicated Uninstall Wizard & quarantine preservation safety
     for symbol in (

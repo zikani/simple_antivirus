@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
 
 from PyQt6.QtCore import (
     QEasingCurve,
@@ -41,32 +40,15 @@ from sentinel.core.realtime import RealTimeProtection
 from sentinel.core.scanner import ScanEngine
 from sentinel.core.scheduler import ScanScheduler
 from sentinel.core.settings import SettingsStore
+from sentinel.ui.icons import get_icon, load_app_icon
 from sentinel.ui.styles import STYLESHEET
-from sentinel.utils.paths import assets_dir
-
-ASSETS_DIR = assets_dir()
-
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
 
 SIDEBAR_EXPANDED = 248
 SIDEBAR_COLLAPSED = 76
 
 
 def _load_window_icon() -> QIcon:
-    icon = QIcon()
-    icons_dir = ASSETS_DIR / "icons"
-    for size in (16, 24, 32, 48, 64, 128, 256, 512):
-        candidate = icons_dir / f"sentinel_{size}.png"
-        if candidate.exists():
-            icon.addFile(str(candidate))
-    return icon
+    return load_app_icon()
 
 
 class _WindowControlBar(QFrame):

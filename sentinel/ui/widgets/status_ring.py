@@ -1,24 +1,13 @@
 """Circular protection status indicator with smooth progress, idle orbit, and scan radar sweep."""
 
 import math
-import sys
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, pyqtProperty
 from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from sentinel.core.constants import AMBER, BLUE, CORAL, FONT_DISPLAY, MINT, TEXT, TEXT_DIM
-from sentinel.utils.paths import assets_dir
-
-ASSETS_DIR = assets_dir()
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_pixmap
-    except ImportError:
-        get_pixmap = None
-else:
-    get_pixmap = None
+from sentinel.ui.icons import get_pixmap
 
 
 class StatusRing(QWidget):

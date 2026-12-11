@@ -113,6 +113,8 @@ python -m sentinel.cli update
 python -m sentinel.cli usb status
 python -m sentinel.cli tamper verify
 python -m sentinel.cli windows status
+python -m sentinel.cli windows capabilities
+python -m sentinel.cli protection health
 python -m sentinel.cli kernel status
 ```
 

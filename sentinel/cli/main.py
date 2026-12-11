@@ -440,20 +440,18 @@ def _cmd_tamper(args: argparse.Namespace) -> int:
 def _cmd_windows(args: argparse.Namespace) -> int:
     from sentinel.engine.integrations.windows_security_center import (
         SecurityCenterError,
-        WindowsSecurityCenterBridge,
+        WindowsSecurityIntegration,
     )
 
     sub = getattr(args, "windows_cmd", "status")
-    bridge = WindowsSecurityCenterBridge()
+    integration = WindowsSecurityIntegration()
     try:
         if sub == "status":
-            status = bridge.query_status()
-        elif sub == "register":
-            status = bridge.register(enabled=not getattr(args, "disabled", False))
-        elif sub == "unregister":
-            status = bridge.unregister()
-        elif sub == "default":
-            status = bridge.request_default_av()
+            status = integration.query_status()
+            data = status.to_dict()
+        elif sub == "capabilities":
+            caps = integration.query_capabilities()
+            data = caps.to_dict()
         else:
             raise ValueError(f"Unknown windows subcommand: {sub}")
     except SecurityCenterError as exc:
@@ -461,24 +459,34 @@ def _cmd_windows(args: argparse.Namespace) -> int:
         if args.json:
             print(json.dumps(payload, indent=2))
         else:
-            print(f"Windows integration error: {exc}", file=sys.stderr)
+            print(f"Windows diagnostics error: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
-    data = status.to_dict()
     if args.json:
         print(json.dumps(data, indent=2))
+    elif sub == "capabilities":
+        print("Windows Security integration capabilities:")
+        print(f"  Platform:              {data['platform']} (os_supported={data['os_supported']})")
+        print(f"  OS build:              {data['os_build'] or 'unknown'}")
+        print(f"  Elevated:              {data['is_elevated']}")
+        print(f"  MVI enrolled:          {data['mvi_enrolled']}")
+        print(f"  Signing verified:      {data['signing_verified']}")
+        print(f"  WESP baseline:         {data['wesp_eligible']}")
+        print(f"  Registration allowed:  {data['registration_supported']}")
+        print(f"  Operating mode:        {data['mode']}")
+        for reason in data["reasons"]:
+            print(f"  note: {reason}")
     else:
-        print(f"Windows Security Center registration ({sub}):")
-        print(f"  Platform:            {data['platform']} (windows={data['is_windows']})")
-        print(f"  Elevated:            {data['is_elevated']}")
-        print(f"  Provider registered: {data['provider_registered']}")
-        print(f"  WMI product visible: {data['wmi_visible']}")
-        print(f"  Default AV:          {data['sentinel_is_default_av']}")
-        rt = data["defender_realtime_enabled"]
+        print("Windows Security Center diagnostics (read-only):")
+        print(f"  Platform:              {data['platform']} (os_supported={data['os_supported']})")
+        print(f"  Elevated:              {data['is_elevated']}")
+        print(f"  Registration state:    {data['registration_state']}")
+        print(f"  Registration allowed:  {data['registration_supported']}")
+        print(f"  Primary AV confirmed:  {data['primary_av_confirmed']}")
+        print(f"  Defender realtime:     {data['defender_realtime_state']}")
         tp = data["defender_tamper_protected"]
-        print(f"  Defender realtime:   {rt if rt is not None else 'unknown'}")
-        print(f"  Defender tamper:     {tp if tp is not None else 'unknown'}")
-        for note in data["notes"]:
+        print(f"  Defender tamper:       {tp if tp is not None else 'unknown'}")
+        for note in data["diagnostics"]:
             print(f"  note: {note}")
         for p in data["products"]:
             print(
@@ -486,6 +494,33 @@ def _cmd_windows(args: argparse.Namespace) -> int:
                 f"state=0x{p['product_state']:X} enabled={p['enabled']}"
             )
     return EXIT_CLEAN
+
+
+def _cmd_protection(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        health = engine.get_protection_health().to_dict()
+        self_defense = engine.get_self_defense_status()
+        payload = {
+            "health": health,
+            "self_defense": self_defense,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print("Sentinel protection health:")
+            print(f"  State:                {health['state']}")
+            print(f"  Kernel mode verified: {health['kernel_mode_verified']}")
+            print(f"  Parity mode:          {health['defender_parity_mode']}")
+            print(f"  Definitions loaded:   {health['definitions_loaded']}")
+            print(f"  Detectors ready:      {health['detectors_ready']}/{health['detectors_total']}")
+            print(f"  Self-defense healthy: {self_defense.get('healthy')}")
+            if health.get("reasons"):
+                for reason in health["reasons"]:
+                    print(f"  reason: {reason}")
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
 
 
 def _cmd_kernel(args: argparse.Namespace) -> int:
@@ -631,26 +666,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_win = sub.add_parser(
         "windows",
         parents=[common],
-        help="Windows Security Center registration and default-AV integration.",
+        help="Read-only Windows Security Center diagnostics and integration capabilities.",
     )
     w_sub = p_win.add_subparsers(dest="windows_cmd", required=True)
 
-    p_w_status = w_sub.add_parser("status", parents=[common], help="Query Security Center registration status.")
+    p_w_status = w_sub.add_parser(
+        "status",
+        parents=[common],
+        help="Query read-only Windows Security Center diagnostics.",
+    )
     p_w_status.set_defaults(func=_cmd_windows)
 
-    p_w_reg = w_sub.add_parser("register", parents=[common], help="Register Sentinel as a Windows AV product.")
-    p_w_reg.add_argument("--disabled", action="store_true", help="Register in disabled state.")
-    p_w_reg.set_defaults(func=_cmd_windows)
-
-    p_w_unreg = w_sub.add_parser("unregister", parents=[common], help="Remove Sentinel Security Center registration.")
-    p_w_unreg.set_defaults(func=_cmd_windows)
-
-    p_w_def = w_sub.add_parser(
-        "default",
+    p_w_caps = w_sub.add_parser(
+        "capabilities",
         parents=[common],
-        help="Register Sentinel and request it become the default AV (best effort vs Defender).",
+        help="Inspect OS/build support and MVI/signing registration eligibility.",
     )
-    p_w_def.set_defaults(func=_cmd_windows)
+    p_w_caps.set_defaults(func=_cmd_windows)
+
+    p_prot = sub.add_parser(
+        "protection",
+        parents=[common],
+        help="Inspect Sentinel protection and self-defense health.",
+    )
+    prot_sub = p_prot.add_subparsers(dest="protection_cmd", required=True)
+    p_prot_health = prot_sub.add_parser(
+        "health",
+        parents=[common],
+        help="Report Sentinel engine, definition, detector, and kernel-mode health.",
+    )
+    p_prot_health.set_defaults(func=_cmd_protection)
 
     p_ker = sub.add_parser(
         "kernel",

@@ -1915,14 +1915,19 @@ class ELAMBootStatusVerifier:
         if is_win:
             try:
                 wsc = WindowsSecurityCenterBridge().query_status()
-                wsc_registered = wsc.provider_registered or wsc.wmi_visible
+                wsc_registered = bool(
+                    wsc.primary_av_confirmed
+                    or wsc.registration_state == "registered_not_primary"
+                )
                 wsc_notes = list(wsc.notes)
-                if wsc.sentinel_is_default_av:
-                    notes.append("Sentinel is registered and enabled as the Security Center AV product.")
-                elif wsc.provider_registered:
-                    notes.append("Sentinel provider keys are registered with Windows Security Center.")
+                if wsc.primary_av_confirmed:
+                    notes.append("Sentinel is confirmed as the active Windows Security Center primary AV.")
+                elif wsc.registration_state == "registered_not_primary":
+                    notes.append(
+                        "Sentinel Security Center diagnostic entry observed, but primary AV handover is not confirmed."
+                    )
                 if wsc.defender_realtime_enabled is True:
-                    notes.append("Windows Defender realtime protection is still active alongside Sentinel.")
+                    notes.append("Windows Defender realtime protection is active alongside Sentinel.")
             except Exception as exc:  # WSC query must never break the verifier
                 wsc_notes.append(f"Security Center status query unavailable: {exc}")
 

@@ -250,12 +250,12 @@ def stage_installer_payload(
             sub_dir = stage_dir / cfg.target.output_stem
             shutil.copytree(cfg.dist_dir, sub_dir, dirs_exist_ok=True)
 
-    # Guarantee external resource directories exist alongside the staged executables
+    # Guarantee complete external resource directories exist alongside staged executables
     for folder in ("config", "data", "assets"):
         src = repo_root / folder
         dst = stage_dir / folder
-        if src.is_dir() and not dst.exists():
-            shutil.copytree(src, dst)
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
 
     for extra_file in ("README.md",):
         src = repo_root / extra_file

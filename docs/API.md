@@ -170,7 +170,9 @@ The CLI has no PyQt6 dependency and emits text or JSON (`--json`). Common global
 | `tamper verify` | Verify integrity, SDDL ACLs, and watchdog. |
 | `tamper enable --passphrase <pass>` | Enable tamper lock. |
 | `tamper disable --passphrase <pass>` | Disable tamper lock after passphrase verification. |
-| `windows status/register/unregister/default` | Windows Security Center provider status and registration. |
+| `windows status` | Read-only Windows Security Center and Defender diagnostics. |
+| `windows capabilities` | Report OS/build support, MVI/signing eligibility, and compatible mode. |
+| `protection health` | Report actual Sentinel engine, definition, detector, and kernel-mode health. |
 | `kernel status/install/uninstall/start/stop/load-driver/unload-driver` | Manage native `SentinelService` and `sentinel_minifilter` on Windows. |
 
 ### Exit codes
@@ -221,7 +223,7 @@ with SentinelLocalService(host="127.0.0.1", port=8765, auth_token="dev-token") a
 | `/api/v1/quarantine` | Active quarantine entries. |
 | `/api/v1/usb/status` | USB monitor status/devices/events. |
 | `/api/v1/security/self-defense` | Tamper/self-defense status. |
-| `/api/v1/security/windows-center` | Windows Security Center registration status. |
+| `/api/v1/security/windows-center` | Read-only Windows Security Center diagnostics and integration eligibility. |
 
 #### Authenticated POST
 

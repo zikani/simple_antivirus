@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-
 from PyQt6.QtCore import Qt, QSize, pyqtSignal
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
@@ -43,20 +41,9 @@ from sentinel.ui.widgets.common import (
     hline,
     make_calendar_icon,
 )
+from sentinel.ui.icons import get_icon
 from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
 from sentinel.ui.widgets.status_ring import StatusRing
-from sentinel.utils.paths import assets_dir
-
-ASSETS_DIR = assets_dir()
-
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
 
 
 class _ElidingLabel(QLabel):
