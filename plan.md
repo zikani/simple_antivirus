@@ -39,74 +39,199 @@ Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint securit
 
 ---
 
-## 2. Expansion Roadmap (`v1.4.0 – v2.0.0`)
+## 2. Product Direction — Sentinel 2.0: Reliable Endpoint Protection
 
-### M7 — USB & Removable Media Protection (Cross-Platform, Windows-First)
-- **Hotplug Detection & Device Telemetry**:
-  - Windows: `WM_DEVICECHANGE` (`DBT_DEVICEARRIVAL` / `DBT_DEVICEREMOVECOMPLETE`) + `GetDriveTypeW` (`DRIVE_REMOVABLE` / `DRIVE_CDROM`) + SetupAPI USB Mass Storage & HID device descriptor enumeration (`VID`, `PID`, serial, bus type).
-  - Linux / macOS: `udev` / `/sys/block/*/removable` / `/run/media` mount watcher and `DiskArbitration` / `/Volumes` observer.
-- **Automated USB Threat Defense**:
-  - Instant removable-drive triage scan targeting high-risk autorun/worm vectors (`autorun.inf`, weaponized `.lnk` shortcuts, hidden payloads, `desktop.ini`, dual-extension decoys, executables/scripts) followed by optional background full-volume scan.
-  - USB execution/policy profiles: `Prompt & Scan` (default), `Auto-Scan Only`, `Read-Only / Quarantine Unscanned`, and `Authorized USB Allowlist` (`VID:PID:Serial`).
-  - **BadUSB / Spoofed HID Guard**: Detect newly enumerated composite/keyboard HID interfaces alongside mass-storage attachment and enforce user confirmation / policy alerting.
-  - UI, CLI (`sentinel scan --removable`), and REST (`/api/v1/usb/devices`, `/api/v1/usb/policy`) integration.
+The next release cycle should prioritize **trustworthy protection, recoverability, and operational reliability** over feature-count or superficial “Defender parity”. Sentinel already has substantial scanning, intelligence, quarantine, USB, CLI/API, and Windows integration foundations. The main product risk is now integration complexity: multiple paths to the same state, unclear capability readiness, and native features that can be mistaken for production enforcement before their platform validation is complete.
 
-### M8 — Triple Threat Intelligence & ClamAV / KicomAV Coverage Parity
-- **3x Definition Expansion (`v1.3.1` → `v1.5.0` Target)**:
-  - Triple verified SHA-256 definitions from **`19,069` → `>= 57,207+`** and curated provenance-validated YARA rules from **`161` → `>= 483+`** using verified public threat intelligence feeds (`ThreatFox`, `MalwareBazaar`, `URLhaus`, Nextron `signature-base`, SophosLabs `IoCs`, `Unit42`, `StrangerealIntel`, `AmnestyTech`) without introducing synthetic junk or false positives.
-- **ClamAV Ecosystem Parity**:
-  - Verified importer & native signature adapter supporting ClamAV signed `.cvd`/`.cld` containers and core database formats: exact hashes (`.hdb`/`.hsb` MD5/SHA-1/SHA-256), logical/pattern signatures (`.ndb`/`.ldb`), PE section hashes (`.mdb`/`.msb`), false-positive allowlists (`.fp`/`.sfp`), and Authenticode cert trust/revocation lists (`.crb`).
-- **KicomAV Parity & Benign Corpus Gating**:
-  - Complete format/unpacker parity (`NSIS`, `Inno Setup`, self-extracting installers, `CHM`, `MSI`, `RPM`, `DEB`, `ARJ`, `LHA/LZH`, `ACE`, `ALZ`, `EGG`) integrated into `sentinel/engine/scanning/archive/`.
-  - Mandatory benign corpus false-positive regression (`0` false positives) + labeled malware recall benchmarking per batch.
+### Product principles
 
-### M9 — Zero-Bottleneck Sentinel Core Engine & High-Throughput File Pipeline
-- **Eliminate Definition Load & Memory Bottlenecks (Fixes CI `MemoryError`)**:
-  - Replace repeated full-file `json.loads(data/signatures.json)` in runtime startup and test fixtures with **streaming JSON / compact binary `.sdef` snapshot + SQLite WAL + memory-mapped (`mmap`) or Bloom pre-filter** lookup.
-  - Share immutable reference-counted `DefinitionStore` and compiled `yara.Rules` instances across `SentinelEngine`, `RealTimeProtection`, and worker threads to hold RSS `< 64 MB` even at `60k–500k+` definitions.
-- **Single-Pass Zero-Copy Inspection Pipeline**:
-  - Replace per-detector re-opening/re-reading with a shared `FileSnapshot` / bounded `mmap` byte view: compute SHA-256, magic identity, entropy, PE/ELF headers, ImpHash/fuzzy digest, and YARA scan from **one I/O pass**.
-  - **Fast-Path Early Filtering**: Content/magic-byte dispatch skipping inapplicable analyzers (`PEStaticAnalyzer` skipped on non-MZ files, `DocumentStaticAnalyzer` skipped on plain binaries) and Bloom/prefix pre-checks before SQLite lookups.
-- **Non-Bottlenecking I/O & CPU Scheduling**:
-  - Decouple I/O reader threads (ordered by directory/volume locality) from CPU analysis workers; skip/yield during high interactive system load; apply low I/O & CPU priority (`PROCESS_MODE_BACKGROUND_BEGIN` / `BELOW_NORMAL_PRIORITY_CLASS` on Windows, `ionice`/nice on Linux) for scheduled & background scans so desktop responsiveness never degrades.
-  - **Engine Buffer & Memory API**: Add `scan_buffer()` (for AMSI/IPC scripts and in-memory streams) and bounded `scan_process_memory()` inspection for hollowed/reflective-injected modules.
+1. **Correctness before breadth.** A scan must report what it actually inspected. Inaccessible, skipped, timed-out, encrypted, unsupported, or changed-during-scan content must never silently become “clean”.
+2. **Conservative, explainable response.** Detection evidence must include provenance, detector identity/version, confidence, and a human-readable explanation. Weak contextual indicators alone must not trigger destructive remediation.
+3. **One authoritative engine.** `sentinel/engine/` remains the PyQt6-free source of truth. Desktop UI, CLI, and local daemon are clients/adapters, not competing implementations of scanning, definitions, policy, or quarantine.
+4. **Safe failure and recovery.** Updates, quarantine, service restart, database migration, and shutdown must be crash-safe, idempotent where possible, and recoverable after interruption or power loss.
+5. **Honest capability claims.** Distinguish implemented, platform-supported, enabled, running, healthy, and independently validated. A UI toggle or software bridge is not proof that a kernel capability is active.
+6. **Open core protection.** Keep essential local scanning, detection, real-time protection, quarantine, definition verification, CLI, and local administration open source. Monetize fleet management, enterprise workflows, support, deployment, and optional hosted intelligence—not basic safety controls.
 
-### M10 — Enhanced K1–K5 Windows Kernel Integrations (Windows Defender Parity)
-- **K1 — ELAM & Boot-Start Driver Architecture**:
-  - Implement Early Launch Anti-Malware (`ELAM`) boot-start callback (`IoRegisterBootDriverCallback`) verifying early-boot driver certificates/hashes before third-party kernel modules initialize (`SERVICE_BOOT_START`).
-  - Upgrade minifilter stream-context clean cache (`FltSetStreamContext`) invalidated by NTFS USN journal / `LastWriteTime` / `FileId` + signature epoch to avoid re-scanning unchanged files on hot OS paths.
-- **K2 — Kernel Object & Registry Tamper Callbacks**:
-  - Add `ObRegisterCallbacks` (`OB_OPERATION_HANDLE_CREATE` / `DUPLICATE`) stripping `PROCESS_TERMINATE`, `PROCESS_VM_WRITE`, `PROCESS_VM_OPERATION`, and `PROCESS_SUSPEND_RESUME` handle rights against `sentinel-service.exe`, `Sentinel.exe`, and scan workers.
-  - Add `CmRegisterCallbackEx` protecting Sentinel SCM keys, ELAM config, exclusion lists, and Security Center state from unauthorized `RegSetValue`/`RegDeleteKey` writes.
-- **K3 — AMSI Provider & Kernel Process/Thread/Image Notify Routines**:
-  - Implement C++ COM **AMSI Provider DLL** (`IAntimalwareProvider`) forwarding PowerShell, WSH, VBScript, JScript, VBA macro, and `.NET` assembly buffers via bounded IPC to `SentinelEngine.scan_buffer()`.
-  - Add `PsSetCreateProcessNotifyRoutineEx2`, `PsSetCreateThreadNotifyRoutine`, and `PsSetLoadImageNotifyRoutine` in the kernel driver for real-time process-creation blocking, remote-thread injection telemetry (`CreateRemoteThread` / cross-process APC), and unsigned DLL load inspection.
-- **K4 — WFP Network Callout, Security Center Integration & Oplock-Safe Scanning**:
-  - Add Windows Filtering Platform (`FwpsCalloutRegister` ALE connect/flow callout) to block verified C2 IPs/domains and correlate originating PID + creation time.
-  - Register Sentinel with Windows Security Center (`WSC` / `SecurityCenter2` WMI API) and enforce oplock-aware `IRP_MJ_CREATE` / `IRP_MJ_CLEANUP` scanning (`<= 250 ms` fallback deadline).
-- **K5 — Production WDK, Driver Verifier, HLK & WHQL Certification Gates**:
-  - Secure official Microsoft Filter Manager altitude (`320000–329999`), pass `/W4 /WX` + Static Driver Verifier (SDV) + CodeQL clean, execute HLK & Driver Verifier 72h stress suites in isolated VMs, and obtain EV + Microsoft WHQL attestation.
+### Target architecture and ownership
 
-### M11 — AV Self-Protection & Anti-Tampering Hardening
-- **Service & Process Anti-Kill Defense**:
-  - Enforce Windows **Protected Process Light (`PPL` / `Antimalware`)** for `sentinel-service.exe` (paired with ELAM/WHQL signing) alongside restricted SCM service DACLs denying `SERVICE_STOP`, `SERVICE_PAUSE_CONTINUE`, `DELETE`, and `WRITE_DAC` to non-SYSTEM / untrusted callers.
-  - Configure automatic SCM recovery actions (`SC_ACTION_RESTART` at `1000 ms`) and dual-process watchdog health checks so unexpected termination immediately restarts protection and logs a critical tamper alert.
-- **Protected Directories, Vault & Config Integrity**:
-  - Lock `Program Files\Sentinel Security Suite`, `core_definitions.db`, `quarantine/`, `definitions_lkg/`, and policy JSONs via strict Windows SDDL ACLs (`LocalSystem` + `Administrators` read/execute/write only; standard users read-only/denied) plus symlink/reparse-point fail-closed checks (`FILE_FLAG_OPEN_REPARSE_POINT`).
-  - Under K2/K4, block user-mode rename/delete/write attempts targeting Sentinel binaries, databases, or quarantine vaults directly in the minifilter pre-operation callbacks.
-- **Tamper-Proof Settings, Updates & Audit Trail**:
-  - Extend `TamperGuard` (`sentinel/engine/response/tamper.py`) with continuous runtime self-verification of executable/config SHA-256 digests, HMAC-chained tamper-evident logs, mandatory re-authentication / UAC confirmation before disabling Real-Time Protection or modifying exclusions (**Tamper Protection Toggle**), and automatic `definitions_lkg` self-healing on database corruption.
+| Layer | Responsibility | Rule |
+|---|---|---|
+| `sentinel/engine/` | Scanning, detectors, verdicts, definitions, cache, quarantine services, policy, health, telemetry | PyQt-free and authoritative |
+| `sentinel/core/` | Desktop compatibility adapters and Qt signal translation | No second source of truth |
+| `sentinel/ui/` | Presentation, user workflows, explanations and notifications | Display real engine state; never invent protection status |
+| `sentinel/cli/` | Scriptable local administration and automation | Reuse the same engine/service contracts |
+| `sentinel/service/` | Authenticated loopback daemon, jobs and local API | Narrow attack surface; no public internet binding by default |
+| `native/` | OS-specific service, minifilter and platform bridges | Isolated from Python detection logic; validate independently |
+| Future management plane | Fleet, tenant, roles, central policy and reporting | Separate service and trust boundary; not required for local protection |
+
+### 2.1 P0 — Trust, correctness and recovery (next release gate)
+
+**Goal:** Make every security decision explainable, bounded, testable, and recoverable before adding more detection surfaces.
+
+- [ ] **Verdict and response policy**
+  - Audit `sentinel/engine/verdict.py` and all callers that can quarantine, block, or delete.
+  - Require structured evidence provenance, detector identity/version, confidence, and stable reason codes.
+  - Define explicit outcomes: clean, suspicious, malicious, test artifact, unsupported, incomplete, and error.
+  - Keep weak/context-only evidence non-destructive. Require a documented threshold and policy authorization for automatic quarantine.
+  - Add verdict explanations and regression tests for conflicting evidence, stale definitions, detector errors, and incomplete scans.
+- [ ] **Inspection completeness and result contracts**
+  - Review `sentinel/engine/models.py`, `orchestrator.py`, and scan adapters.
+  - Preserve per-file outcomes and scan completeness: skipped, denied, timed out, cancelled, changed during scan, encrypted, unsupported, and failed.
+  - Make summaries distinguish “no threats found” from “not fully inspected”.
+  - Ensure cancellation and timeout are represented as incomplete, never as clean.
+- [ ] **One authoritative intelligence store**
+  - Make `DefinitionStore` the only write authority for definitions.
+  - Inventory all consumers of legacy signature databases/files; migrate them and remove duplicate update paths.
+  - Add schema migrations, transactional imports, provenance, source/license metadata, expiry, revocation, supersession, and definition-set identifiers.
+  - Invalidate scan cache entries whenever definitions, YARA rules, detector versions, policy, or trust state changes.
+- [ ] **Quarantine integrity and recovery**
+  - Treat the engine quarantine service as authoritative; desktop databases are projections/views.
+  - Verify content hash and metadata before restore; re-scan or re-evaluate before allowing restore where policy requires.
+  - Add idempotent operation IDs, startup reconciliation, crash/power-loss tests, key-loss behavior, retention policy, and explicit restore eligibility.
+  - Do not automatically delete quarantined content as a normal scan side effect.
+- [ ] **Update and service reliability**
+  - Exercise signed update verification, anti-rollback, staging, activation, last-known-good recovery, and interrupted-update recovery.
+  - Keep signing private keys outside the application and endpoint.
+  - Add service startup/shutdown lifecycle tests, watchdog recovery tests, and deterministic resource cleanup.
+- [ ] **Local API hardening**
+  - Review every `sentinel/service/` route for strict request schemas, path validation, authorization scopes, size limits, timeouts, rate limits, and job ownership.
+  - Bind to loopback by default; require an explicit, documented secure deployment mode for any remote access.
+  - Prevent arbitrary filesystem access and privilege escalation through scan, quarantine, update, and USB endpoints.
+- [ ] **Release evidence**
+  - Add adversarial tests for malformed archives, parser crashes, symlinks/reparse points, cache tampering, database corruption, update rollback, API abuse, and concurrent operations.
+  - Maintain a labeled benign corpus and known-threat regression corpus. Track false positives and false negatives; do not claim “zero false positives” without publishing corpus scope and test method.
+  - Publish reproducible test results, dependency/license inventory, SBOM, and known limitations with each release.
+
+**P0 exit criteria:** all destructive actions are covered by verdict-policy tests; incomplete scans cannot report clean; one authoritative definition/quarantine path exists; update and quarantine recovery tests pass; local API security tests pass; no unresolved critical/high security defect ships.
+
+### 2.2 P1 — Maintainable detection and endpoint protection
+
+**Goal:** Improve useful protection without turning the engine into an unbounded collection of detectors.
+
+- [ ] **Detector contract and isolation**
+  - Extend `sentinel/engine/detection/base.py` with stable detector IDs, API version, trust level, declared capabilities, resource budgets, cancellation, structured diagnostics, and health.
+  - Define a versioned detector/plugin contract. Third-party or experimental detectors must not receive unrestricted filesystem, network, or process privileges.
+  - Apply per-detector time, memory, output-size, and concurrency budgets; isolate risky parsers where practical.
+- [ ] **Bounded scan orchestration**
+  - Preserve bounded queues and worker pools; add fairness, priority scheduling, backpressure, shared scan budgets, and per-stage telemetry.
+  - Add limits for total scan duration, files, bytes, directory count, archive expansion, nested depth, and detector CPU/time.
+  - Do not create a thread or process per file. Make cancellation and shutdown deterministic.
+- [ ] **File identity and traversal safety**
+  - Strengthen platform-specific identity checks, mutation detection, sparse-file handling, symlink/junction/reparse-point policies, network-share policy, and volume boundaries.
+  - Treat file type detection as a confidence-bearing inspection hint; magic bytes alone do not prove a valid or safe format.
+- [ ] **Detection quality**
+  - Keep hash and signed intelligence matching fast and provenance-aware.
+  - Add focused detectors only where there is a test corpus and a clear threat model: script abuse, masquerading, persistence, suspicious process behavior, ransomware-like file activity, and document threats.
+  - Separate weak contextual signals from strong evidence. Add per-detector false-positive/latency reporting and rule expiry/revocation.
+- [ ] **Cache correctness**
+  - Bind cache entries to file identity/content hash, engine version, detector versions, definition epoch, YARA package digest, scan profile, and policy revision.
+  - Never cache incomplete, failed, cancelled, or untrusted results as clean.
+  - Test corruption, key loss, concurrent access, and invalidation after updates.
+- [ ] **Real-time monitoring refactor**
+  - Reduce `sentinel/core/realtime.py` to a compatibility/UI adapter over engine-owned monitoring services.
+  - Separate event collection, debouncing, reconciliation, correlation, policy, and response.
+  - Persist recovery checkpoints and reconcile after missed events or service restarts; expose monitor health and event-loss indicators.
+- [ ] **Process and network visibility**
+  - Add process, persistence, and network telemetry only with explicit platform support, privacy controls, bounded collection, and evidence provenance.
+  - Correlate events using stable process identity (PID plus creation time) and revalidate file identity before response.
+  - Keep telemetry-only/audit-only modes until enforcement is independently validated.
+
+**P1 exit criteria:** detector contracts and budgets are tested; cache invalidation is reliable; real-time monitoring recovers from missed events; new detectors have documented threat models and regression corpora; process/network visibility is clearly labeled by platform and readiness.
+
+### 2.3 P1 — Windows native validation track (separate release gate)
+
+**Goal:** Complete native work safely without making kernel enforcement a dependency for the user-mode product.
+
+- [ ] Establish reproducible Windows WDK build runners and supported compiler/SDK versions.
+- [ ] Compile all native service, protocol, and minifilter projects with warnings treated as errors; run Static Driver Verifier and CodeQL where applicable.
+- [ ] Validate named-pipe ACLs, message schemas, size limits, version negotiation, sequence/replay handling, and fail-closed parsing.
+- [ ] Run isolated VM tests with Driver Verifier, crash/reboot/uninstall tests, load/unload stress, and performance impact measurements.
+- [ ] Validate minifilter altitude allocation and Microsoft signing/attestation requirements before distribution.
+- [ ] Keep minifilter behavior telemetry-first. Introduce narrowly scoped enforcement only after explicit threat-model review, deadline/fallback testing, rollback testing, and independent Windows validation.
+- [ ] Treat ELAM, PPL, AMSI provider registration, WFP callouts, process callbacks, and Security Center integration as separate capabilities with separate validation evidence. A bridge or contract stub is not a completed OS integration.
+
+**Windows gate:** no kernel enforcement or boot protection is advertised as production-ready until the relevant driver is built, signed, installed, stress-tested, and validated on supported Windows versions. Never put Python, YARA, archive parsing, or complex policy evaluation in kernel mode.
+
+### 2.4 P2 — Product experience, administration and release engineering
+
+**Goal:** Make the existing protection understandable, supportable, and maintainable.
+
+- [ ] Add a capability registry that distinguishes implemented, supported-on-this-OS, enabled, running, healthy, and validated.
+- [ ] Make the status page report actual protection health, monitor health, definition freshness, last successful scan/update, event-loss state, and quarantine status.
+- [ ] Improve scan UX with stage, progress, resource usage, cancellation, completeness, and evidence explanations.
+- [ ] Improve quarantine UX with original path, hash, detection source, date, integrity, restore eligibility, and confirmation.
+- [ ] Organize settings into Protection, Scanning, Threat Intelligence, Quarantine, Exclusions, Notifications, Privacy, Advanced, and Diagnostics; show administrator-locked policy clearly.
+- [ ] Add incidents and reports only when backed by durable engine models and real data. Avoid fake live counters or nonfunctional premium toggles.
+- [ ] Make CLI and REST responses machine-readable and versioned; document exit codes, permissions, and safe automation patterns.
+- [ ] Add clean install, upgrade, downgrade/rollback, uninstall, data migration, and recovery tests on supported Windows and Linux environments.
+- [ ] Publish support diagnostics with secrets, tokens, personal paths, and sensitive file content redacted by default.
+
+### 2.5 P3 — Enterprise management and commercial readiness
+
+**Goal:** Build a sustainable commercial product without fragmenting essential endpoint protection.
+
+- [ ] Keep a single local engine and open-source endpoint protection baseline.
+- [ ] Build any future management server as a separate trust boundary with tenant isolation, device identity, authenticated enrollment, role-based access, signed policy delivery, audit history, and revocation.
+- [ ] Add fleet inventory, central policy, compliance/reporting, deployment controls, and administrative workflows only after local policy and capability models stabilize.
+- [ ] Offer paid value through fleet management, enterprise deployment, support/SLA, compliance workflows, and optional hosted threat intelligence.
+- [ ] Do not put basic scanning, local quarantine, signed definition verification, or essential real-time protection behind a paywall.
+- [ ] Complete legal review of GPL-3.0 obligations, installer/EULA wording, third-party license compatibility, trademark policy, contribution process, and any hosted/commercial service terms. Publish a clear root `LICENSE` and third-party notices.
+- [ ] Establish a vulnerability disclosure policy, security contact, supported-version policy, release signing, provenance/attestation, and incident response process.
+
+### Product editions (proposed; validate with users before committing)
+
+| Capability | Community | Professional | Enterprise |
+|---|---:|---:|---:|
+| Local scanning, signatures/YARA, quarantine | Yes | Yes | Yes |
+| Essential real-time protection and signed updates | Yes | Yes | Yes |
+| CLI and local API | Yes | Yes | Yes |
+| Advanced local reports and guided remediation | Basic | Enhanced | Enhanced |
+| Central fleet management and role-based administration | — | Optional/small team | Yes |
+| Enterprise deployment, compliance and support SLA | Community | Optional | Yes |
+| Hosted intelligence services | Optional | Optional | Managed |
+
+These are packaging hypotheses, not current capability claims. Do not expose a paid feature switch until the underlying feature exists, is tested, and its support boundary is documented.
 
 ---
 
-## 3. Delivery & Validation Policy
+## 3. Priority Engineering Backlog
 
-- All roadmap items use strict verification states: **Not started**, **In progress**, **Implemented not validated**, **Validated**, **Blocked**, or **Deferred**.
-- No capability—especially K1–K5 kernel enforcement, PPL, or ClamAV/KicomAV format support—may be advertised as production-ready until its dedicated regression, adversarial, memory-boundedness, and Windows VM/WDK gates pass in CI.
+Work in this order unless a newly discovered critical vulnerability changes the priority:
+
+1. `sentinel/engine/verdict.py` — evidence policy, explanations, and destructive-action boundary.
+2. `sentinel/engine/models.py` — complete outcome and inspection-completeness contracts.
+3. `sentinel/engine/detection/base.py` — detector identity, trust, budgets, cancellation, health.
+4. `sentinel/engine/orchestrator.py` — bounded pipeline, completeness propagation, cancellation, telemetry.
+5. `sentinel/engine/api.py` — lifecycle ownership, stable public API, deterministic shutdown.
+6. `sentinel/engine/intelligence/definitions.py` and update modules — single source of truth, provenance, migration, rollback.
+7. `sentinel/engine/response/quarantine.py` — integrity, idempotency, recovery, restore policy.
+8. `sentinel/service/` — API authorization, schemas, rate limits, job lifecycle and recovery.
+9. `sentinel/core/realtime.py` — separate monitoring from Qt/UI and add event reconciliation.
+10. UI adapters and CLI — truthful capability state, complete outcomes, useful diagnostics.
+
+Each backlog item should be delivered as a small reviewable change with tests and documentation. Avoid combining broad refactors with new detection features in one release.
+
+## 4. Delivery and Validation Policy
+
+- Every roadmap item must use one status: **Not started**, **In progress**, **Implemented not validated**, **Validated**, **Blocked**, or **Deferred**. Record evidence and supported platform/version for every item marked Validated.
+- Every feature must state: threat model, user impact, failure mode, permissions required, resource budget, privacy impact, rollback path, and tests.
+- Security-sensitive changes require adversarial tests, not only happy-path unit tests.
+- A detection release must publish corpus scope, provenance, license/redistribution terms, false-positive results, and known limitations. Never inflate definition counts with duplicates, synthetic indicators, or unverified feeds.
+- A platform feature must not be marked supported merely because an import, bridge, mock, protocol schema, or UI control exists.
+- No kernel enforcement, PPL, ELAM, AMSI, WFP, or WHQL capability may be advertised as production-ready without its own platform validation evidence.
+- Release gates: required tests pass; no unresolved critical/high security issue; upgrade and recovery tests pass; signed artifacts and SBOM are published; docs and known limitations match the shipped build.
+
+## 5. Immediate Next Sprint
+
+1. Map every verdict value to every action that can quarantine, block, restore, or delete; add tests proving weak evidence cannot trigger destructive action.
+2. Trace incomplete/error/cancelled outcomes from file reader through orchestrator, engine API, CLI, REST, and UI; ensure no layer turns them into clean.
+3. Inventory definition and quarantine database writers/readers; designate one authoritative writer for each and document migrations.
+4. Add crash/restart tests for update activation, quarantine operations, and real-time event recovery.
+5. Harden and test every local API route, including path access, authorization, request size, timeouts, and job ownership.
+6. Publish a release-readiness checklist with test evidence and a list of capabilities still awaiting Windows WDK/HLK validation.
+
+Do not begin with more kernel callbacks or a larger definition count. First make the existing protection path correct, recoverable, and provable.
 
 ---
 
-**Document Version**: 5.2  
-**Last Updated**: 2026-12-08  
-**Owner**: Sentinel Open-Source Contributors  
-**Status**: Active Development — `v1.3.3` App / `v1.3.4` Definitions DB Validated (60,000 SHA-256 + 515 YARA + 433 Contextual Indicators, Async Batch `mmap` Pipeline, USB + BadUSB Daemon, ClamAV/KicomAV Parity, Self-Protection & Defender K1–K5 Software Bridges); Hardware WDK/HLK/WHQL Signing Pending
+**Legacy implementation notes:** The previous expansion roadmap's detailed K1–K5, USB, ClamAV/KicomAV, and performance work remains useful as a backlog/reference, but its items must be re-evaluated against the current repository before being treated as unfinished work. The completed-baseline section above is the release snapshot; do not infer that every historical roadmap item is complete merely because a related bridge, importer, or contract exists.
