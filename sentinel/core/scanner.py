@@ -74,6 +74,7 @@ class ScanEngine(QThread):
         logger: Optional[ActivityLogger] = None,
         quarantine: Optional[QuarantineManager] = None,
         max_workers: int = 4,
+        low_priority: Optional[bool] = None,
     ):
         super().__init__()
         self.scan_type = scan_type
@@ -83,6 +84,9 @@ class ScanEngine(QThread):
         self.logger = logger
         self.quarantine = quarantine
         self.max_workers = max(1, int(max_workers))
+        self.low_priority = (
+            bool(low_priority) if low_priority is not None else (scan_type == ScanType.FULL)
+        )
         self.signature_db = SignatureDatabase()
         self.signature_checker = SignatureChecker(self.signature_db)
 
@@ -134,6 +138,7 @@ class ScanEngine(QThread):
             behavioral_enabled=self.settings.behavioral_enabled,
             heuristic_sensitivity=self.settings.heuristic_sensitivity,
             max_workers=self.max_workers,
+            low_priority=self.low_priority,
             use_cache=self.settings.scan_cache_enabled,
             cancellation_token=self._cancel_token,
         )

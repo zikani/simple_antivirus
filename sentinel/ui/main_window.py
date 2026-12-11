@@ -701,7 +701,7 @@ class MainWindow(QMainWindow):
         """Handle scan triggered by ScanScheduler."""
         scans_page = self.pages.get("scans")
         if scans_page and not scans_page.scanning:
-            scans_page._start_scan(scan_type, custom_path or None)
+            scans_page._start_scan(scan_type, custom_path or None, low_priority=True)
             if hasattr(scans_page, "_refresh_schedules"):
                 scans_page._refresh_schedules()
 

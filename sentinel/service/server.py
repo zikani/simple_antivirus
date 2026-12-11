@@ -255,7 +255,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(HTTPStatus.OK, service.engine.get_self_defense_status())
                 return
 
-            if path == "/api/v1/security/windows-center":
+            if path in ("/api/v1/security/windows-center", "/api/v1/windows/status"):
                 from sentinel.engine.integrations.windows_security_center import (
                     WindowsSecurityCenterBridge,
                 )
@@ -263,6 +263,24 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(
                     HTTPStatus.OK,
                     WindowsSecurityCenterBridge().query_status().to_dict(),
+                )
+                return
+
+            if path == "/api/v1/windows/capabilities":
+                from sentinel.engine.integrations.windows_security_center import (
+                    WindowsSecurityIntegration,
+                )
+
+                self._send_json(
+                    HTTPStatus.OK,
+                    WindowsSecurityIntegration().query_capabilities().to_dict(),
+                )
+                return
+
+            if path == "/api/v1/protection/health":
+                self._send_json(
+                    HTTPStatus.OK,
+                    service.engine.get_unified_protection_status().to_dict(),
                 )
                 return
 
@@ -620,6 +638,7 @@ class SentinelLocalService:
         payload: dict[str, Any] = {
             "engine_version": ENGINE_VERSION,
             "protection_health": self.engine.get_protection_health().to_dict(),
+            "unified_status": self.engine.get_unified_protection_status().to_dict(),
             "definitions": self.engine.get_definition_health(),
             "update_history": self.engine.get_update_history(limit=10),
             "detectors": [d.to_dict() for d in self.engine.get_detector_health()],

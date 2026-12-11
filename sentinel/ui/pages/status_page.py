@@ -34,6 +34,14 @@ from sentinel.core.constants import (
 )
 from sentinel.core.models import LogEntry
 from sentinel.core.signature_db import SignatureDatabase
+from sentinel.engine.integrations.protection_health import (
+    UnifiedProtectionStatus,
+    aggregate_protection_health,
+)
+from sentinel.engine.integrations.windows_security_center import (
+    RegistrationState,
+    WindowsProtectionStatus,
+)
 from sentinel.ui.widgets.common import (
     LogRow,
     ModuleCard,
@@ -83,6 +91,8 @@ class StatusPage(QWidget):
         self.scanning = False
         self.scan_engine = None
         self.sig_db = SignatureDatabase()
+        self._windows_status: WindowsProtectionStatus | None = None
+        self._unified_status: UnifiedProtectionStatus | None = None
 
         self.log_received.connect(self._on_log_added_ui, Qt.ConnectionType.QueuedConnection)
 
@@ -177,12 +187,12 @@ class StatusPage(QWidget):
         self.hero_eyebrow = QLabel("●  REAL-TIME SHIELD ACTIVE")
         self.hero_eyebrow.setObjectName("heroEyebrow")
         self.hero_eyebrow.setWordWrap(True)
-        self.hero_title = QLabel("Your device is protected")
+        self.hero_title = QLabel("Sentinel protection active")
         self.hero_title.setObjectName("heroTitle")
         self.hero_title.setWordWrap(True)
         self.hero_desc = QLabel(
-            "Local protection modules are running. Sentinel monitors files and local "
-            "activity in the background."
+            "Local protection modules are running. Sentinel monitors watched folders "
+            "in user mode while preserving existing OS antivirus state."
         )
         self.hero_desc.setObjectName("heroDesc")
         self.hero_desc.setWordWrap(True)
@@ -202,6 +212,22 @@ class StatusPage(QWidget):
         meta_row.addWidget(self.definitions_lbl[0])
         meta_row.addStretch()
         mid.addLayout(meta_row)
+        mid.addSpacing(8)
+
+        facts_row = QGridLayout()
+        facts_row.setHorizontalSpacing(10)
+        facts_row.setVerticalSpacing(8)
+        facts_row.setColumnStretch(0, 1)
+        facts_row.setColumnStretch(1, 1)
+        self.sentinel_fact_lbl = self._meta_block("SENTINEL", "Checking…", elide=False)
+        self.win_reg_fact_lbl = self._meta_block("WINDOWS REG", "Unknown", elide=False)
+        self.primary_av_fact_lbl = self._meta_block("PRIMARY AV", "Not confirmed", elide=False)
+        self.defender_fact_lbl = self._meta_block("DEFENDER", "Unknown", elide=False)
+        facts_row.addWidget(self.sentinel_fact_lbl[0], 0, 0)
+        facts_row.addWidget(self.win_reg_fact_lbl[0], 0, 1)
+        facts_row.addWidget(self.primary_av_fact_lbl[0], 1, 0)
+        facts_row.addWidget(self.defender_fact_lbl[0], 1, 1)
+        mid.addLayout(facts_row)
         mid.addStretch()
         outer.addLayout(mid, 1)
 
@@ -259,7 +285,7 @@ class StatusPage(QWidget):
 
         return card
 
-    def _meta_block(self, label, value):
+    def _meta_block(self, label, value, *, elide: bool = True):
         chip = QFrame()
         chip.setProperty("class", "metaChip")
         chip.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -268,7 +294,7 @@ class StatusPage(QWidget):
         lay.setSpacing(2)
         lbl = QLabel(label)
         lbl.setProperty("class", "metaLabel")
-        val = _ElidingLabel(str(value))
+        val = _ElidingLabel(str(value)) if elide else QLabel(str(value))
         val.setProperty("class", "metaValue")
         lay.addWidget(lbl)
         lay.addWidget(val)
@@ -460,11 +486,25 @@ class StatusPage(QWidget):
             "INFO", f"All protection modules {'enabled' if enable_all else 'disabled'}"
         )
 
+    def set_windows_status(self, windows_status: WindowsProtectionStatus | None) -> None:
+        """Apply externally queried read-only Windows Security Center diagnostics and refresh UI."""
+        self._windows_status = windows_status
+        self._update_protection_state()
+
     def _update_protection_state(self):
         active = self.main_window.modules.get_active_count()
         total = self.main_window.modules.get_total_count()
         rt = getattr(self.main_window, "realtime", None)
         rt_health = rt.get_health() if rt is not None and hasattr(rt, "get_health") else {}
+        engine = getattr(rt, "_engine", None) if rt is not None else None
+        unified = aggregate_protection_health(
+            engine=engine,
+            realtime_health=rt_health or None,
+            windows_status=self._windows_status,
+            include_windows_diagnostics=False,
+        )
+        self._unified_status = unified
+
         rt_stats = rt.get_statistics() if rt is not None else {}
         realtime_on = bool(rt_health.get("enabled", rt_stats.get("enabled", False)))
         rt_errors = int(rt_health.get("monitoring_errors", rt_stats.get("monitoring_errors", 0)))
@@ -474,10 +514,10 @@ class StatusPage(QWidget):
         tamper_issues = list(rt_health.get("tamper_issues", []) or [])
         startup_status = str(rt_health.get("startup_reconcile_status", "not_run"))
         coverage_pct = int(round(float(rt_health.get("coverage_ratio", 1.0)) * 100.0))
-        rt_state = str(rt_health.get("state", "active" if realtime_on else "stopped"))
+        rt_state = unified.state
 
         degraded = (
-            rt_state in ("degraded", "error")
+            unified.degraded
             or rt_errors > 0
             or rt_unrecovered > 0
             or pending_jobs > 0
@@ -485,6 +525,41 @@ class StatusPage(QWidget):
             or len(tamper_issues) > 0
             or startup_status in ("pending", "in_progress", "partial", "failed")
         )
+
+        # Populate distinct Section 7 facts (never collapsed into one generic "Protected" badge)
+        if active == 0:
+            sentinel_fact = "Paused"
+        elif degraded:
+            sentinel_fact = "Degraded" if rt_state != "error" else "Error"
+        elif active < total:
+            sentinel_fact = f"Partial ({active}/{total})"
+        elif unified.system_wide_coverage:
+            sentinel_fact = "Active (kernel + user)"
+        elif realtime_on:
+            sentinel_fact = "Active (user-mode)"
+        else:
+            sentinel_fact = "Active (on-demand)"
+        self.sentinel_fact_lbl[1].setText(sentinel_fact)
+
+        reg_map = {
+            RegistrationState.PRIMARY_CONFIRMED.value: "Confirmed",
+            RegistrationState.REGISTERED_NOT_PRIMARY.value: "Registered (not primary)",
+            RegistrationState.NOT_REGISTERED.value: "Not registered",
+            RegistrationState.PROTECTION_DEGRADED.value: "Degraded (withheld)",
+            RegistrationState.UNKNOWN.value: "Unknown",
+        }
+        self.win_reg_fact_lbl[1].setText(
+            reg_map.get(unified.windows_registration_state, unified.windows_registration_state)
+        )
+        self.primary_av_fact_lbl[1].setText(
+            "Confirmed" if unified.primary_av_confirmed else "Not primary"
+        )
+        def_map = {
+            "enabled": "Active",
+            "disabled": "Disabled",
+            "unknown": "Unknown",
+        }
+        self.defender_fact_lbl[1].setText(def_map.get(unified.defender_realtime_state, "Unknown"))
 
         if active == total and total > 0:
             if degraded:
@@ -497,60 +572,64 @@ class StatusPage(QWidget):
                     details.append(f"startup check {startup_status}")
                 if tamper_issues:
                     details.append(f"{len(tamper_issues)} integrity alert(s)")
+                if not unified.definitions_current:
+                    details.append(f"definitions {unified.definition_freshness}")
+                if not unified.update_healthy:
+                    details.append("definition update failed")
+                if not unified.remediation_ready:
+                    details.append("quarantine unavailable")
+                if unified.failed_detectors or unified.degraded_detectors:
+                    details.append("detector degraded")
                 if rt_errors > 0 and not details:
                     details.append(f"{rt_errors} monitor error(s)")
                 summary_txt = ", ".join(details) if details else "reduced coverage"
                 self.hero_eyebrow.setText(
-                    f"●  REAL-TIME {rt_state.upper()} ({summary_txt})"
+                    f"●  SENTINEL {rt_state.upper()} ({summary_txt})"
                 )
                 self.hero_eyebrow.setStyleSheet(f"color: {CORAL if rt_state == 'error' else AMBER};")
             else:
-                self.hero_eyebrow.setText(
-                    f"●  REAL-TIME SHIELD ACTIVE ({coverage_pct}% coverage)"
+                scope_txt = (
+                    "KERNEL + USER-MODE ACTIVE"
+                    if unified.system_wide_coverage
+                    else f"USER-MODE SHIELD ACTIVE ({coverage_pct}% roots)"
                     if realtime_on
-                    else "●  MODULES ACTIVE"
+                    else "ON-DEMAND MODULES ACTIVE"
                 )
+                self.hero_eyebrow.setText(f"●  {scope_txt}")
                 self.hero_eyebrow.setStyleSheet(f"color: {MINT};")
-            self.hero_title.setText("Your device is protected" if not degraded else "Protection health degraded")
+
+            self.hero_title.setText(
+                "Protection health degraded" if degraded else "Sentinel protection active"
+            )
             if not degraded:
-                self.hero_desc.setText(
-                    f"All {total} protection modules are enabled. Sentinel monitors watched folders "
-                    f"({coverage_pct}% configured root coverage) with full integrity verification."
-                )
+                if unified.system_wide_coverage:
+                    self.hero_desc.setText(
+                        f"All {total} modules, definitions ({unified.definition_version}), and native "
+                        "service/driver enforcement are healthy."
+                    )
+                else:
+                    self.hero_desc.setText(
+                        f"All {total} modules and definitions ({unified.definition_version}) are healthy "
+                        f"for user-mode watched folders ({coverage_pct}% coverage). Kernel driver / MVI "
+                        "primary OS registration is not active."
+                    )
             else:
+                reason_bits = list(unified.reasons[:3])
                 self.hero_desc.setText(
                     "Protection coverage or health is degraded: "
-                    + (
-                        f"failed roots: {', '.join(list(failed_roots.keys())[:3])}. "
-                        if failed_roots
-                        else ""
-                    )
-                    + (
-                        f"Integrity alerts: {', '.join(tamper_issues[:2])}. "
-                        if tamper_issues
-                        else ""
-                    )
-                    + (
-                        f"Startup reconciliation: {startup_status}. "
-                        if startup_status in ("pending", "in_progress", "partial", "failed")
-                        else ""
-                    )
-                    + (
-                        f"Pending directory recovery jobs: {pending_jobs}."
-                        if pending_jobs > 0
-                        else "Review health diagnostics before relying on real-time enforcement."
-                    )
+                    + ("; ".join(reason_bits) + ". " if reason_bits else "")
+                    + "Review health diagnostics before relying on real-time enforcement."
                 )
             if not self.scanning:
                 ring_color = CORAL if rt_state == "error" else (AMBER if degraded else MINT)
                 self.ring.set_color(ring_color)
                 self.ring.set_progress(100.0 if not failed_roots else float(coverage_pct))
                 self.ring.set_idle_pulse(True)
-                self.ring.status_lbl.setText("Degraded" if degraded else "Protected")
+                self.ring.status_lbl.setText(
+                    "Error" if rt_state == "error" else ("Degraded" if degraded else "Active")
+                )
                 self.ring.sub_lbl.setText(
-                    f"{active}/{total} modules\n{coverage_pct}% coverage"
-                    if realtime_on or degraded
-                    else f"{active}/{total} modules active"
+                    f"{active}/{total} modules\n{'kernel+user' if unified.system_wide_coverage else 'user-mode'}"
                 )
         elif active > 0:
             self.hero_eyebrow.setText("●  PARTIAL PROTECTION")
@@ -558,7 +637,7 @@ class StatusPage(QWidget):
             self.hero_title.setText("Some modules are turned off")
             self.hero_desc.setText(
                 f"{active} of {total} protection modules are active. Enable remaining modules "
-                "below for full coverage."
+                "below for full user-mode coverage."
             )
             if not self.scanning:
                 self.ring.set_color(AMBER)

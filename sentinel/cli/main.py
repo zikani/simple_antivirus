@@ -165,6 +165,35 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         engine.shutdown()
 
 
+def _cmd_scan_process(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        res = engine.scan_process_memory(
+            int(args.pid),
+            max_regions=int(args.max_regions),
+            max_bytes_per_region=int(args.max_bytes_per_region),
+            total_max_bytes=int(args.total_max_bytes),
+            include_readonly=bool(args.include_readonly),
+        )
+        if args.json:
+            print(json.dumps(res.to_dict(), indent=2))
+        else:
+            print(
+                f"Process {res.pid} memory scan: status={res.status.value}, verdict={res.verdict.value}, "
+                f"regions={res.regions_scanned}, inaccessible={res.regions_inaccessible}, "
+                f"bytes={res.bytes_scanned}, complete={res.inspection_complete}"
+            )
+            if res.reason:
+                print(f"  reason: {res.reason}")
+        if res.verdict.value in ("malicious", "suspicious", "test_artifact"):
+            return EXIT_THREAT
+        if not res.inspection_complete:
+            return EXIT_INCOMPLETE
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
 def _cmd_update(args: argparse.Namespace) -> int:
     engine = _build_engine(args)
     try:
@@ -500,23 +529,26 @@ def _cmd_protection(args: argparse.Namespace) -> int:
     engine = _build_engine(args)
     try:
         health = engine.get_protection_health().to_dict()
+        unified = engine.get_unified_protection_status().to_dict()
         self_defense = engine.get_self_defense_status()
         payload = {
             "health": health,
+            "unified_status": unified,
             "self_defense": self_defense,
         }
         if args.json:
             print(json.dumps(payload, indent=2))
         else:
             print("Sentinel protection health:")
-            print(f"  State:                {health['state']}")
-            print(f"  Kernel mode verified: {health['kernel_mode_verified']}")
-            print(f"  Parity mode:          {health['defender_parity_mode']}")
-            print(f"  Definitions loaded:   {health['definitions_loaded']}")
-            print(f"  Detectors ready:      {health['detectors_ready']}/{health['detectors_total']}")
+            print(f"  State:                {unified['state']}")
+            print(f"  Coverage scope:       {unified['coverage_scope']}")
+            print(f"  System-wide coverage: {unified['system_wide_coverage']}")
+            print(f"  Kernel mode verified: {unified['kernel_mode_verified']}")
+            print(f"  Definitions loaded:   v{unified['definition_version']} ({unified['definition_freshness']})")
+            print(f"  Detectors ready:      {unified['detectors_ready']}/{unified['detectors_total']}")
             print(f"  Self-defense healthy: {self_defense.get('healthy')}")
-            if health.get("reasons"):
-                for reason in health["reasons"]:
+            if unified.get("reasons"):
+                for reason in unified["reasons"]:
                     print(f"  reason: {reason}")
         return EXIT_CLEAN
     finally:
@@ -606,6 +638,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--max-workers", type=int, default=4, help="Bounded scanning worker threads.")
     p_scan.add_argument("--progress", action="store_true", help="Print scan progress to stderr.")
     p_scan.set_defaults(func=_cmd_scan)
+
+    p_mscan = sub.add_parser("scan-process", parents=[common], help="Scan bounded readable memory regions of a running PID.")
+    p_mscan.add_argument("pid", type=int, help="Target process ID.")
+    p_mscan.add_argument("--max-regions", type=int, default=64, help="Maximum memory regions to inspect.")
+    p_mscan.add_argument("--max-bytes-per-region", type=int, default=4 * 1024 * 1024, help="Maximum bytes read per region.")
+    p_mscan.add_argument("--total-max-bytes", type=int, default=32 * 1024 * 1024, help="Maximum total bytes scanned.")
+    p_mscan.add_argument("--include-readonly", action="store_true", help="Also scan read-only mapped regions.")
+    p_mscan.set_defaults(func=_cmd_scan_process)
 
     p_upd = sub.add_parser("update", parents=[common], help="Verify and apply signed definition updates or baseline sync.")
     p_upd.add_argument("--file", help="Path to local signed definition manifest JSON.")

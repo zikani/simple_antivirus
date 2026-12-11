@@ -885,6 +885,7 @@ class SettingsPage(QWidget):
             self.sig_db.sync_with_definition_store(store)
             if hasattr(self.main_window, "realtime"):
                 self.main_window.realtime.reload_definitions()
+                self.main_window.realtime.record_update_result(True)
             else:
                 SignatureChecker(self.sig_db).clear_cache()
 
@@ -895,17 +896,25 @@ class SettingsPage(QWidget):
             self.def_status_lbl.show()
             self._refresh_definitions_label()
             status_page = self.main_window.pages.get("status")
-            if status_page and hasattr(status_page, "_refresh_stats"):
-                status_page._refresh_stats()
+            if status_page:
+                if hasattr(status_page, "_refresh_stats"):
+                    status_page._refresh_stats()
+                if hasattr(status_page, "_update_protection_state"):
+                    status_page._update_protection_state()
             privacy_page = self.main_window.pages.get("privacy")
             if privacy_page and hasattr(privacy_page, "refresh_data"):
                 privacy_page.refresh_data()
         else:
+            if hasattr(self.main_window, "realtime"):
+                self.main_window.realtime.record_update_result(False, message)
             self.main_window.logger.log("WARNING", f"Definition update failed: {message}")
             self.def_status_lbl.setStyleSheet(f"color: {CORAL}; font-size: 11.5px;")
             self.def_status_lbl.setText(f"Update rejected: {message}")
             self.def_status_lbl.show()
             self._refresh_definitions_label()
+            status_page = self.main_window.pages.get("status")
+            if status_page and hasattr(status_page, "_update_protection_state"):
+                status_page._update_protection_state()
 
     def _update_definitions(self):
         self._start_definition_worker(feed_url=self.feed_url_edit.text().strip())

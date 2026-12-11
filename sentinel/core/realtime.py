@@ -336,6 +336,7 @@ class RealTimeProtection(QObject):
         startup_reconcile: bool = True,
         recovery_db_path: Optional[Path] = None,
         behavioral_monitoring: bool = True,
+        native_probe: Optional[Any] = None,
     ):
         super().__init__()
         self.settings = settings or SettingsStore()
@@ -346,6 +347,9 @@ class RealTimeProtection(QObject):
         self.signature_checker = SignatureChecker(self.signature_db)
         self._engine = SentinelEngine.default()
         self._behavioral_enabled = bool(behavioral_monitoring)
+        self._native_probe = native_probe
+        self._native_audit_cache: Optional[dict[str, Any]] = None
+        self._native_audit_checked_at: float = 0.0
         self.behavioral_monitor: BehavioralMonitorEngine = self._engine.create_behavioral_monitor()
         self.behavioral_monitor._on_alert = self._on_behavioral_alert
         self.usb_monitor = self._engine.create_usb_monitor(
@@ -394,6 +398,8 @@ class RealTimeProtection(QObject):
         self._tamper_issues: list[str] = []
         self._monitoring_errors = 0
         self._last_error: Optional[str] = None
+        self._last_update_error: Optional[str] = None
+        self._remediation_error: Optional[str] = None
         self._restarts_attempted = 0
 
     def _on_usb_event(self, event: USBScanEvent) -> None:
@@ -459,6 +465,106 @@ class RealTimeProtection(QObject):
             self._tamper_issues = list(issues)
         self._update_health()
 
+    def record_update_result(self, success: bool, error: Optional[str] = None) -> None:
+        """Track definition update success/failure as part of protection health (WDI-008)."""
+        with self._lock:
+            self._last_update_error = None if success else (str(error or "definition_update_failed"))
+        self._update_health()
+
+    def set_remediation_error(self, error: Optional[str]) -> None:
+        """Expose remediation/quarantine subsystem failures inside real-time protection health."""
+        with self._lock:
+            self._remediation_error = str(error) if error else None
+        self._update_health()
+
+    def refresh_native_status(self) -> dict[str, Any]:
+        """Independently probe native Windows service, named-pipe IPC, and minifilter state."""
+        if self._native_probe is not None:
+            audit = dict(self._native_probe())
+        else:
+            from sentinel.engine.integrations.protection_health import query_native_component_audit
+
+            audit = query_native_component_audit(engine=self._engine)
+        service_healthy = bool(audit.get("service_healthy", False))
+        driver_healthy = bool(audit.get("driver_healthy", False))
+        audit["system_wide_coverage"] = bool(service_healthy and driver_healthy)
+        audit["kernel_mode_verified"] = bool(audit["system_wide_coverage"])
+        self._native_audit_cache = audit
+        self._native_audit_checked_at = time.monotonic()
+        return dict(audit)
+
+    def _get_native_audit(self) -> dict[str, Any]:
+        if self._native_probe is not None:
+            return self.refresh_native_status()
+        now = time.monotonic()
+        if self._native_audit_cache is None or (now - self._native_audit_checked_at) >= 5.0:
+            return self.refresh_native_status()
+        return dict(self._native_audit_cache)
+
+    def _check_remediation_ready(self) -> tuple[bool, Optional[str]]:
+        if self._remediation_error:
+            return False, self._remediation_error
+        q = self.quarantine
+        if q is None:
+            return False, "quarantine_manager_missing"
+        vault_path = getattr(q, "_quarantine_path", None)
+        if vault_path is None:
+            return False, "quarantine_vault_unconfigured"
+        try:
+            vp = Path(vault_path)
+            if not vp.exists() or not vp.is_dir():
+                return False, f"quarantine_vault_missing: {vp}"
+            if getattr(q, "_service", None) is None:
+                return False, "quarantine_service_unavailable"
+            if getattr(q, "db", None) is not None:
+                q.get_count()
+        except Exception as exc:
+            return False, str(exc)
+        return True, None
+
+    def _evaluate_engine_subsystems(self) -> dict[str, Any]:
+        try:
+            def_health = self._engine.get_definition_health()
+        except Exception as exc:
+            def_health = {"freshness": "empty", "version": "0.0.0", "error": str(exc)}
+        try:
+            eng_health = self._engine.get_protection_health()
+        except Exception as exc:
+            eng_health = None
+            logger.debug("Engine health probe failed: %s", exc)
+
+        freshness = str(def_health.get("freshness", "empty"))
+        def_version = str(def_health.get("version", "0.0.0"))
+        if eng_health is not None:
+            det_ready = int(eng_health.detectors_ready)
+            det_total = int(eng_health.detectors_total)
+            degraded_det = list(eng_health.degraded_detectors)
+            failed_det = list(eng_health.failed_detectors)
+            stuck_workers = int(eng_health.stuck_detector_workers)
+            self_defense_ok = bool(eng_health.self_defense_healthy)
+            eng_state = eng_health.state.value
+        else:
+            det_ready = 0
+            det_total = 0
+            degraded_det = []
+            failed_det = ["engine_unavailable"]
+            stuck_workers = 0
+            self_defense_ok = False
+            eng_state = "failed"
+
+        return {
+            "definition_version": def_version,
+            "definition_freshness": freshness,
+            "definitions_current": freshness == "fresh",
+            "detectors_ready": det_ready,
+            "detectors_total": det_total,
+            "degraded_detectors": degraded_det,
+            "failed_detectors": failed_det,
+            "stuck_detector_workers": stuck_workers,
+            "self_defense_healthy": self_defense_ok,
+            "engine_state": eng_state,
+        }
+
     def _compute_coverage_ratio(self) -> float:
         watched = len(self._watched_paths)
         failed = len(self._failed_roots)
@@ -474,6 +580,7 @@ class RealTimeProtection(QObject):
             return ProtectionHealth.STOPPED, []
 
         reasons: list[str] = []
+        fatal_reasons: list[str] = []
         observer_alive = bool(self._observer and self._observer.is_alive())
         worker_alive = bool(self._worker_thread and self._worker_thread.is_alive())
         try:
@@ -486,6 +593,12 @@ class RealTimeProtection(QObject):
             reasons.append("observer_not_alive")
         if not worker_alive:
             reasons.append("worker_not_alive")
+        if not observer_alive and not worker_alive:
+            fatal_reasons.append("observer_and_worker_stopped")
+
+        qsize = self._event_queue.qsize()
+        if qsize >= max(1, int(self._queue_maxsize)):
+            reasons.append("event_queue_saturated")
         if self._unrecovered_drops > 0 or job_counts["pending"] > 0:
             reasons.append("event_queue_overflow")
         if job_counts["pending"] > 0:
@@ -508,10 +621,38 @@ class RealTimeProtection(QObject):
         if self._tamper_issues:
             reasons.append("integrity_tamper_detected")
 
+        # WDI-008 required subsystem audits: definitions, scanner readiness, updates, remediation
+        sub = self._evaluate_engine_subsystems()
+        freshness = sub["definition_freshness"]
+        if freshness == "empty":
+            reasons.append("definitions_empty")
+            fatal_reasons.append("definitions_empty")
+        elif freshness != "fresh":
+            reasons.append(f"definitions_{freshness}")
+
+        if sub["detectors_ready"] == 0 or sub["engine_state"] == "failed":
+            reasons.append("scanner_no_ready_detectors")
+            fatal_reasons.append("scanner_no_ready_detectors")
+        if sub["failed_detectors"]:
+            reasons.append("scanner_failed_detectors")
+        if sub["degraded_detectors"]:
+            reasons.append("scanner_degraded_detectors")
+        if sub["stuck_detector_workers"] > 0:
+            reasons.append("scanner_stuck_detector_workers")
+        if not sub["self_defense_healthy"]:
+            reasons.append("self_defense_unhealthy")
+
+        if self._last_update_error:
+            reasons.append("definition_update_failed")
+
+        rem_ready, _rem_err = self._check_remediation_ready()
+        if not rem_ready:
+            reasons.append("remediation_unavailable")
+
         # Preserve order without duplicates
         unique_reasons = list(dict.fromkeys(reasons))
 
-        if not observer_alive and not worker_alive:
+        if fatal_reasons:
             return ProtectionHealth.ERROR, unique_reasons
         if unique_reasons:
             return ProtectionHealth.DEGRADED, unique_reasons
@@ -1363,6 +1504,7 @@ class RealTimeProtection(QObject):
         self._engine.reload_definitions()
         self.signature_db.sync_with_definition_store(self._engine.definition_store)
         self.signature_checker.clear_cache()
+        self._last_update_error = None
         self.invalidate_recovery_generation(reset_active_jobs=True)
         return self._engine.definition_store.version
 
@@ -1370,6 +1512,19 @@ class RealTimeProtection(QObject):
         """Return explicit real-time protection health state, coverage, and recovery telemetry."""
         state, reasons = self._compute_health()
         job_counts = self._recovery_store.counts()
+        sub = self._evaluate_engine_subsystems()
+        rem_ready, rem_err = self._check_remediation_ready()
+        native = self._get_native_audit()
+        qsize = self._event_queue.qsize()
+        sat_ratio = round(min(1.0, qsize / max(1, self._queue_maxsize)), 4)
+        sys_wide = bool(native.get("system_wide_coverage", False))
+        if not self._enabled:
+            scope = "on_demand_only"
+        elif sys_wide:
+            scope = "kernel_and_user_mode"
+        else:
+            scope = "user_mode_watched_folders"
+
         return {
             "state": state.value,
             "enabled": self._enabled,
@@ -1380,6 +1535,29 @@ class RealTimeProtection(QObject):
             "failed_roots": dict(self._failed_roots),
             "skipped_roots": dict(self._skipped_roots),
             "coverage_ratio": self._compute_coverage_ratio(),
+            "coverage_scope": scope,
+            "system_wide_coverage": sys_wide,
+            "native_service_healthy": bool(native.get("service_healthy", False)),
+            "native_driver_healthy": bool(native.get("driver_healthy", False)),
+            "ipc_connected": bool(native.get("ipc_connected", False)),
+            "kernel_mode_verified": sys_wide,
+            "definition_version": sub["definition_version"],
+            "definition_freshness": sub["definition_freshness"],
+            "definitions_current": sub["definitions_current"],
+            "detectors_ready": sub["detectors_ready"],
+            "detectors_total": sub["detectors_total"],
+            "degraded_detectors": sub["degraded_detectors"],
+            "failed_detectors": sub["failed_detectors"],
+            "stuck_detector_workers": sub["stuck_detector_workers"],
+            "self_defense_healthy": sub["self_defense_healthy"],
+            "update_healthy": self._last_update_error is None,
+            "last_update_error": self._last_update_error,
+            "remediation_ready": rem_ready,
+            "remediation_error": rem_err,
+            "queue_size": qsize,
+            "queue_maxsize": self._queue_maxsize,
+            "queue_saturation_ratio": sat_ratio,
+            "queue_saturated": qsize >= self._queue_maxsize,
             "dirty_dirs_pending": len(self._dirty_dirs),
             "pending_recovery_jobs": job_counts["pending"],
             "completed_recovery_jobs": job_counts["completed"],

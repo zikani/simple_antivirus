@@ -274,7 +274,13 @@ class ScansPage(QWidget):
         if folder:
             self._start_scan(ScanType.CUSTOM, custom_path=folder)
 
-    def _start_scan(self, scan_type: ScanType, custom_path: str = None):
+    def _start_scan(
+        self,
+        scan_type: ScanType,
+        custom_path: str = None,
+        *,
+        low_priority: Optional[bool] = None,
+    ):
         if self.scanning:
             return
 
@@ -295,6 +301,7 @@ class ScansPage(QWidget):
             settings=self.main_window.settings,
             logger=self.main_window.logger,
             quarantine=self.main_window.quarantine,
+            low_priority=low_priority,
         )
         self.scan_engine.progress.connect(self._on_scan_progress, Qt.ConnectionType.QueuedConnection)
         self.scan_engine.threat_found.connect(self._on_threat_found, Qt.ConnectionType.QueuedConnection)

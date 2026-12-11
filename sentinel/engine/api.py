@@ -46,6 +46,14 @@ from sentinel.engine.response.tamper import (
 )
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
 from sentinel.engine.scanning.cache import ScanCache, get_shared_scan_cache
+from sentinel.engine.scanning.memory_scanner import (
+    DEFAULT_MAX_BYTES_PER_REGION,
+    DEFAULT_MAX_REGIONS,
+    DEFAULT_TOTAL_MAX_BYTES,
+    ProcessMemoryScanResult,
+    ProcessRegionReader,
+    scan_process_memory as _scan_process_memory,
+)
 from sentinel.utils.paths import app_data_dir, quarantine_dir, signatures_path
 
 
@@ -503,6 +511,70 @@ class SentinelEngine:
             detector_timeout_seconds=detector_timeout_seconds,
         )
 
+    def scan_process_memory(
+        self,
+        pid: int,
+        *,
+        max_regions: int = DEFAULT_MAX_REGIONS,
+        max_bytes_per_region: int = DEFAULT_MAX_BYTES_PER_REGION,
+        total_max_bytes: int = DEFAULT_TOTAL_MAX_BYTES,
+        include_readonly: bool = False,
+        yara_enabled: bool = True,
+        behavioral_enabled: bool = True,
+        heuristic_sensitivity: str = "medium",
+        detector_timeout_seconds: float = 5.0,
+        region_reader: Optional[ProcessRegionReader] = None,
+    ) -> ProcessMemoryScanResult:
+        """Inspect bounded live process memory regions through active detectors."""
+        return _scan_process_memory(
+            pid,
+            self.scan_buffer,
+            max_regions=max_regions,
+            max_bytes_per_region=max_bytes_per_region,
+            total_max_bytes=total_max_bytes,
+            include_readonly=include_readonly,
+            yara_enabled=yara_enabled,
+            behavioral_enabled=behavioral_enabled,
+            heuristic_sensitivity=heuristic_sensitivity,
+            detector_timeout_seconds=detector_timeout_seconds,
+            region_reader=region_reader,
+        )
+
+    def get_unified_protection_status(
+        self,
+        *,
+        realtime_health: Optional[dict[str, Any]] = None,
+        include_windows_diagnostics: bool = False,
+    ) -> Any:
+        """Return the unified protection and OS integration health snapshot."""
+        from sentinel.engine.integrations.protection_health import aggregate_protection_health
+
+        return aggregate_protection_health(
+            engine=self,
+            realtime_health=realtime_health,
+            include_windows_diagnostics=include_windows_diagnostics,
+        )
+
+    def create_remediation_coordinator(
+        self,
+        *,
+        vault_dir: Optional[Path] = None,
+        audit_db_path: Optional[Path] = None,
+    ) -> Any:
+        """Build a formal RemediationCoordinator with quarantine, delete, and rollback."""
+        from sentinel.engine.response.audit import ResponseAuditLog
+        from sentinel.engine.response.quarantine import RecoverableQuarantineService
+        from sentinel.engine.response.remediation import RemediationCoordinator
+
+        resolved_vault = Path(vault_dir) if vault_dir else quarantine_dir()
+        q_svc = RecoverableQuarantineService(resolved_vault)
+        audit = (
+            ResponseAuditLog(Path(audit_db_path))
+            if audit_db_path is not None
+            else q_svc.audit
+        )
+        return RemediationCoordinator(q_svc, audit_log=audit)
+
     def create_usb_monitor(
         self,
         *,
@@ -609,6 +681,7 @@ __all__ = [
     "FileScanResult",
     "InspectionCompleteness",
     "IntegrityReport",
+    "ProcessMemoryScanResult",
     "ProgressCallback",
     "ProtectionHealth",
     "ProtectionState",
