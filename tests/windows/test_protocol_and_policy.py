@@ -398,6 +398,7 @@ def test_policy_snapshot_anti_rollback_bounds_and_modes() -> None:
 
 
 def test_native_c_service_and_minifilter_contract_suite_compiles_and_passes() -> None:
+    import gc
     import sys
 
     if sys.platform == "win32":
@@ -406,6 +407,7 @@ def test_native_c_service_and_minifilter_contract_suite_compiles_and_passes() ->
         if cmake is None or ctest is None:
             pytest.skip("cmake/ctest not installed in Windows test environment")
 
+        gc.collect()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             for name, src_dir in (
