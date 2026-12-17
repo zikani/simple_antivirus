@@ -336,6 +336,22 @@ SentinelStatusCode sentinel_svc_ingest_driver_record(
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
 
+    if (record->process_id != 0u && record->create_time_100ns != 0u) {
+        int payloadLength = snprintf(
+            (char*)msg.payload,
+            sizeof(msg.payload),
+            "{\\"process_context\\":{\\"process_id\\":%u,"
+            "\\"create_time_100ns\\":%llu}}",
+            (unsigned)record->process_id,
+            (unsigned long long)record->create_time_100ns
+        );
+        if (payloadLength <= 0 || (size_t)payloadLength >= sizeof(msg.payload)) {
+            ctx->health.rejected_messages += 1u;
+            return SENTINEL_STATUS_INVALID_LENGTH;
+        }
+        msg.header.payload_length = (uint32_t)payloadLength;
+    }
+
     return sentinel_svc_submit_message(ctx, &msg, 1u);
 }
 
