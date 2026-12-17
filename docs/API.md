@@ -55,7 +55,7 @@ Default detectors:
 - `ELFStaticAnalyzer` — ELF static analysis
 - `DocumentStaticAnalyzer` — document/container risk indicators
 - `ScriptStaticAnalyzer` — script/static indicators
-- `ClamAVDetector` — optional ClamAV signature integration
+- `imported-signature detector` — optional imported signature scanning
 
 ### Definitions and updates
 
@@ -170,7 +170,7 @@ The CLI has no PyQt6 dependency and emits text or JSON (`--json`). Common global
 | `tamper verify` | Verify integrity, SDDL ACLs, and watchdog. |
 | `tamper enable --passphrase <pass>` | Enable tamper lock. |
 | `tamper disable --passphrase <pass>` | Disable tamper lock after passphrase verification. |
-| `windows status` | Read-only Windows Security Center and Defender diagnostics. |
+| `windows status` | Read-only Windows Security Center and built-in Windows protection diagnostics. |
 | `windows capabilities` | Report OS/build support, MVI/signing eligibility, and compatible mode. |
 | `protection health` | Report actual Sentinel engine, definition, detector, and kernel-mode health. |
 | `kernel status/install/uninstall/start/stop/load-driver/unload-driver` | Manage native `SentinelService` and `sentinel_minifilter` on Windows. |
@@ -215,7 +215,7 @@ with SentinelLocalService(host="127.0.0.1", port=8765, auth_token="dev-token") a
 
 | Path | Description |
 | --- | --- |
-| `/api/v1/status` | Engine version, protection health, definitions, detectors, cache, queue depth, USB status, optional Defender parity. |
+| `/api/v1/status` | Engine version, protection health, definitions, detectors, cache, queue depth, USB status, optional native integration. |
 | `/api/v1/scans` | List scan jobs. |
 | `/api/v1/scans/{scan_id}` | Get one scan job. |
 | `/api/v1/threats` | List recorded threats. |
@@ -278,7 +278,7 @@ Plugin outcomes preserve per-member status, traversal evidence, encrypted/corrup
 - `MockDriverEventSource` — deterministic event source for tests/headless development.
 - `WindowsEventCorrelator` — event coalescing, correlation IDs, live TOCTOU identity revalidation, policy decisions.
 - `WindowsPolicyEngine` — `telemetry_only`, `audit_only`, `controlled_enforce` modes.
-- `WindowsDefenderParityManager` — aggregates ELAM, service, AMSI, WFP, Ob/Cm parity checks.
+- `Windowsbuilt-in Windows protectionParityManager` — aggregates ELAM, service, AMSI, WFP, Ob/Cm parity checks.
 - `WindowsSecurityCenterBridge` — Security Center provider registration/query/default-AV helpers.
 
 ### Native components (`native/`)
