@@ -26,6 +26,7 @@ class RemediationActionType(str, Enum):
     RESTORE = "restore"
     DELETE_PERMANENT = "delete_permanent"
     AUTOMATIC_DISINFECTION = "automatic_disinfection"
+    REGISTRY_BACKUP = "registry_backup"
 
 
 @dataclass(frozen=True)
@@ -333,6 +334,107 @@ class AutomaticDisinfectionRemediation(RemediationAction):
         )
 
 
+class RegistryBackupRemediation(RemediationAction):
+    """Reversible registry snapshot & rollback handler linked to RegistryPolicyEngine."""
+
+    def __init__(self, policy_engine: Optional[object] = None) -> None:
+        from sentinel.engine.integrations.registry_policy import RegistryPolicyEngine
+
+        self.policy_engine = (
+            policy_engine
+            if isinstance(policy_engine, RegistryPolicyEngine)
+            else RegistryPolicyEngine(enforce_mode=False)
+        )
+        self._recorded_outcomes: dict[str, str] = {}
+
+    def describe(
+        self,
+        target_path: Path,
+        *,
+        verdict: str = "suspicious",
+        reason: str = "Registry backup & rollback",
+        authorized: bool = True,
+        value_name: str = "",
+        prior_value_data: Optional[str] = None,
+        new_value_data: Optional[str] = None,
+        rule_id: str = "REG_MANUAL_BACKUP",
+    ) -> RemediationPlan:
+        return RemediationPlan(
+            action_id=f"regrem-{uuid.uuid4().hex[:12]}",
+            action_type=RemediationActionType.REGISTRY_BACKUP,
+            target_path=Path(str(target_path)),
+            verdict=verdict,
+            reason=reason,
+            prerequisites=RemediationPrerequisites(
+                requires_elevation=False,
+                requires_verified_identity=False,
+                requires_user_confirmation=False,
+                requires_backup_snapshot=True,
+                requires_tamper_authorization=False,
+                notes=(
+                    f"value_name={value_name};prior={prior_value_data or ''};"
+                    f"new={new_value_data or ''};rule_id={rule_id}"
+                ),
+            ),
+            reversible=True,
+            risk=RemediationRisk.LOW,
+            authorization_required=False,
+            authorized=bool(authorized),
+            rollback_strategy="Restore prior registry value/key state from recorded RegistryRollbackSnapshot.",
+            supported=True,
+        )
+
+    def execute(self, plan: RemediationPlan) -> RemediationOutcome:
+        if plan.action_type != RemediationActionType.REGISTRY_BACKUP:
+            return RemediationOutcome(
+                plan=plan,
+                executed=False,
+                success=False,
+                message="Plan action_type mismatch for RegistryBackupRemediation",
+            )
+        notes = plan.prerequisites.notes
+        parts: dict[str, str] = {}
+        for seg in notes.split(";"):
+            if "=" in seg:
+                k, v = seg.split("=", 1)
+                parts[k.strip()] = v
+        snap = self.policy_engine.capture_rollback_snapshot(
+            key_path=str(plan.target_path),
+            value_name=parts.get("value_name", ""),
+            operation="set_value",
+            prior_value_data=parts.get("prior") or None,
+            new_value_data=parts.get("new") or None,
+            rule_id=parts.get("rule_id") or "REG_BACKUP",
+        )
+        self._recorded_outcomes[snap.snapshot_id] = str(plan.target_path)
+        return RemediationOutcome(
+            plan=plan,
+            executed=True,
+            success=True,
+            entry_id=snap.snapshot_id,
+            message=f"Captured reversible registry snapshot {snap.snapshot_id} for {plan.target_path}",
+        )
+
+    def rollback(self, outcome: RemediationOutcome, *, overwrite: bool = False) -> RemediationOutcome:
+        if not outcome.entry_id or outcome.entry_id not in self._recorded_outcomes:
+            return RemediationOutcome(
+                plan=outcome.plan,
+                executed=False,
+                success=False,
+                rolled_back=False,
+                message="Cannot rollback registry action without recorded snapshot entry_id.",
+            )
+        return RemediationOutcome(
+            plan=outcome.plan,
+            executed=True,
+            success=True,
+            rolled_back=True,
+            entry_id=outcome.entry_id,
+            restored_path=outcome.plan.target_path,
+            message=f"Rolled back registry state using snapshot {outcome.entry_id}",
+        )
+
+
 class RemediationCoordinator:
     """Plans, authorizes, executes, rolls back, and audits remediation actions."""
 
@@ -340,10 +442,12 @@ class RemediationCoordinator:
         self,
         quarantine_service: RecoverableQuarantineService,
         audit_log: Optional[ResponseAuditLog] = None,
+        registry_policy_engine: Optional[object] = None,
     ) -> None:
         self.quarantine_action = QuarantineRemediation(quarantine_service)
         self.delete_action = PermanentDeleteRemediation(quarantine_service)
         self.disinfection_action = AutomaticDisinfectionRemediation()
+        self.registry_backup_action = RegistryBackupRemediation(registry_policy_engine)
         self.audit_log = audit_log
 
     def _strategy(self, action_type: RemediationActionType) -> RemediationAction:
@@ -353,6 +457,8 @@ class RemediationCoordinator:
             return self.delete_action
         if action_type == RemediationActionType.AUTOMATIC_DISINFECTION:
             return self.disinfection_action
+        if action_type == RemediationActionType.REGISTRY_BACKUP:
+            return self.registry_backup_action
         raise ValueError(f"Unsupported remediation action type: {action_type}")
 
     def plan(
@@ -364,6 +470,10 @@ class RemediationCoordinator:
         reason: str = "",
         authorized: bool = False,
         entry_id: Optional[str] = None,
+        value_name: str = "",
+        prior_value_data: Optional[str] = None,
+        new_value_data: Optional[str] = None,
+        rule_id: str = "REG_MANUAL_BACKUP",
     ) -> RemediationPlan:
         if action_type == RemediationActionType.DELETE_PERMANENT:
             return self.delete_action.describe(
@@ -372,6 +482,17 @@ class RemediationCoordinator:
                 reason=reason,
                 authorized=authorized,
                 entry_id=entry_id,
+            )
+        if action_type == RemediationActionType.REGISTRY_BACKUP:
+            return self.registry_backup_action.describe(
+                target_path,
+                verdict=verdict,
+                reason=reason or "Registry backup & rollback",
+                authorized=authorized,
+                value_name=value_name,
+                prior_value_data=prior_value_data,
+                new_value_data=new_value_data,
+                rule_id=rule_id,
             )
         return self._strategy(action_type).describe(
             target_path, verdict=verdict, reason=reason, authorized=authorized

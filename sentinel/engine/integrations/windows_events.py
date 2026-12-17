@@ -14,9 +14,24 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from sentinel.engine.api import SentinelEngine
+if TYPE_CHECKING:
+    from sentinel.engine.api import SentinelEngine
+from sentinel.engine.integrations.event_normalizer import (
+    EventNormalizer,
+    IdentityConfidence,
+    NormalizedEventType,
+)
+from sentinel.engine.integrations.incident_timeline import (
+    IncidentTimeline,
+    UnifiedResponseCoordinator,
+)
+from sentinel.engine.integrations.process_graph import ProcessGraph, ProcessNode
+from sentinel.engine.integrations.registry_policy import (
+    RegistryPolicyEngine,
+    RegistryRuleAction,
+)
 from sentinel.engine.integrations.windows_service import (
     AMSIScanBridge,
     AMSIScanResult,
@@ -68,6 +83,10 @@ class CorrelatorMetrics:
     process_exit_events: int = 0
     process_image_correlations: int = 0
     process_file_correlations: int = 0
+    registry_events: int = 0
+    sequence_gaps: int = 0
+    replay_rejections: int = 0
+    reconciliations_triggered: int = 0
     cache_epochs_bumped: int = 0
     outcomes_by_status: dict[str, int] = field(default_factory=dict)
 
@@ -91,7 +110,7 @@ class ProcessInstance:
 
 
 class ProcessIdentityTracker:
-    """Bounded process-instance registry resistant to PID reuse and stale exit events."""
+    """Bounded process-instance registry backed by ProcessGraph (generation-keyed)."""
 
     def __init__(
         self, *, max_processes: int = 4096, max_image_loads: int = 64,
@@ -101,7 +120,11 @@ class ProcessIdentityTracker:
         self.max_image_loads = max(1, int(max_image_loads))
         self.max_file_events = max(1, int(max_file_events))
         self._lock = threading.RLock()
-        self._active: dict[int, ProcessInstance] = {}
+        self.graph = ProcessGraph(
+            max_active=self.max_processes,
+            max_exited=max(64, self.max_processes // 2),
+            max_events_per_node=max(self.max_image_loads, self.max_file_events),
+        )
 
     @staticmethod
     def _valid_pid(value: object) -> bool:
@@ -111,35 +134,34 @@ class ProcessIdentityTracker:
     def _valid_create_time(value: object) -> bool:
         return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
+    def _to_instance(self, node: ProcessNode) -> ProcessInstance:
+        return ProcessInstance(
+            process_id=node.process_id,
+            create_time_100ns=node.create_time_100ns,
+            image_path=node.image_path,
+            parent_process_id=node.parent_process_id,
+            first_seen_utc_ns=node.first_seen_utc_ns,
+            last_seen_utc_ns=node.last_seen_utc_ns,
+            image_loads=node.image_loads[-self.max_image_loads:],
+            file_events=node.file_events[-self.max_file_events:],
+        )
+
     def process_create(
         self, *, process_id: int, create_time_100ns: int, image_path: str,
         parent_process_id: int = 0, timestamp_utc_ns: Optional[int] = None,
+        parent_create_time_100ns: Optional[int] = None,
     ) -> ProcessInstance:
-        if not self._valid_pid(process_id) or not self._valid_create_time(create_time_100ns):
-            raise ValueError("process_id and create_time_100ns must identify a real process instance")
-        if not isinstance(image_path, str) or not image_path or "\x00" in image_path:
-            raise ValueError("image_path must be a non-empty path without NUL characters")
-        if not isinstance(parent_process_id, int) or isinstance(parent_process_id, bool) or parent_process_id < 0:
-            raise ValueError("parent_process_id must be a non-negative integer")
-        now = timestamp_utc_ns or time.time_ns()
-        if not isinstance(now, int) or isinstance(now, bool) or now <= 0:
-            raise ValueError("timestamp_utc_ns must be a positive integer")
-        instance = ProcessInstance(
-            process_id=process_id,
-            create_time_100ns=create_time_100ns,
-            image_path=image_path[:1024],
-            parent_process_id=parent_process_id,
-            first_seen_utc_ns=now,
-            last_seen_utc_ns=now,
-        )
         with self._lock:
-            # A new create event replaces any older instance using the same PID.
-            self._active.pop(process_id, None)
-            if len(self._active) >= self.max_processes:
-                oldest_pid = min(self._active, key=lambda pid: self._active[pid].last_seen_utc_ns)
-                self._active.pop(oldest_pid, None)
-            self._active[process_id] = instance
-        return instance
+            node = self.graph.record_create(
+                process_id=process_id,
+                create_time_100ns=create_time_100ns,
+                image_path=image_path,
+                parent_process_id=parent_process_id,
+                parent_create_time_100ns=parent_create_time_100ns,
+                timestamp_utc_ns=timestamp_utc_ns,
+                identity_confidence=IdentityConfidence.KERNEL_VERIFIED,
+            )
+            return self._to_instance(node)
 
     def image_load(
         self, *, process_id: int, image_path: str,
@@ -147,26 +169,14 @@ class ProcessIdentityTracker:
     ) -> Optional[ProcessInstance]:
         if not self._valid_pid(process_id) or not isinstance(image_path, str) or not image_path:
             return None
-        now = timestamp_utc_ns or time.time_ns()
         with self._lock:
-            current = self._active.get(process_id)
-            if current is None:
-                return None
-            if create_time_100ns is not None and create_time_100ns != current.create_time_100ns:
-                return None
-            loads = (*current.image_loads, image_path[:1024])[-self.max_image_loads:]
-            updated = ProcessInstance(
-                process_id=current.process_id,
-                create_time_100ns=current.create_time_100ns,
-                image_path=current.image_path,
-                parent_process_id=current.parent_process_id,
-                first_seen_utc_ns=current.first_seen_utc_ns,
-                last_seen_utc_ns=now,
-                image_loads=loads,
-                file_events=current.file_events,
+            node = self.graph.attach_image_load(
+                process_id=process_id,
+                image_path=image_path,
+                create_time_100ns=create_time_100ns,
+                timestamp_utc_ns=timestamp_utc_ns,
             )
-            self._active[process_id] = updated
-            return updated
+            return self._to_instance(node) if node is not None else None
 
     def file_event(
         self, *, process_id: int, create_time_100ns: int, image_path: str,
@@ -181,44 +191,35 @@ class ProcessIdentityTracker:
             or "\x00" in image_path
         ):
             return None
-        now = timestamp_utc_ns or time.time_ns()
-        if not isinstance(now, int) or isinstance(now, bool) or now <= 0:
+        if timestamp_utc_ns is not None and (
+            not isinstance(timestamp_utc_ns, int)
+            or isinstance(timestamp_utc_ns, bool)
+            or timestamp_utc_ns <= 0
+        ):
             return None
         with self._lock:
-            current = self._active.get(process_id)
-            if current is None or current.create_time_100ns != create_time_100ns:
-                return None
-            events = (*current.file_events, image_path[:1024])[-self.max_file_events:]
-            updated = ProcessInstance(
-                process_id=current.process_id,
-                create_time_100ns=current.create_time_100ns,
-                image_path=current.image_path,
-                parent_process_id=current.parent_process_id,
-                first_seen_utc_ns=current.first_seen_utc_ns,
-                last_seen_utc_ns=now,
-                image_loads=current.image_loads,
-                file_events=events,
+            node = self.graph.attach_file_event(
+                process_id=process_id,
+                create_time_100ns=create_time_100ns,
+                path=image_path,
+                timestamp_utc_ns=timestamp_utc_ns,
             )
-            self._active[process_id] = updated
-            return updated
+            return self._to_instance(node) if node is not None else None
 
     def process_exit(self, *, process_id: int, create_time_100ns: int) -> bool:
-        if not self._valid_pid(process_id) or not self._valid_create_time(create_time_100ns):
-            return False
         with self._lock:
-            current = self._active.get(process_id)
-            if current is None or current.create_time_100ns != create_time_100ns:
-                return False
-            self._active.pop(process_id, None)
-            return True
+            return self.graph.record_exit(
+                process_id=process_id, create_time_100ns=create_time_100ns
+            )
 
     def get(self, process_id: int) -> Optional[ProcessInstance]:
         with self._lock:
-            return self._active.get(process_id)
+            node = self.graph.get_active(process_id)
+            return self._to_instance(node) if node is not None else None
 
     def snapshot(self) -> tuple[ProcessInstance, ...]:
         with self._lock:
-            return tuple(self._active.values())
+            return tuple(self._to_instance(n) for n in self.graph.active_snapshot())
 
 
 @dataclass(frozen=True)
@@ -393,6 +394,8 @@ class WindowsEventCorrelator:
         engine: SentinelEngine,
         *,
         policy_engine: Optional[WindowsPolicyEngine] = None,
+        registry_engine: Optional[RegistryPolicyEngine] = None,
+        response_coordinator: Optional[UnifiedResponseCoordinator] = None,
         queue_maxsize: int = 256,
         coalesce_window_seconds: float = 0.75,
         scan_timeout_seconds: Optional[float] = None,
@@ -400,6 +403,22 @@ class WindowsEventCorrelator:
         self.bridge = bridge
         self.engine = engine
         self.policy_engine = policy_engine or WindowsPolicyEngine(bridge.active_policy)
+        shared_reg = getattr(engine, "registry_policy_engine", None)
+        self.registry_engine = (
+            registry_engine
+            or (shared_reg if isinstance(shared_reg, RegistryPolicyEngine) else None)
+            or RegistryPolicyEngine(enforce_mode=False)
+        )
+        shared_timeline = getattr(engine, "incident_timeline", None)
+        shared_resp = getattr(engine, "response_coordinator", None)
+        self.response_coordinator = (
+            response_coordinator
+            or (shared_resp if isinstance(shared_resp, UnifiedResponseCoordinator) else None)
+            or UnifiedResponseCoordinator(
+                timeline=shared_timeline if isinstance(shared_timeline, IncidentTimeline) else None
+            )
+        )
+        self.timeline = self.response_coordinator.timeline
         self.coalesce_window_seconds = max(0.0, float(coalesce_window_seconds))
         self.scan_timeout_seconds = scan_timeout_seconds
 
@@ -409,6 +428,7 @@ class WindowsEventCorrelator:
         self._correlation_history: dict[str, list[str]] = {}
         self._metrics = CorrelatorMetrics()
         self.process_tracker = ProcessIdentityTracker()
+        self.process_graph = self.process_tracker.graph
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sentinel-win-evt")
         self._worker_stop = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
@@ -449,6 +469,11 @@ class WindowsEventCorrelator:
                 time.sleep(0.01)
 
     def get_metrics(self) -> CorrelatorMetrics:
+        transport_stats = (
+            self.bridge.get_transport_metrics()
+            if hasattr(self.bridge, "get_transport_metrics")
+            else {}
+        )
         with self._lock:
             return CorrelatorMetrics(
                 processed_events=self._metrics.processed_events,
@@ -467,6 +492,12 @@ class WindowsEventCorrelator:
                 process_exit_events=self._metrics.process_exit_events,
                 process_image_correlations=self._metrics.process_image_correlations,
                 process_file_correlations=self._metrics.process_file_correlations,
+                registry_events=self._metrics.registry_events,
+                sequence_gaps=int(transport_stats.get("sequence_gaps", self._metrics.sequence_gaps) or 0),
+                replay_rejections=int(transport_stats.get("replay_rejections", self._metrics.replay_rejections) or 0),
+                reconciliations_triggered=int(
+                    transport_stats.get("reconciliations_triggered", self._metrics.reconciliations_triggered) or 0
+                ),
                 cache_epochs_bumped=self._metrics.cache_epochs_bumped,
                 outcomes_by_status=dict(self._metrics.outcomes_by_status),
             )
@@ -612,13 +643,16 @@ class WindowsEventCorrelator:
         self.policy_engine.update_snapshot(self.bridge.active_policy)
         identity = msg.file_identity
         mode = self.policy_engine.snapshot.mode
+        normalized = EventNormalizer.from_driver_message(msg)
+        proc_gen = normalized.process.generation_key()
+        proc_img = normalized.process.image_path
 
         process_event = msg.payload.get("process_event")
         if isinstance(process_event, dict):
             self.ingest_process_event(process_event)
 
         process_context = msg.payload.get("process_context")
-        if isinstance(process_context, dict) and identity is not None:
+        if isinstance(process_context, dict) and identity is not None and normalized.event_type != NormalizedEventType.REGISTRY_OP:
             correlated = self.process_tracker.file_event(
                 process_id=process_context.get("process_id"),  # type: ignore[arg-type]
                 create_time_100ns=process_context.get("create_time_100ns"),  # type: ignore[arg-type]
@@ -639,7 +673,73 @@ class WindowsEventCorrelator:
             if msg.flags & int(EventFlag.AMSI_BUFFER):
                 self._metrics.amsi_buffer_scans += 1
 
+        if normalized.event_type == NormalizedEventType.REGISTRY_OP:
+            reg_key = normalized.target.path_or_key
+            if proc_gen is not None:
+                self.process_graph.attach_registry_event(
+                    process_id=proc_gen[0],
+                    create_time_100ns=proc_gen[1],
+                    key_path=reg_key,
+                    timestamp_utc_ns=msg.timestamp_utc_ns,
+                )
+            reg_decision = self.registry_engine.evaluate(
+                key_path=reg_key,
+                operation=normalized.target.registry_operation or "set_value",
+                value_name=normalized.target.value_name,
+                value_data=normalized.target.value_data,
+                process_name=proc_img if proc_img != "unknown" else "",
+                hive=normalized.target.registry_hive,
+                normalized_event_id=normalized.event_id,
+            )
+            self.response_coordinator.handle_registry_decision(
+                reg_decision,
+                event_id=normalized.event_id,
+                process_generation=proc_gen,
+                process_image=proc_img,
+            )
+            if reg_decision.effective_action == RegistryRuleAction.BLOCK:
+                pol_action = EventAction.DENY
+                outcome = FileOutcome.SUSPICIOUS
+                verdict = Verdict.SUSPICIOUS
+            elif reg_decision.matched and reg_decision.effective_action != RegistryRuleAction.ALLOW:
+                pol_action = EventAction.AUDIT_LOG
+                outcome = FileOutcome.SUSPICIOUS
+                verdict = Verdict.SUSPICIOUS
+            else:
+                pol_action = EventAction.ALLOW
+                outcome = FileOutcome.CLEAN
+                verdict = Verdict.CLEAN
+            with self._lock:
+                self._metrics.processed_events += 1
+                self._metrics.registry_events += 1
+                if reg_decision.audit_would_block:
+                    self._metrics.audit_would_block += 1
+                if pol_action == EventAction.DENY:
+                    self._metrics.enforced_denies += 1
+                self._metrics.record_outcome(outcome)
+            return EventProcessingRecord(
+                request_id=msg.request_id,
+                correlation_id=msg.correlation_id,
+                path=reg_key,
+                outcome=outcome,
+                verdict=verdict,
+                policy_action=pol_action,
+                policy_mode=mode,
+                timed_out=False,
+                toctou_revalidated=False,
+                identity_changed=False,
+                reason=reg_decision.explanation,
+                status_code=StatusCode.OK,
+            )
+
         if identity is None:
+            if normalized.event_type == NormalizedEventType.NETWORK_CONNECT and proc_gen is not None:
+                self.process_graph.attach_network_event(
+                    process_id=proc_gen[0],
+                    create_time_100ns=proc_gen[1],
+                    endpoint=normalized.target.path_or_key,
+                    timestamp_utc_ns=msg.timestamp_utc_ns,
+                )
             with self._lock:
                 self._metrics.processed_events += 1
                 self._metrics.record_outcome(FileOutcome.SKIPPED)
@@ -810,6 +910,13 @@ class WindowsEventCorrelator:
         action, audit_would_block = self.policy_engine.evaluate_verdict(
             live_identity, scan_res.verdict, sha256=scan_res.sha256
         )
+        self.response_coordinator.handle_file_verdict(
+            scan_res,
+            event_id=normalized.event_id,
+            process_generation=proc_gen,
+            process_image=proc_img,
+            identity_revalidated=True,
+        )
 
         with self._lock:
             self._metrics.processed_events += 1
@@ -863,6 +970,7 @@ class ProcessObProtectionGuard:
         self._lock = threading.Lock()
         self.handle_strips_total = 0
         self.registry_blocks_total = 0
+        self._registry_policy = RegistryPolicyEngine(enforce_mode=True)
 
     def evaluate_handle_request(
         self,
@@ -902,9 +1010,18 @@ class ProcessObProtectionGuard:
         )
 
     def check_registry_write(self, key_path: str, *, caller_is_trusted: bool = False) -> tuple[bool, str]:
-        norm = key_path.replace("/", "\\").lower()
         if caller_is_trusted:
             return True, "Trusted caller permitted"
+        decision = self._registry_policy.evaluate(
+            key_path=key_path,
+            operation="set_value",
+            process_name="sentinelservice.exe" if caller_is_trusted else "untrusted.exe",
+        )
+        if decision.effective_action == RegistryRuleAction.BLOCK:
+            with self._lock:
+                self.registry_blocks_total += 1
+            return False, f"Blocked unauthorized modification of protected key: {key_path}"
+        norm = key_path.replace("/", "\\").lower()
         for marker in self.PROTECTED_REGISTRY_MARKERS:
             if marker in norm:
                 with self._lock:
@@ -959,6 +1076,11 @@ class WindowsDefenderParityManager:
         elam = ELAMBootStatusVerifier.check()
         metrics = self.correlator.get_metrics()
         svc_health = self.bridge.get_health()
+        transport_metrics = (
+            self.bridge.get_transport_metrics()
+            if hasattr(self.bridge, "get_transport_metrics")
+            else {}
+        )
         return {
             "mode": elam.parity_level,
             "elam": elam.to_dict(),
@@ -972,6 +1094,9 @@ class WindowsDefenderParityManager:
             "wfp_connections_blocked": self.wfp.connections_blocked,
             "ob_handle_strips_total": self.ob_guard.handle_strips_total,
             "cm_registry_blocks_total": self.ob_guard.registry_blocks_total,
+            "transport_metrics": transport_metrics,
+            "registry_stats": self.correlator.registry_engine.stats(),
+            "timeline_summary": self.correlator.timeline.summary(),
             "metrics": {
                 "processed_events": metrics.processed_events,
                 "image_load_events": metrics.image_load_events,
@@ -982,6 +1107,10 @@ class WindowsDefenderParityManager:
                 "process_exit_events": metrics.process_exit_events,
                 "process_image_correlations": metrics.process_image_correlations,
                 "process_file_correlations": metrics.process_file_correlations,
+                "registry_events": metrics.registry_events,
+                "sequence_gaps": metrics.sequence_gaps,
+                "replay_rejections": metrics.replay_rejections,
+                "reconciliations_triggered": metrics.reconciliations_triggered,
                 "tracked_process_instances": len(self.correlator.process_tracker.snapshot()),
                 "enforced_denies": metrics.enforced_denies,
             },

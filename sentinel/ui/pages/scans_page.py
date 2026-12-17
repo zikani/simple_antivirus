@@ -425,6 +425,9 @@ class ScansPage(QWidget):
             extra_notes.append(f"{cancelled_cnt:,} cancelled")
         is_cancelled = bool(getattr(report, "cancelled", False))
         is_complete = bool(getattr(report, "inspection_complete", True)) and not is_cancelled
+        cov_ratio = getattr(report, "coverage_ratio", None)
+        if cov_ratio is not None and float(cov_ratio) < 1.0:
+            extra_notes.append(f"coverage={float(cov_ratio):.0%}")
         if not is_complete and not extra_notes:
             inc = getattr(report, "incomplete_files", 0)
             extra_notes.append(f"{inc:,} incomplete" if inc > 0 else getattr(report, "completeness", "partial"))

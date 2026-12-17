@@ -12,7 +12,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
@@ -289,6 +289,37 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(
                     HTTPStatus.OK,
                     service.engine.get_unified_protection_status().to_dict(),
+                )
+                return
+
+            if path == "/api/v1/capabilities":
+                self._send_json(
+                    HTTPStatus.OK,
+                    service.engine.get_capabilities(include_windows_diagnostics=False),
+                )
+                return
+
+            if path == "/api/v1/timeline":
+                qs = parse_qs(urlparse(self.path).query)
+                limit = 100
+                if "limit" in qs and qs["limit"]:
+                    raw_lim = qs["limit"][0].strip()
+                    if not raw_lim.isdigit():
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query 'limit' must be an integer"})
+                        return
+                    limit = int(raw_lim)
+                    if limit < 1 or limit > 500:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query 'limit' must be between 1 and 500"})
+                        return
+                severity = qs.get("severity", [None])[0]
+                stage = qs.get("stage", [None])[0]
+                self._send_json(
+                    HTTPStatus.OK,
+                    service.engine.get_incident_timeline(
+                        limit=limit,
+                        severity=severity,
+                        stage=stage,
+                    ),
                 )
                 return
 
@@ -577,6 +608,39 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     buf,
                     filename=filename,
                     source=source,
+                    yara_enabled=yara_enabled,
+                )
+                self._send_json(HTTPStatus.OK, res.to_dict())
+                return
+
+            if path == "/api/v1/scan/process":
+                body = self._read_json_body()
+                if body is None:
+                    return
+                if "pid" not in body:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Field 'pid' is required"})
+                    return
+                try:
+                    pid = _validate_optional_int(body, "pid", 0, min_val=1, max_val=0x7FFFFFFF)
+                    max_regions = _validate_optional_int(body, "max_regions", 64, min_val=1, max_val=512)
+                    max_bytes_per_region = _validate_optional_int(
+                        body, "max_bytes_per_region", 4 * 1024 * 1024, min_val=4096, max_val=134217728
+                    )
+                    total_max_bytes = _validate_optional_int(
+                        body, "total_max_bytes", 32 * 1024 * 1024, min_val=4096, max_val=134217728
+                    )
+                    include_readonly = _validate_optional_bool(body, "include_readonly", False)
+                    yara_enabled = _validate_optional_bool(body, "yara_enabled", True)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+
+                res = service.engine.scan_process_memory(
+                    pid,
+                    max_regions=max_regions,
+                    max_bytes_per_region=max_bytes_per_region,
+                    total_max_bytes=total_max_bytes,
+                    include_readonly=include_readonly,
                     yara_enabled=yara_enabled,
                 )
                 self._send_json(HTTPStatus.OK, res.to_dict())

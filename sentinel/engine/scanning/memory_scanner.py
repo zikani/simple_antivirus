@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ctypes
+import inspect
+import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -10,7 +12,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from sentinel.engine.models import (
+    CancellationToken,
     DetectionEvidence,
+    EvidenceStrength,
     FileOutcome,
     FileScanResult,
     InspectionCompleteness,
@@ -46,6 +50,11 @@ class ProcessMemorySnapshot:
     truncated_by_limits: bool = False
     inaccessible_regions: int = 0
     process_error: Optional[str] = None
+    candidate_regions: int = 0
+    skipped_protection_regions: int = 0
+    timed_out_regions: int = 0
+    create_time_100ns: Optional[int] = None
+    process_image: str = ""
 
 
 ProcessRegionReader = Callable[[int, int, int, int, bool], ProcessMemorySnapshot]
@@ -53,7 +62,7 @@ ProcessRegionReader = Callable[[int, int, int, int, bool], ProcessMemorySnapshot
 
 @dataclass(frozen=True)
 class ProcessMemoryScanResult:
-    """Structured process memory inspection result preserving honest completeness."""
+    """Structured process memory inspection result preserving honest completeness and coverage."""
 
     pid: int
     status: FileOutcome
@@ -69,14 +78,30 @@ class ProcessMemoryScanResult:
     error_message: Optional[str] = None
     incomplete_reasons: list[str] = field(default_factory=list)
     duration_ms: float = 0.0
+    create_time_100ns: Optional[int] = None
+    process_image: str = "unknown"
+    regions_total_candidate: int = 0
+    regions_skipped_protection: int = 0
+    regions_timed_out: int = 0
+    coverage_ratio: float = 0.0
+    cancelled: bool = False
+    auto_containment_eligible: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
             "pid": self.pid,
+            "create_time_100ns": self.create_time_100ns,
+            "process_image": self.process_image,
             "status": self.status.value,
             "verdict": self.verdict.value,
             "regions_scanned": self.regions_scanned,
             "regions_inaccessible": self.regions_inaccessible,
+            "regions_total_candidate": self.regions_total_candidate,
+            "regions_skipped_protection": self.regions_skipped_protection,
+            "regions_timed_out": self.regions_timed_out,
+            "coverage_ratio": round(self.coverage_ratio, 4),
+            "cancelled": self.cancelled,
+            "auto_containment_eligible": self.auto_containment_eligible,
             "bytes_scanned": self.bytes_scanned,
             "truncated_by_limits": self.truncated_by_limits,
             "inspection_complete": self.inspection_complete,
@@ -100,6 +125,16 @@ class ProcessMemoryScanResult:
         }
 
 
+def _resolve_linux_proc_image(pid: int) -> str:
+    try:
+        exe_link = Path(f"/proc/{pid}/exe")
+        if exe_link.is_symlink() or exe_link.exists():
+            return os.readlink(exe_link)[:1024]
+    except OSError:
+        return ""
+    return ""
+
+
 def _read_linux_proc_regions(
     pid: int,
     max_regions: int,
@@ -109,11 +144,14 @@ def _read_linux_proc_regions(
 ) -> ProcessMemorySnapshot:
     maps_path = Path(f"/proc/{pid}/maps")
     mem_path = Path(f"/proc/{pid}/mem")
+    proc_img = _resolve_linux_proc_image(pid)
     if not maps_path.exists():
         return ProcessMemorySnapshot(
             pid=pid,
             process_error=f"Process {pid} maps not found ({maps_path})",
             inaccessible_regions=1,
+            candidate_regions=1,
+            process_image=proc_img,
         )
 
     try:
@@ -123,8 +161,12 @@ def _read_linux_proc_regions(
             pid=pid,
             process_error=f"Cannot read process {pid} memory map: {exc}",
             inaccessible_regions=1,
+            candidate_regions=1,
+            process_image=proc_img,
         )
 
+    total_mappings = 0
+    skipped_prot = 0
     candidates: list[tuple[int, int, str, str]] = []
     for line in maps_text.splitlines():
         parts = line.split(maxsplit=5)
@@ -133,12 +175,16 @@ def _read_linux_proc_regions(
         addr_range = parts[0]
         perms = parts[1]
         label = parts[5].strip() if len(parts) >= 6 else "[anonymous]"
+        total_mappings += 1
         if "r" not in perms:
+            skipped_prot += 1
             continue
         if any(tag in label for tag in ("[vvar]", "[vdso]", "[vsyscall]", "/dev/")):
+            skipped_prot += 1
             continue
         writable_or_exec = ("w" in perms) or ("x" in perms)
         if not include_readonly and not writable_or_exec:
+            skipped_prot += 1
             continue
         try:
             start_s, end_s = addr_range.split("-", 1)
@@ -163,6 +209,9 @@ def _read_linux_proc_regions(
             pid=pid,
             process_error=f"Cannot open {mem_path} (insufficient privilege or exited): {exc}",
             inaccessible_regions=max(1, len(candidates)),
+            candidate_regions=max(1, total_mappings),
+            skipped_protection_regions=skipped_prot,
+            process_image=proc_img,
         )
 
     try:
@@ -206,6 +255,9 @@ def _read_linux_proc_regions(
         regions=tuple(regions),
         truncated_by_limits=truncated,
         inaccessible_regions=inaccessible,
+        candidate_regions=max(len(candidates), total_mappings),
+        skipped_protection_regions=skipped_prot,
+        process_image=proc_img,
     )
 
 
@@ -253,10 +305,13 @@ def _read_windows_proc_regions(
             pid=pid,
             process_error=f"OpenProcess failed for PID {pid} (WinError {err_code})",
             inaccessible_regions=1,
+            candidate_regions=1,
         )
 
     regions: list[ProcessMemoryRegion] = []
     inaccessible = 0
+    skipped_prot = 0
+    candidate_count = 0
     truncated = False
     total_read = 0
     address = 0
@@ -282,12 +337,16 @@ def _read_windows_proc_regions(
             base_addr = int(mbi.BaseAddress or address)
             protect = int(mbi.Protect)
             state = int(mbi.State)
+            if state == MEM_COMMIT:
+                candidate_count += 1
             is_accessible = (
                 state == MEM_COMMIT
                 and not (protect & PAGE_NOACCESS)
                 and not (protect & PAGE_GUARD)
                 and (include_readonly or ((protect & 0xFF) in interesting_protects))
             )
+            if state == MEM_COMMIT and not is_accessible:
+                skipped_prot += 1
             if is_accessible:
                 read_len = min(region_size, max_bytes_per_region, total_max_bytes - total_read)
                 if read_len < region_size:
@@ -335,6 +394,8 @@ def _read_windows_proc_regions(
         regions=tuple(regions),
         truncated_by_limits=truncated,
         inaccessible_regions=inaccessible,
+        candidate_regions=max(len(regions) + inaccessible + skipped_prot, candidate_count),
+        skipped_protection_regions=skipped_prot,
     )
 
 
@@ -358,7 +419,41 @@ def default_process_region_reader(
         pid=pid,
         process_error=f"Process memory reading unsupported on platform {sys.platform}",
         inaccessible_regions=1,
+        candidate_regions=1,
     )
+
+
+def _call_buffer_scanner(
+    buffer_scanner: Callable[..., FileScanResult],
+    data: bytes,
+    *,
+    filename: str,
+    source: str,
+    yara_enabled: bool,
+    behavioral_enabled: bool,
+    heuristic_sensitivity: str,
+    detector_timeout_seconds: float,
+    extra: dict[str, object],
+    cancellation_token: Optional[CancellationToken],
+) -> FileScanResult:
+    kwargs: dict[str, object] = {
+        "filename": filename,
+        "source": source,
+        "yara_enabled": yara_enabled,
+        "behavioral_enabled": behavioral_enabled,
+        "heuristic_sensitivity": heuristic_sensitivity,
+        "detector_timeout_seconds": detector_timeout_seconds,
+    }
+    try:
+        sig = inspect.signature(buffer_scanner)
+        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if accepts_kw or "extra" in sig.parameters:
+            kwargs["extra"] = extra
+        if accepts_kw or "cancellation_token" in sig.parameters:
+            kwargs["cancellation_token"] = cancellation_token
+    except (TypeError, ValueError):
+        pass
+    return buffer_scanner(data, **kwargs)
 
 
 def scan_process_memory(
@@ -374,9 +469,13 @@ def scan_process_memory(
     heuristic_sensitivity: str = "medium",
     detector_timeout_seconds: float = 5.0,
     region_reader: Optional[ProcessRegionReader] = None,
+    cancellation_token: Optional[CancellationToken] = None,
+    create_time_100ns: Optional[int] = None,
+    process_image: str = "",
 ) -> ProcessMemoryScanResult:
-    """Inspect bounded process memory regions using the Sentinel detector pipeline."""
+    """Inspect bounded process memory regions using memory-scoped Sentinel detectors."""
     t0 = time.perf_counter()
+    resolved_img = process_image.strip() or "unknown"
     if int(pid) <= 0:
         return ProcessMemoryScanResult(
             pid=int(pid),
@@ -388,6 +487,23 @@ def scan_process_memory(
             error_message=f"Invalid target PID: {pid}",
             incomplete_reasons=["invalid_pid"],
             duration_ms=(time.perf_counter() - t0) * 1000.0,
+            create_time_100ns=create_time_100ns,
+            process_image=resolved_img,
+        )
+
+    if cancellation_token is not None and cancellation_token.is_cancelled:
+        return ProcessMemoryScanResult(
+            pid=int(pid),
+            status=FileOutcome.CANCELLED,
+            verdict=Verdict.UNKNOWN,
+            inspection_complete=False,
+            completeness=InspectionCompleteness.CANCELLED,
+            reason="Process memory scan cancelled before reading regions.",
+            incomplete_reasons=["cancelled_before_start"],
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            create_time_100ns=create_time_100ns,
+            process_image=resolved_img,
+            cancelled=True,
         )
 
     bounded_regions = max(1, min(HARD_MAX_REGIONS, int(max_regions)))
@@ -403,13 +519,19 @@ def scan_process_memory(
         bool(include_readonly),
     )
 
+    eff_ct = create_time_100ns or snap.create_time_100ns
+    if resolved_img == "unknown" and snap.process_image:
+        resolved_img = snap.process_image
+
     if snap.process_error and not snap.regions:
+        inacc = max(1, snap.inaccessible_regions)
+        tot_cand = max(inacc + snap.skipped_protection_regions, snap.candidate_regions)
         return ProcessMemoryScanResult(
             pid=int(pid),
             status=FileOutcome.INACCESSIBLE,
             verdict=Verdict.UNKNOWN,
             regions_scanned=0,
-            regions_inaccessible=max(1, snap.inaccessible_regions),
+            regions_inaccessible=inacc,
             bytes_scanned=0,
             truncated_by_limits=snap.truncated_by_limits,
             inspection_complete=False,
@@ -418,16 +540,28 @@ def scan_process_memory(
             error_message=snap.process_error,
             incomplete_reasons=["process_memory_inaccessible"],
             duration_ms=(time.perf_counter() - t0) * 1000.0,
+            create_time_100ns=eff_ct,
+            process_image=resolved_img,
+            regions_total_candidate=tot_cand,
+            regions_skipped_protection=snap.skipped_protection_regions,
+            regions_timed_out=snap.timed_out_regions,
+            coverage_ratio=0.0,
         )
 
     evidence: list[DetectionEvidence] = []
     regions_scanned = 0
     regions_inaccessible = int(snap.inaccessible_regions)
+    timed_out_regions = int(snap.timed_out_regions)
     bytes_scanned = 0
     detector_errors: list[str] = []
     incomplete_reasons: list[str] = []
+    cancelled_mid = False
 
     for idx, region in enumerate(snap.regions):
+        if cancellation_token is not None and cancellation_token.is_cancelled:
+            cancelled_mid = True
+            incomplete_reasons.append("cancelled_during_memory_scan")
+            break
         if region.data is None:
             if snap.inaccessible_regions == 0:
                 regions_inaccessible += 1
@@ -436,7 +570,8 @@ def scan_process_memory(
             continue
         regions_scanned += 1
         bytes_scanned += len(region.data)
-        res = buffer_scanner(
+        res = _call_buffer_scanner(
+            buffer_scanner,
             region.data,
             filename=f"pid_{pid}_0x{region.base_address:x}_{idx}.bin",
             source=f"process_memory:{pid}:{region.label}",
@@ -444,18 +579,71 @@ def scan_process_memory(
             behavioral_enabled=behavioral_enabled,
             heuristic_sensitivity=heuristic_sensitivity,
             detector_timeout_seconds=detector_timeout_seconds,
+            extra={
+                "scan_scope": "memory",
+                "pid": int(pid),
+                "region_perms": region.permissions,
+                "region_label": region.label,
+            },
+            cancellation_token=cancellation_token,
         )
         if res.evidence:
             evidence.extend(res.evidence)
         if res.detector_errors:
             detector_errors.extend(res.detector_errors)
+            if any("timeout" in e.lower() or "timed out" in e.lower() for e in res.detector_errors):
+                timed_out_regions += 1
+        if res.status == FileOutcome.CANCELLED:
+            cancelled_mid = True
+            incomplete_reasons.append("cancelled_during_detector_execution")
+            break
 
     if snap.truncated_by_limits:
         incomplete_reasons.append("process_memory_bounds_reached")
     if regions_inaccessible > 0:
         incomplete_reasons.append(f"inaccessible_regions:{regions_inaccessible}")
+    if timed_out_regions > 0:
+        incomplete_reasons.append(f"timed_out_regions:{timed_out_regions}")
+    if snap.skipped_protection_regions > 0:
+        incomplete_reasons.append(f"skipped_protection_regions:{snap.skipped_protection_regions}")
     if detector_errors:
         incomplete_reasons.extend(detector_errors)
+
+    total_candidate = max(
+        snap.candidate_regions,
+        regions_scanned + regions_inaccessible + snap.skipped_protection_regions,
+    )
+    coverage_ratio = (
+        round(min(1.0, regions_scanned / max(1, total_candidate)), 4)
+        if total_candidate > 0
+        else 0.0
+    )
+
+    if cancelled_mid:
+        return ProcessMemoryScanResult(
+            pid=int(pid),
+            status=FileOutcome.CANCELLED,
+            verdict=Verdict.UNKNOWN,
+            regions_scanned=regions_scanned,
+            regions_inaccessible=regions_inaccessible,
+            bytes_scanned=bytes_scanned,
+            truncated_by_limits=snap.truncated_by_limits,
+            inspection_complete=False,
+            completeness=InspectionCompleteness.CANCELLED,
+            evidence=evidence,
+            reason="Process memory scan cancelled before completion.",
+            error_message="; ".join(detector_errors) if detector_errors else None,
+            incomplete_reasons=list(dict.fromkeys(incomplete_reasons)),
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            create_time_100ns=eff_ct,
+            process_image=resolved_img,
+            regions_total_candidate=total_candidate,
+            regions_skipped_protection=snap.skipped_protection_regions,
+            regions_timed_out=timed_out_regions,
+            coverage_ratio=coverage_ratio,
+            cancelled=True,
+            auto_containment_eligible=False,
+        )
 
     decision = VerdictPolicy.evaluate(evidence)
     status = decision.status
@@ -465,6 +653,7 @@ def scan_process_memory(
     incomplete = bool(
         snap.truncated_by_limits
         or regions_inaccessible > 0
+        or timed_out_regions > 0
         or detector_errors
         or regions_scanned == 0
     )
@@ -495,6 +684,18 @@ def scan_process_memory(
             InspectionCompleteness.PARTIAL if incomplete else InspectionCompleteness.COMPLETE
         )
 
+    has_strong_evidence = any(
+        ev.strength in (EvidenceStrength.DEFINITIVE, EvidenceStrength.STRONG)
+        and ev.category != "test_artifact"
+        for ev in evidence
+    )
+    auto_containment_eligible = bool(
+        verdict == Verdict.MALICIOUS
+        and not incomplete
+        and has_strong_evidence
+        and eff_ct is not None
+    )
+
     return ProcessMemoryScanResult(
         pid=int(pid),
         status=status,
@@ -510,4 +711,12 @@ def scan_process_memory(
         error_message="; ".join(detector_errors) if detector_errors else snap.process_error,
         incomplete_reasons=list(dict.fromkeys(incomplete_reasons)),
         duration_ms=(time.perf_counter() - t0) * 1000.0,
+        create_time_100ns=eff_ct,
+        process_image=resolved_img,
+        regions_total_candidate=total_candidate,
+        regions_skipped_protection=snap.skipped_protection_regions,
+        regions_timed_out=timed_out_regions,
+        coverage_ratio=coverage_ratio,
+        cancelled=False,
+        auto_containment_eligible=auto_containment_eligible,
     )

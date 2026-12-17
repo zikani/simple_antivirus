@@ -25,6 +25,10 @@ _DEFAULT_EXTERNALS = {
     "extension": "",
     "filetype": "",
     "filesize": 0,
+    "pid": 0,
+    "region_perms": "",
+    "region_label": "",
+    "scan_scope": "file",
 }
 
 _COMPILED_YARA_CACHE: OrderedDict[
@@ -242,12 +246,20 @@ class YaraDetector(BaseDetector):
         rule_meta: dict[str, YaraRuleDefinition],
         loaded_version: Optional[str],
         file_hash: Optional[str],
+        scope: str = "file",
     ) -> list[DetectionEvidence]:
         evidence: list[DetectionEvidence] = []
+        norm_scope = (scope or "file").strip().lower()
         for match in matches:
             rule_name = str(getattr(match, "rule", "unknown"))
             meta_def = rule_meta.get(rule_name)
             meta_dict = getattr(match, "meta", {}) or {}
+            rule_scope = str(meta_dict.get("scope") or "all").strip().lower()
+            if norm_scope == "memory" and rule_scope == "file":
+                continue
+            if norm_scope == "file" and rule_scope == "memory":
+                continue
+
             severity = str(
                 meta_dict.get("severity")
                 or (meta_def.severity if meta_def else "suspicious")
@@ -275,14 +287,16 @@ class YaraDetector(BaseDetector):
                 category = "test_artifact"
                 strength = EvidenceStrength.DEFINITIVE
             elif severity in ("malicious", "high"):
-                category = "yara_malware"
+                category = "memory_yara_malware" if norm_scope == "memory" else "yara_malware"
                 strength = EvidenceStrength.STRONG
             else:
-                category = "yara_suspicious"
+                category = "memory_yara_suspicious" if norm_scope == "memory" else "yara_suspicious"
                 strength = EvidenceStrength.MODERATE
 
             meta_out: dict[str, object] = {
                 "severity": severity,
+                "scope": rule_scope,
+                "scan_scope": norm_scope,
                 "tags": list(getattr(match, "tags", [])),
             }
             if family:
@@ -291,8 +305,17 @@ class YaraDetector(BaseDetector):
                 meta_out["rationale"] = rationale
             if matched_strings:
                 meta_out["matched_strings"] = matched_strings
-            if meta_dict.get("mitre"):
-                meta_out["mitre"] = str(meta_dict["mitre"])
+            for opt_key in (
+                "mitre",
+                "confidence",
+                "license",
+                "platform",
+                "required_context",
+                "fp_notes",
+                "updated_at",
+            ):
+                if meta_dict.get(opt_key):
+                    meta_out[opt_key] = str(meta_dict[opt_key])
             if self._rules_digest:
                 meta_out["yara_digest"] = self._rules_digest
 
@@ -325,6 +348,10 @@ class YaraDetector(BaseDetector):
         extension: str = "",
         filetype: str = "binary",
         file_hash: Optional[str] = None,
+        scope: str = "file",
+        pid: int = 0,
+        region_perms: str = "",
+        region_label: str = "",
     ) -> list[DetectionEvidence]:
         """Inspect an in-memory buffer with sanitized YARA external variables."""
         if not YARA_AVAILABLE or yara is None:
@@ -341,6 +368,10 @@ class YaraDetector(BaseDetector):
             "extension": extension.lower()[:32],
             "filetype": filetype[:64],
             "filesize": len(data),
+            "pid": int(pid),
+            "region_perms": str(region_perms)[:32],
+            "region_label": str(region_label)[:256],
+            "scan_scope": str(scope or "file")[:32],
         }
         matches = compiled.match(data=data, externals=externals, timeout=5)
         return self._build_evidence_from_matches(
@@ -348,6 +379,30 @@ class YaraDetector(BaseDetector):
             rule_meta=rule_meta,
             loaded_version=loaded_ver,
             file_hash=file_hash,
+            scope=scope,
+        )
+
+    def scan_memory_buffer(
+        self,
+        data: bytes,
+        *,
+        pid: int = 0,
+        region_perms: str = "",
+        region_label: str = "",
+        filename: str = "memory_region.bin",
+        file_hash: Optional[str] = None,
+    ) -> list[DetectionEvidence]:
+        """Inspect a live process memory region using memory-scoped & universal YARA rules."""
+        return self.scan_buffer(
+            data,
+            filename=filename,
+            filepath=f"pid:{pid}",
+            filetype="process_memory",
+            file_hash=file_hash,
+            scope="memory",
+            pid=pid,
+            region_perms=region_perms,
+            region_label=region_label,
         )
 
     def inspect(self, context: FileContext) -> list[DetectionEvidence]:
@@ -370,12 +425,17 @@ class YaraDetector(BaseDetector):
         if compiled is None:
             return []
 
+        scan_scope = str(context.extra.get("scan_scope") or "file").strip().lower()
         externals = {
             "filepath": str(context.path)[:512],
             "filename": context.path.name[:256],
             "extension": context.path.suffix.lower()[:32],
             "filetype": context.file_type[:64],
             "filesize": int(context.size_bytes),
+            "pid": int(context.extra.get("pid") or 0),
+            "region_perms": str(context.extra.get("region_perms") or "")[:32],
+            "region_label": str(context.extra.get("region_label") or "")[:256],
+            "scan_scope": scan_scope[:32],
         }
 
         payload = b""
@@ -422,4 +482,5 @@ class YaraDetector(BaseDetector):
             rule_meta=rule_meta,
             loaded_version=loaded_ver,
             file_hash=context.sha256,
+            scope=scan_scope,
         )

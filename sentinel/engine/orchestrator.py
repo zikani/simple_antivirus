@@ -1413,6 +1413,8 @@ class ScanOrchestrator:
         behavioral_enabled: bool = True,
         heuristic_sensitivity: str = "medium",
         detector_timeout_seconds: float = 5.0,
+        extra: Optional[dict[str, Any]] = None,
+        cancellation_token: Optional[CancellationToken] = None,
     ) -> FileScanResult:
         """Inspect an arbitrary in-memory buffer (e.g., AMSI stream or IPC payload) via active detectors."""
         t0 = time.perf_counter()
@@ -1424,6 +1426,8 @@ class ScanOrchestrator:
         def_digest = self._definition_fingerprint()
         yara_dig = self._yara_digest()
 
+        ctx_extra = dict(extra or {})
+        ctx_extra.setdefault("scan_scope", "file")
         ctx = FileContext(
             path=virtual_path,
             file_type=file_type,
@@ -1433,6 +1437,8 @@ class ScanOrchestrator:
             yara_enabled=yara_enabled,
             behavioral_enabled=behavioral_enabled,
             heuristic_sensitivity=heuristic_sensitivity,
+            cancellation_token=cancellation_token,
+            extra=ctx_extra,
             content=data,
             content_complete=True,
         )

@@ -180,8 +180,10 @@ def _cmd_scan_process(args: argparse.Namespace) -> int:
         else:
             print(
                 f"Process {res.pid} memory scan: status={res.status.value}, verdict={res.verdict.value}, "
-                f"regions={res.regions_scanned}, inaccessible={res.regions_inaccessible}, "
-                f"bytes={res.bytes_scanned}, complete={res.inspection_complete}"
+                f"regions={res.regions_scanned}/{res.regions_total_candidate}, "
+                f"inaccessible={res.regions_inaccessible}, skipped_protection={res.regions_skipped_protection}, "
+                f"timed_out={res.regions_timed_out}, coverage={res.coverage_ratio:.0%}, "
+                f"bytes={res.bytes_scanned}, complete={res.inspection_complete}, cancelled={res.cancelled}"
             )
             if res.reason:
                 print(f"  reason: {res.reason}")
@@ -479,8 +481,13 @@ def _cmd_windows(args: argparse.Namespace) -> int:
             status = integration.query_status()
             data = status.to_dict()
         elif sub == "capabilities":
+            from sentinel.engine.integrations.capability_registry import CapabilityRegistry
+
             caps = integration.query_capabilities()
             data = caps.to_dict()
+            data["capability_matrix"] = CapabilityRegistry.collect(
+                include_windows_diagnostics=False
+            ).to_dict()
         else:
             raise ValueError(f"Unknown windows subcommand: {sub}")
     except SecurityCenterError as exc:
@@ -528,6 +535,63 @@ def _cmd_windows(args: argparse.Namespace) -> int:
 def _cmd_protection(args: argparse.Namespace) -> int:
     engine = _build_engine(args)
     try:
+        sub = getattr(args, "protection_cmd", "health")
+        if sub == "capabilities":
+            payload = engine.get_capabilities(include_windows_diagnostics=False)
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                summary = payload["summary"]
+                print(
+                    f"Sentinel capability matrix ({payload['platform']}): "
+                    f"implemented={summary['implemented']}/{summary['total']}, "
+                    f"validated={summary['validated']}, unvalidated_or_blocked={summary['unvalidated_or_blocked']}"
+                )
+                for cap in payload["capabilities"]:
+                    print(
+                        f"  [{cap['mode']}] {cap['capability_id']}: "
+                        f"impl={cap['implemented']} sup={cap['supported']} "
+                        f"reg={cap['registered']} run={cap['running']} "
+                        f"ok={cap['healthy']} val={cap['validated']}"
+                    )
+            return EXIT_CLEAN
+
+        if sub == "timeline":
+            limit = max(1, min(500, int(getattr(args, "limit", 100))))
+            payload = engine.get_incident_timeline(limit=limit)
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                s = payload["summary"]
+                print(
+                    f"Incident timeline: total={s['total_recorded']}, retained={s['retained_entries']}"
+                )
+                for ev in payload["events"]:
+                    print(
+                        f"  [{ev['severity'].upper()}] #{ev['sequence']} {ev['event_type']} "
+                        f"stage={ev['stage']} target={ev['target']} reason={ev['reason_code']}"
+                    )
+            return EXIT_CLEAN
+
+        if sub == "audit-registry":
+            payload = engine.simulate_registry_audit()
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(
+                    f"Registry audit simulation (v{payload['policy_version']}, "
+                    f"enforce_mode={payload['enforce_mode']}): "
+                    f"cases={payload['total_cases']}, mismatches={payload['mismatches']}"
+                )
+                for r in payload["results"]:
+                    d = r["decision"]
+                    print(
+                        f"  [{'PASS' if r['passed_expectation'] else 'FAIL'}] {r['case_id']}: "
+                        f"matched={d['matched']} rule={d['rule_id'] or '-'} "
+                        f"effective={d['effective_action']} would_block={d['audit_would_block']}"
+                    )
+            return EXIT_CLEAN if payload["mismatches"] == 0 else EXIT_ERROR
+
         health = engine.get_protection_health().to_dict()
         unified = engine.get_unified_protection_status().to_dict()
         self_defense = engine.get_self_defense_status()
@@ -727,7 +791,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prot = sub.add_parser(
         "protection",
         parents=[common],
-        help="Inspect Sentinel protection and self-defense health.",
+        help="Inspect Sentinel protection, capabilities, timeline, and registry audit.",
     )
     prot_sub = p_prot.add_subparsers(dest="protection_cmd", required=True)
     p_prot_health = prot_sub.add_parser(
@@ -736,6 +800,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Report Sentinel engine, definition, detector, and kernel-mode health.",
     )
     p_prot_health.set_defaults(func=_cmd_protection)
+
+    p_prot_caps = prot_sub.add_parser(
+        "capabilities",
+        parents=[common],
+        help="Report truthful per-capability matrix (implemented/supported/running/validated).",
+    )
+    p_prot_caps.set_defaults(func=_cmd_protection)
+
+    p_prot_tl = prot_sub.add_parser(
+        "timeline",
+        parents=[common],
+        help="Inspect recent structured correlation and staged response timeline entries.",
+    )
+    p_prot_tl.add_argument("--limit", type=int, default=100, help="Maximum timeline events to return.")
+    p_prot_tl.set_defaults(func=_cmd_protection)
+
+    p_prot_reg = prot_sub.add_parser(
+        "audit-registry",
+        parents=[common],
+        help="Run audit-only benign/malicious Windows registry policy simulation.",
+    )
+    p_prot_reg.set_defaults(func=_cmd_protection)
 
     p_ker = sub.add_parser(
         "kernel",

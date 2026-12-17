@@ -54,82 +54,73 @@ class PersistenceMonitor:
     """
 
     def __init__(self, watched_startup_dirs: Optional[list[Path]] = None) -> None:
+        from sentinel.engine.integrations.registry_policy import RegistryPolicyEngine
+
         self._lock = threading.RLock()
         self._watched_startup_dirs = [Path(p) for p in (watched_startup_dirs or [])]
         self._startup_baseline: dict[str, set[str]] = {}
         self._reg_baseline: dict[str, dict[str, str]] = {}
         self._initialized_startup = False
         self._initialized_registry = False
+        self.registry_engine = RegistryPolicyEngine(enforce_mode=False)
 
     def inspect_registry_event(self, event: RegistryModificationEvent) -> list[BehavioralAlert]:
-        """Evaluate a Windows Registry modification event for persistence or defense tampering."""
+        """Evaluate a Windows Registry modification event via RegistryPolicyEngine."""
         key_norm = event.key_path.replace("/", "\\").strip()
-        if not _AUTORUN_KEY_RE.search(key_norm):
+        val_data = event.value_data.strip()
+        decision = self.registry_engine.evaluate(
+            key_path=key_norm,
+            operation=event.operation or "set_value",
+            value_name=event.value_name,
+            value_data=val_data,
+            process_name=event.process_name,
+        )
+        if not decision.matched or decision.effective_action.value == "allow":
             return []
 
-        low_key = key_norm.lower()
-        val_name_low = event.value_name.strip().lower()
-        val_data = event.value_data.strip()
+        sev_map = {
+            "critical": BehaviorSeverity.CRITICAL,
+            "high": BehaviorSeverity.HIGH,
+            "suspicious": BehaviorSeverity.SUSPICIOUS,
+            "info": BehaviorSeverity.INFO,
+        }
+        severity = sev_map.get(decision.severity.lower(), BehaviorSeverity.SUSPICIOUS)
+        category = (
+            BehaviorCategory.REGISTRY_TAMPER
+            if decision.category == "registry_tamper"
+            else BehaviorCategory.PERSISTENCE
+        )
+        # Preserve canonical behavioral alert rule IDs expected by callers
+        rule_id = decision.rule_id
+        if rule_id == "REG_AUTORUN_HIGH_RISK_PAYLOAD":
+            rule_id = "REG_AUTORUN_PERSISTENCE"
+            severity = BehaviorSeverity.HIGH
+        elif rule_id == "REG_WINLOGON_SHELL_USERINIT":
+            rule_id = "REG_WINLOGON_HIJACK"
 
-        if "\\image file execution options\\" in low_key and val_name_low == "debugger":
-            return [
-                BehavioralAlert(
-                    detector="persistence_monitor",
-                    category=BehaviorCategory.REGISTRY_TAMPER,
-                    severity=BehaviorSeverity.CRITICAL,
-                    rule_id="REG_IFEO_DEBUGGER_HIJACK",
-                    title="Image File Execution Options (IFEO) debugger hijack registered",
-                    description=f"Key {key_norm} set Debugger={val_data!r}.",
-                    pid=event.pid,
-                    process_name=event.process_name,
-                    target=key_norm,
-                    mitre_technique="T1546.012",
-                    metadata={"value_name": event.value_name, "value_data": val_data},
-                )
-            ]
-
-        if "\\winlogon" in low_key and val_name_low in ("shell", "userinit"):
-            return [
-                BehavioralAlert(
-                    detector="persistence_monitor",
-                    category=BehaviorCategory.REGISTRY_TAMPER,
-                    severity=BehaviorSeverity.HIGH,
-                    rule_id="REG_WINLOGON_HIJACK",
-                    title=f"Winlogon {event.value_name} entry modified",
-                    description=f"Winlogon helper key modified at {key_norm}: {val_data!r}.",
-                    pid=event.pid,
-                    process_name=event.process_name,
-                    target=key_norm,
-                    mitre_technique="T1547.004",
-                    metadata={"value_name": event.value_name, "value_data": val_data},
-                )
-            ]
-
-        if event.operation != "delete_value":
-            is_suspicious_payload = bool(_HIGH_RISK_REG_VALUE_RE.search(val_data))
-            severity = BehaviorSeverity.HIGH if is_suspicious_payload else BehaviorSeverity.SUSPICIOUS
-            return [
-                BehavioralAlert(
-                    detector="persistence_monitor",
-                    category=BehaviorCategory.PERSISTENCE,
-                    severity=severity,
-                    rule_id="REG_AUTORUN_PERSISTENCE",
-                    title="Registry autorun or service persistence modified",
-                    description=(
-                        f"Registry key {key_norm}\\{event.value_name} set to {val_data[:200]!r}."
-                    ),
-                    pid=event.pid,
-                    process_name=event.process_name,
-                    target=f"{key_norm}\\{event.value_name}",
-                    mitre_technique="T1547.001",
-                    metadata={
-                        "key_path": key_norm,
-                        "value_name": event.value_name,
-                        "value_data": val_data[:512],
-                    },
-                )
-            ]
-        return []
+        target = f"{key_norm}\\{event.value_name}" if event.value_name and rule_id == "REG_AUTORUN_PERSISTENCE" else key_norm
+        return [
+            BehavioralAlert(
+                detector="persistence_monitor",
+                category=category,
+                severity=severity,
+                rule_id=rule_id,
+                title=decision.title,
+                description=decision.explanation,
+                pid=event.pid,
+                process_name=event.process_name,
+                target=target,
+                mitre_technique=decision.mitre_technique,
+                metadata={
+                    "key_path": key_norm,
+                    "value_name": event.value_name,
+                    "value_data": val_data[:512],
+                    "effective_action": decision.effective_action.value,
+                    "audit_would_block": decision.audit_would_block,
+                    "conflict_explanation": decision.conflict_explanation,
+                },
+            )
+        ]
 
     def inspect_persistence_event(self, event: FilePersistenceEvent) -> list[BehavioralAlert]:
         """Evaluate filesystem persistence additions (Startup folder, cron, systemd, autostart)."""

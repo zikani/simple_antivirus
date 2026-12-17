@@ -34,6 +34,7 @@ from sentinel.core.constants import (
 )
 from sentinel.core.models import LogEntry
 from sentinel.core.signature_db import SignatureDatabase
+from sentinel.engine.integrations.capability_registry import CapabilityRegistry
 from sentinel.engine.integrations.protection_health import (
     UnifiedProtectionStatus,
     aggregate_protection_health,
@@ -733,18 +734,52 @@ class StatusPage(QWidget):
 
     def _open_alerts_dialog(self):
         dlg = QDialog(self)
-        dlg.setWindowTitle("Recent Activity & Alerts")
-        dlg.setMinimumSize(540, 400)
+        dlg.setWindowTitle("Recent Activity, Capabilities & Alerts")
+        dlg.setMinimumSize(620, 460)
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(20, 20, 20, 20)
         lay.setSpacing(12)
 
-        head = QLabel("Recent Security Events")
+        rt = getattr(self.main_window, "realtime", None)
+        rt_health = rt.get_health() if rt is not None and hasattr(rt, "get_health") else None
+        engine = getattr(rt, "_engine", None) if rt is not None else None
+        cap_report = CapabilityRegistry.collect(
+            engine=engine,
+            realtime_health=rt_health,
+            windows_status=self._windows_status,
+            include_windows_diagnostics=False,
+        )
+
+        cap_head = QLabel(
+            f"Capability Matrix ({cap_report.summary['implemented']}/{cap_report.summary['total']} implemented, "
+            f"{cap_report.summary['validated']} validated)"
+        )
+        cap_head.setObjectName("sectionHead")
+        lay.addWidget(cap_head)
+
+        cap_list = QListWidget()
+        cap_list.setObjectName("capabilityList")
+        cap_list.setMaximumHeight(150)
+        for cap in cap_report.capabilities:
+            cap_list.addItem(
+                f"[{cap.mode}] {cap.title} — "
+                f"impl={cap.implemented} sup={cap.supported} run={cap.running} val={cap.validated}"
+            )
+        lay.addWidget(cap_list)
+
+        head = QLabel("Recent Security Events & Incident Timeline")
         head.setObjectName("sectionHead")
         lay.addWidget(head)
 
         events = QListWidget()
         events.setObjectName("logList")
+        if engine is not None and hasattr(engine, "get_incident_timeline"):
+            tl = engine.get_incident_timeline(limit=30)
+            for ev in tl.get("events", []):
+                events.addItem(
+                    f"[TIMELINE:{ev['severity'].upper()}] [{ev['stage']}] {ev['event_type']} "
+                    f"{ev['target']} ({ev['reason_code']})"
+                )
         for log in self.main_window.logger.get_recent_logs(100):
             events.addItem(f"[{log.time_str}] [{log.tag}] {log.message}")
         if events.count() == 0:

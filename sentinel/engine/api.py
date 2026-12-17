@@ -24,6 +24,15 @@ from sentinel.engine.detection.yara_engine import YaraDetector
 from sentinel.engine.intelligence.auto_updater import AutomatedDefinitionUpdater
 from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.updater import DefinitionUpdater, UpdateResult
+from sentinel.engine.integrations.capability_registry import CapabilityRegistry
+from sentinel.engine.integrations.incident_timeline import (
+    IncidentTimeline,
+    UnifiedResponseCoordinator,
+)
+from sentinel.engine.integrations.registry_policy import (
+    RegistryEventSimulator,
+    RegistryPolicyEngine,
+)
 from sentinel.engine.models import (
     CancellationToken,
     DetectorHealth,
@@ -123,6 +132,9 @@ class SentinelEngine:
         self._parity_lock = threading.Lock()
         self._parity_manager: Optional[Any] = None
         self._realtime_active = False
+        self.registry_policy_engine = RegistryPolicyEngine(enforce_mode=False)
+        self.incident_timeline = IncidentTimeline(max_entries=1024)
+        self.response_coordinator = UnifiedResponseCoordinator(timeline=self.incident_timeline)
 
     @classmethod
     def default(
@@ -235,6 +247,71 @@ class SentinelEngine:
     def get_defender_parity_status(self) -> dict[str, object]:
         """Return live K1-K5 Defender-parity telemetry (ELAM, service, AMSI, WFP, Ob/Cm)."""
         return self._get_parity_manager().parity_status()
+
+    def get_capabilities(
+        self, *, include_windows_diagnostics: bool = False
+    ) -> dict[str, Any]:
+        """Return the machine-readable Sentinel capability matrix with truthful state axes."""
+        return CapabilityRegistry.collect(
+            engine=self,
+            include_windows_diagnostics=include_windows_diagnostics,
+        ).to_dict()
+
+    def get_incident_timeline(
+        self,
+        *,
+        limit: int = 100,
+        severity: Optional[str] = None,
+        stage: Optional[str] = None,
+        event_type: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Query the bounded structured incident timeline."""
+        return {
+            "summary": self.incident_timeline.summary(),
+            "events": [
+                e.to_dict()
+                for e in self.incident_timeline.query(
+                    limit=limit,
+                    severity=severity,
+                    stage=stage,
+                    event_type=event_type,
+                )
+            ],
+        }
+
+    def evaluate_registry_event(
+        self,
+        *,
+        key_path: str,
+        operation: str = "set_value",
+        value_name: str = "",
+        value_data: str = "",
+        process_name: str = "",
+        hive: str = "",
+        prior_value_data: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Evaluate a registry operation through the audit-first policy engine and record timeline."""
+        reg_decision = self.registry_policy_engine.evaluate(
+            key_path=key_path,
+            operation=operation,
+            value_name=value_name,
+            value_data=value_data,
+            process_name=process_name,
+            hive=hive,
+            prior_value_data=prior_value_data,
+        )
+        staged = self.response_coordinator.handle_registry_decision(
+            reg_decision,
+            process_image=process_name or "unknown",
+        )
+        return {
+            "decision": reg_decision.to_dict(),
+            "response": staged.to_dict(),
+        }
+
+    def simulate_registry_audit(self) -> dict[str, Any]:
+        """Run benign and malicious registry test workloads in audit mode."""
+        return RegistryEventSimulator(self.registry_policy_engine).simulate_batch()
 
     def clear_cache(self) -> int:
         """Clear the underlying shared scan cache."""
@@ -499,6 +576,8 @@ class SentinelEngine:
         behavioral_enabled: bool = True,
         heuristic_sensitivity: str = "medium",
         detector_timeout_seconds: float = 5.0,
+        extra: Optional[dict[str, Any]] = None,
+        cancellation_token: Optional[CancellationToken] = None,
     ) -> FileScanResult:
         """Inspect an in-memory buffer (AMSI stream, IPC payload, or extracted buffer)."""
         return self.orchestrator.scan_buffer(
@@ -509,6 +588,8 @@ class SentinelEngine:
             behavioral_enabled=behavioral_enabled,
             heuristic_sensitivity=heuristic_sensitivity,
             detector_timeout_seconds=detector_timeout_seconds,
+            extra=extra,
+            cancellation_token=cancellation_token,
         )
 
     def scan_process_memory(
@@ -524,9 +605,12 @@ class SentinelEngine:
         heuristic_sensitivity: str = "medium",
         detector_timeout_seconds: float = 5.0,
         region_reader: Optional[ProcessRegionReader] = None,
+        cancellation_token: Optional[CancellationToken] = None,
+        create_time_100ns: Optional[int] = None,
+        process_image: str = "",
     ) -> ProcessMemoryScanResult:
         """Inspect bounded live process memory regions through active detectors."""
-        return _scan_process_memory(
+        res = _scan_process_memory(
             pid,
             self.scan_buffer,
             max_regions=max_regions,
@@ -538,7 +622,21 @@ class SentinelEngine:
             heuristic_sensitivity=heuristic_sensitivity,
             detector_timeout_seconds=detector_timeout_seconds,
             region_reader=region_reader,
+            cancellation_token=cancellation_token,
+            create_time_100ns=create_time_100ns,
+            process_image=process_image,
         )
+        gen = (
+            (int(res.pid), int(res.create_time_100ns))
+            if res.create_time_100ns is not None
+            else None
+        )
+        self.response_coordinator.handle_memory_scan(
+            res,
+            process_generation=gen,
+            process_image=res.process_image,
+        )
+        return res
 
     def get_unified_protection_status(
         self,
