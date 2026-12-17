@@ -179,7 +179,9 @@ static VOID SentinelEnqueueUnicodePathEvent(
     _In_opt_ PCUNICODE_STRING ImagePath,
     _In_ SentinelMfOperation Operation,
     _In_ ULONG Flags,
-    _In_ uint32_t ProcessId
+    _In_ uint32_t ProcessId,
+    _In_ uint64_t CreateTime100ns,
+    _In_ uint32_t ParentProcessId
 ) {
     SentinelMfEventRecord* record = NULL;
     LARGE_INTEGER now;
@@ -207,7 +209,9 @@ static VOID SentinelEnqueueUnicodePathEvent(
     record->operation = (uint32_t)Operation;
     record->flags = Flags;
     record->timestamp_utc_ns = (uint64_t)now.QuadPart * 100ULL;
+    record->create_time_100ns = CreateTime100ns;
     record->process_id = ProcessId;
+    record->parent_process_id = ParentProcessId;
 
     if (ImagePath != NULL && ImagePath->Buffer != NULL && ImagePath->Length > 0) {
         copyChars = ImagePath->Length / sizeof(WCHAR);
@@ -240,8 +244,12 @@ static VOID SentinelProcessCreateNotify(
     _In_ HANDLE ProcessId,
     _Inout_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo
 ) {
-    UNREFERENCED_PARAMETER(Process);
+    uint32_t pid = (uint32_t)(ULONG_PTR)ProcessId;
+    uint64_t createTime = (uint64_t)PsGetProcessCreateTimeQuadPart(Process);
     if (CreateInfo == NULL) {
+        SentinelEnqueueUnicodePathEvent(
+            NULL, SENTINEL_MF_OP_PROCESS_EXIT, 0u, pid, createTime, 0u
+        );
         return;
     }
     ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
@@ -251,7 +259,9 @@ static VOID SentinelProcessCreateNotify(
         CreateInfo->ImageFileName,
         SENTINEL_MF_OP_PROCESS_CREATE,
         0x01u,
-        (uint32_t)(ULONG_PTR)ProcessId
+        pid,
+        createTime,
+        (uint32_t)(ULONG_PTR)CreateInfo->ParentProcessId
     );
 }
 
@@ -263,15 +273,27 @@ static VOID SentinelLoadImageNotify(
     if (ImageInfo != NULL && ImageInfo->SystemModeImage) {
         return;
     }
-    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
-    g_SentinelGlobals.DefenderStats.image_load_events += 1u;
-    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
-    SentinelEnqueueUnicodePathEvent(
-        FullImageName,
-        SENTINEL_MF_OP_IMAGE_LOAD,
-        (ULONG)SENTINEL_MF_FLAG_IMAGE_LOAD,
-        (uint32_t)(ULONG_PTR)ProcessId
-    );
+    {
+        PEPROCESS process = NULL;
+        uint64_t createTime = 0u;
+        NTSTATUS lookupStatus = PsLookupProcessByProcessId(ProcessId, &process);
+        if (!NT_SUCCESS(lookupStatus)) {
+            return;
+        }
+        createTime = (uint64_t)PsGetProcessCreateTimeQuadPart(process);
+        ObDereferenceObject(process);
+        ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+        g_SentinelGlobals.DefenderStats.image_load_events += 1u;
+        ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+        SentinelEnqueueUnicodePathEvent(
+            FullImageName,
+            SENTINEL_MF_OP_IMAGE_LOAD,
+            (ULONG)SENTINEL_MF_FLAG_IMAGE_LOAD,
+            (uint32_t)(ULONG_PTR)ProcessId,
+            createTime,
+            0u
+        );
+    }
 }
 
 static OB_PREOP_CALLBACK_STATUS SentinelObPreProcessCallback(
