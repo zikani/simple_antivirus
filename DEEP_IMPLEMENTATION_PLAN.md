@@ -1,6 +1,6 @@
 # Sentinel Deep Implementation Plan
 
-**Benchmark:** KicomAV  
+**Benchmark:** additional archive formats  
 **Target:** Sentinel Core and Windows endpoint protection  
 **Baseline:** main branch, December 3, 2026  
 **Status:** Proposed engineering roadmap
@@ -9,7 +9,7 @@
 
 ## 1. Mission and engineering principles
 
-Evolve Sentinel from a desktop antivirus into a dependable endpoint security platform. Use KicomAV as a benchmark for file-format coverage, archive handling, scanning plugins, CLI and daemon workflows. Preserve Sentinel's strengths in structured evidence, secure quarantine, signed intelligence updates, behavioral monitoring and Windows integration.
+Evolve Sentinel from a desktop antivirus into a dependable endpoint security platform. Use additional archive formats as a benchmark for file-format coverage, archive handling, scanning plugins, CLI and daemon workflows. Preserve Sentinel's strengths in structured evidence, secure quarantine, signed intelligence updates, behavioral monitoring and Windows integration.
 
 1. Unsupported, encrypted, truncated, timed-out or partially inspected content must never silently receive a clean verdict.
 2. Maintain one authoritative intelligence store.
@@ -373,9 +373,9 @@ Release rules: no release from a failing required lane; no silent skip for unava
 | 11 | Desktop integration and release gates | 1–10 | **In progress** (Nuitka + Inno Setup 6 installer, CLI, REST daemon, and CycloneDX SBOM integrated in `v1.3.3`; WDK VM/WHQL gates remain pending) |
 | 12 | Zero-bottleneck engine & `.sdef`/mmap optimization | 3–5 | **Validated** (`v1.3.3`: async batch I/O+CPU worker pipeline, single-pass `mmap` snapshot reader, magic-byte detector gating, shared immutable definitions/YARA cache, `scan_buffer()`) |
 | 13 | USB & removable media + BadUSB guard | 1, 5, 6 | **Validated** (`v1.3.3`: `USBMassStorageDaemon`, composite HID BadUSB alerting, `RealTimeProtection` wiring, CLI `sentinel usb`, REST `/api/v1/usb/*`) |
-| 14 | 3x definitions (`>= 57,207` hashes, `>= 483` YARA) + ClamAV/KicomAV parity | 2–4, 12 | **Validated** (`v1.3.4` DB: `60,000` verified hashes + `515` YARA rules + `433` contextual indicators, `ClamAVDetector` + `.cvd`/`.hdb`/`.hsb`/`.ndb`/`.ldb` importer, `CHM`/`MSI`/`DEB`/`RPM`/`ARJ`/`LZH`/`ALZ`/`EGG`/`ACE`/`NSIS`/`Inno`/`SFX` plugins) |
-| 15 | AV self-protection & anti-tamper suite | 8, 9 | **Implemented not validated (OS Enforcement)** (`v1.3.3`: `TamperProtectionLock`, Defender SDDL ACLs, `SentinelRuntimeIntegrityManifest`, `ServiceWatchdogMonitor`, `ProcessObProtectionGuard`, CLI `tamper`, REST `/api/v1/security/*` validated; Windows PPL & kernel callbacks await WDK signing) |
-| 16 | Windows Defender-parity K1–K5 upgrade | 8, 9, 15 | **Implemented not validated / Blocked on WDK Signing** (`v1.3.3`: user-mode `AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ELAMBootStatusVerifier`, cache epoch invalidation & native C K1–K5 contracts validated; live WDK `.sys` Driver Verifier / HLK / WHQL signing gated on Windows CI/hardware attestation) |
+| 14 | 3x definitions (`>= 57,207` hashes, `>= 483` YARA) + imported signature formats parity | 2–4, 12 | **Validated** (`v1.3.4` DB: `60,000` verified hashes + `515` YARA rules + `433` contextual indicators, `imported-signature detector` + `.cvd`/`.hdb`/`.hsb`/`.ndb`/`.ldb` importer, `CHM`/`MSI`/`DEB`/`RPM`/`ARJ`/`LZH`/`ALZ`/`EGG`/`ACE`/`NSIS`/`Inno`/`SFX` plugins) |
+| 15 | AV self-protection & anti-tamper suite | 8, 9 | **Implemented not validated (OS Enforcement)** (`v1.3.3`: `TamperProtectionLock`, hardened SDDL ACLs, `SentinelRuntimeIntegrityManifest`, `ServiceWatchdogMonitor`, `ProcessObProtectionGuard`, CLI `tamper`, REST `/api/v1/security/*` validated; Windows PPL & kernel callbacks await WDK signing) |
+| 16 | Windows native-integration K1–K5 upgrade | 8, 9, 15 | **Implemented not validated / Blocked on WDK Signing** (`v1.3.3`: user-mode `AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ELAMBootStatusVerifier`, cache epoch invalidation & native C K1–K5 contracts validated; live WDK `.sys` Driver Verifier / HLK / WHQL signing gated on Windows CI/hardware attestation) |
 
 Do not start kernel enforcement while event delivery, service lifecycle or fallback behavior remains unverified.
 
@@ -398,12 +398,12 @@ Use statuses: **Not started**, **In progress**, **Implemented not validated**, *
 - **Autorun & Removable Threat Sweep**: Automatic fast sweep on mount prioritizing `autorun.inf`, weaponized `.lnk` files, hidden payload folders, dual-extension masquerades, and portable executables, followed by optional full-volume background scan.
 - **USB Device Policy & BadUSB Guard**: Enforce `Prompt & Scan`, `Auto-Scan Only`, `Quarantine Uninspected`, or `USB Allowlist (VID/PID/Serial)` policies, and flag unexpected composite HID keyboard/storage interfaces.
 
-### 15.3 Workstream B+/D+ — 3x Definitions (`>= 57,207` Hashes / `>= 483` YARA) & ClamAV / KicomAV Parity
+### 15.3 Workstream B+/D+ — 3x Definitions (`>= 57,207` Hashes / `>= 483` YARA) & imported signature format / additional archive formats Parity
 - **Scale Multiplier (`>= 3x` over `v1.3.1` `19,069` hashes & `161` YARA)**: Triple verified threat definitions strictly from provenance-verified threat feeds (`ThreatFox`, `MalwareBazaar`, `URLhaus`, Nextron `signature-base`, SophosLabs `IoCs`, `Unit42`, `StrangerealIntel`, `AmnestyTech`) paired with compact `.sdef`/WAL storage and mandatory zero-false-positive benign regression gates.
-- **ClamAV Compatibility**: Import and execute verified ClamAV `.cvd`/`.cld` containers, `.hdb`/`.hsb` hash sets, `.ndb`/`.ldb` logical rules, `.mdb` PE section hashes, `.fp` allowlists, and `.crb` cert rules.
-- **KicomAV Container Parity**: Add safe, budget-bounded plugins under `sentinel/engine/scanning/archive/` for `NSIS`, `Inno Setup`, self-extracting EXEs, `CHM`, `MSI`, `RPM`, `DEB`, `ARJ`, `LHA`, `ACE`, `ALZ`, and `EGG`.
+- **imported signature format Compatibility**: Import and execute verified imported signature format `.cvd`/`.cld` containers, `.hdb`/`.hsb` hash sets, `.ndb`/`.ldb` logical rules, `.mdb` PE section hashes, `.fp` allowlists, and `.crb` cert rules.
+- **additional archive formats Container Parity**: Add safe, budget-bounded plugins under `sentinel/engine/scanning/archive/` for `NSIS`, `Inno Setup`, self-extracting EXEs, `CHM`, `MSI`, `RPM`, `DEB`, `ARJ`, `LHA`, `ACE`, `ALZ`, and `EGG`.
 
-### 15.4 Workstream G+ — Windows Defender-Parity Kernel Track (`K1–K5` Enhanced)
+### 15.4 Workstream G+ — Windows Native-Integration Kernel Track (`K1–K5` Enhanced)
 - **K1 (ELAM & Clean-File Stream Context)**: Add `ELAM` boot-start driver (`IoRegisterBootDriverCallback`, `SERVICE_BOOT_START`) and `FltSetStreamContext` USN/file-ID clean caching with instant invalidation on write or signature update.
 - **K2 (`ObRegisterCallbacks` & `CmRegisterCallbackEx`)**: Strip `PROCESS_TERMINATE`/`PROCESS_VM_WRITE` handles against Sentinel processes and protect SCM/registry config keys in kernel space.
 - **K3 (AMSI COM Provider & Process/Thread/Image Callbacks)**: Add `IAntimalwareProvider` DLL scanning PowerShell/WSH/.NET scripts in-memory plus kernel `PsSetCreateProcessNotifyRoutineEx2`, `PsSetCreateThreadNotifyRoutine`, and `PsSetLoadImageNotifyRoutine` telemetry/blocking hooks.
@@ -417,11 +417,11 @@ Use statuses: **Not started**, **In progress**, **Implemented not validated**, *
 
 ## 16. Benchmark positioning
 
-Use **KicomAV**, **ClamAV**, and **Windows Defender** as functional benchmarks for format coverage, intelligence scale, kernel telemetry/self-protection, and throughput—without compromising Sentinel's explainable evidence, user-mode parser safety, or truthful reporting.
+Use **additional archive formats**, **imported signature format**, and **built-in Windows protection** as functional benchmarks for format coverage, intelligence scale, kernel telemetry/self-protection, and throughput—without compromising Sentinel's explainable evidence, user-mode parser safety, or truthful reporting.
 
 | Capability | Sentinel target |
 |---|---|
-| File/archive coverage | Match ClamAV & KicomAV formats (add NSIS/CHM/MSI/ARJ/LZH/ALZ/EGG + CVD/LDB rules) |
+| File/archive coverage | Match imported signature format & additional archive formats formats (add NSIS/CHM/MSI/ARJ/LZH/ALZ/EGG + CVD/LDB rules) |
 | Threat intelligence scale | Triple `v1.3.1` baseline (`>= 57,207` verified hashes, `>= 483` YARA rules) in compact `.sdef`/WAL |
 | Throughput & memory | Single-pass `FileSnapshot`/`mmap`, shared definitions (`< 64 MB` RSS), low-priority background I/O |
 | Removable / USB defense | Hotplug watcher, autorun/LNK triage, USB allowlist & BadUSB HID protection |
@@ -430,5 +430,5 @@ Use **KicomAV**, **ClamAV**, and **Windows Defender** as functional benchmarks f
 | Kernel protection (`K1–K5`) | ELAM boot-start, minifilter stream cache, WFP callout, WSC registration, HLK/WHQL signed |
 | Product claims | Only verified capabilities advertised |
 
-**Final priority:** Eliminate single-process memory & I/O bottlenecks first (`Workstream E+`), roll out USB defense & 3x ClamAV/KicomAV intelligence coverage (`Workstreams J/B+/D+`), harden self-protection (`Workstream K`), and advance Windows Defender-parity K1–K5 kernel & AMSI integration strictly behind hardware/signing gates (`Workstream G+`).
+**Final priority:** Eliminate single-process memory & I/O bottlenecks first (`Workstream E+`), roll out USB defense & 3x imported signature formats intelligence coverage (`Workstreams J/B+/D+`), harden self-protection (`Workstream K`), and advance Windows native-integration K1–K5 kernel & AMSI integration strictly behind hardware/signing gates (`Workstream G+`).
 
