@@ -10,7 +10,7 @@
 
 | Field | Type | Constraints | Semantics |
 |---|---|---|---|
-| `protocol_version` | `uint32` | Must equal `1` | Rejects mismatched driver/service/engine builds. |
+| `protocol_version` | `uint32` | Must equal `2` | Rejects mismatched driver/service/engine builds. |
 | `message_type` | `enum` | `file_event`, `mock_event`, `policy_query`, `policy_decision`, `policy_snapshot_push`, `health_query`, `health_report`, `ack`, `error`, `event_poll`, `event_empty`, `process_event` | Explicit operation discriminator. |
 | `payload_length` | `uint32` | `0 <= payload_length <= 4096` | Bounded envelope size; prevents pool/heap exhaustion. |
 | `request_id` | `string` (`[A-Za-z0-9_.:-]{1,64}`) | Required | Per-message unique identifier for ack/reply correlation. |
@@ -22,7 +22,7 @@
 
 ## Binary C Framing (`native/sentinel_service/include/sentinel_protocol.h`)
 
-- Magic header `0x4C544E53` (`"SNTL"` little-endian) + `protocol_version` (`1`) + fixed-width little-endian fields, capped at `SENTINEL_MAX_IPC_FRAME_BYTES` (`4096` payload + fixed header).
+- Magic header `0x4C544E53` (`"SNTL"` little-endian) + `protocol_version` (`2`) + fixed-width little-endian fields, capped at `SENTINEL_MAX_IPC_FRAME_BYTES` (`4096` payload + fixed header).
 - Length-prefixed JSON framing over `\\.\pipe\SentinelCoreIPC` uses a 4-byte unsigned little-endian length prefix (`<= 8192` bytes) followed by UTF-8 JSON conforming to `protocol/driver_messages.schema.json`.
 
 ## Timeout & Disconnect Semantics
