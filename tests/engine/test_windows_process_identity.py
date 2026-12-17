@@ -98,3 +98,31 @@ def test_unknown_process_events_do_not_create_implicit_processes():
     ) is None
     assert tracker.process_exit(process_id=123, create_time_100ns=999) is False
     assert tracker.snapshot() == ()
+
+
+
+def test_file_activity_correlates_only_with_matching_process_generation():
+    tracker = ProcessIdentityTracker(max_file_events=2)
+    tracker.process_create(
+        process_id=515, create_time_100ns=500, image_path=r"C:\\Temp\\agent.exe",
+        timestamp_utc_ns=1_000,
+    )
+    assert tracker.file_event(
+        process_id=515, create_time_100ns=499, image_path=r"C:\\Temp\\stale.txt",
+        timestamp_utc_ns=1_100,
+    ) is None
+    tracker.file_event(
+        process_id=515, create_time_100ns=500, image_path=r"C:\\Temp\\one.txt",
+        timestamp_utc_ns=1_200,
+    )
+    tracker.file_event(
+        process_id=515, create_time_100ns=500, image_path=r"C:\\Temp\\two.txt",
+        timestamp_utc_ns=1_300,
+    )
+    current = tracker.file_event(
+        process_id=515, create_time_100ns=500, image_path=r"C:\\Temp\\three.txt",
+        timestamp_utc_ns=1_400,
+    )
+    assert current is not None
+    assert current.file_events == (r"C:\\Temp\\two.txt", r"C:\\Temp\\three.txt")
+    assert current.last_seen_utc_ns == 1_400
