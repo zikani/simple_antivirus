@@ -11,7 +11,7 @@
 | Field | Type | Constraints | Semantics |
 |---|---|---|---|
 | `protocol_version` | `uint32` | Must equal `1` | Rejects mismatched driver/service/engine builds. |
-| `message_type` | `enum` | `file_event`, `mock_event`, `policy_query`, `policy_decision`, `policy_snapshot_push`, `health_query`, `health_report`, `ack`, `error` | Explicit operation discriminator. |
+| `message_type` | `enum` | `file_event`, `mock_event`, `policy_query`, `policy_decision`, `policy_snapshot_push`, `health_query`, `health_report`, `ack`, `error`, `event_poll`, `event_empty`, `process_event` | Explicit operation discriminator. |
 | `payload_length` | `uint32` | `0 <= payload_length <= 4096` | Bounded envelope size; prevents pool/heap exhaustion. |
 | `request_id` | `string` (`[A-Za-z0-9_.:-]{1,64}`) | Required | Per-message unique identifier for ack/reply correlation. |
 | `correlation_id` | `string` (`[A-Za-z0-9_.:-]{1,64}`) | Required | Groups related file events (e.g., `create` -> `write` -> `rename`). |
@@ -30,3 +30,15 @@
 1. **Driver -> Service `policy_query`**: Bounded wait `<= policy.decision_deadline_ms` (hard ceiling `250 ms`). On timeout or disconnected port, driver executes `timeout_fallback` (`allow_and_log` or `audit_and_queue`), increments `timeout_fallbacks`, and queues async inspection.
 2. **Service -> Engine**: Bounded queue (`SENTINEL_SVC_MAX_QUEUE`); if saturated, increments `overflow_drops` and reports `status_code = "queue_overflow"` cleanly without blocking I/O.
 3. **Client Disconnect**: Service cleans up client state immediately, retains bounded telemetry counters, and resumes accepting authorized reconnects cleanly.
+
+
+## Process lifecycle events
+
+The native service emits `process_event` messages without `file_identity`.
+Their JSON payload contains `process_event` (`create`, `image_load`, or
+`exit`), `process_id`, `create_time_100ns` (the kernel process creation
+timestamp in 100-ns units), `parent_process_id`, `image_path`, and
+`timestamp_utc_ns`. The Python engine uses PID plus creation timestamp as the
+process-instance key, so stale lifecycle records cannot be applied to a later
+process that reused the same PID. Image-load events carry the same process
+creation timestamp as the owning process.
