@@ -1,14 +1,14 @@
-# Sentinel Security Suite — Sentinel Core, Endpoint Expansion & Windows Defender Parity Roadmap
+# Sentinel Security Suite — Sentinel Core, Endpoint Expansion & Windows Native Protection Roadmap
 
 ## Executive Summary
 
 Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint security suite featuring a **PyQt6 desktop application (`sentinel/ui/` & `sentinel/core/`)**, an **independent PyQt6-free Python scanning engine (`sentinel/engine/`)**, **headless CLI & loopback REST daemon (`sentinel/cli/`, `sentinel/service/`)**, and **native Windows service/minifilter foundations (`native/`)**. Sentinel is engineered **Windows-first** with **Linux (and macOS) secondary support**.
 
-- **Current Release Baseline**: `v1.3.3` App / `v1.3.4` Definitions DB (`60,000` verified SHA-256 definitions, `515` curated YARA rules, `433` contextual indicators, `10` static/ClamAV/heuristic/similarity detectors, async batch `mmap` worker pipeline, `USBMassStorageDaemon`, AV self-protection, Nuitka + Inno Setup 6 installer, CycloneDX 1.5 SBOM)
+- **Current Release Baseline**: `v1.3.3` App / `v1.3.4` Definitions DB (`60,000` verified SHA-256 definitions, `515` curated YARA rules, `433` contextual indicators, `10` static/imported-signature/heuristic/similarity detectors, async batch `mmap` worker pipeline, `USBMassStorageDaemon`, AV self-protection, Nuitka + Inno Setup 6 installer, CycloneDX 1.5 SBOM)
 - **Next Target Track**: `v1.4.0 – v2.0.0` (Signed WDK Kernel Enforcement & Microsoft WHQL / HLK Attestation)
 - **Primary Target**: Windows 10 / Windows 11 (x64; ARM64 post-x64 validation)
 - **Secondary Targets**: Desktop Linux (X11/Wayland + headless Xvfb/noVNC) and macOS
-- **Truthful Scope Boundary**: `v1.3.3` + `v1.3.4` DB delivers production user-mode inspection, USB auto-scan + BadUSB guard, 3.14x threat definitions + ClamAV/KicomAV format coverage, async batch `mmap` file processing, PBKDF2/SDDL self-protection, and K1–K5 user-mode/native C contract bridges (`AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard`, `ELAMBootStatusVerifier`). Live Windows `.sys` WDK Driver Verifier, HLK VM certification, COM AMSI registration, PPL launch, and Microsoft WHQL signing attestation remain gated behind Windows WDK/HLK runners.
+- **Truthful Scope Boundary**: `v1.3.3` + `v1.3.4` DB delivers production user-mode inspection, USB auto-scan + BadUSB guard, 3.14x threat definitions + additional signature-format coverage, async batch `mmap` file processing, PBKDF2/SDDL self-protection, and K1–K5 user-mode/native C contract bridges (`AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard`, `ELAMBootStatusVerifier`). Live Windows `.sys` WDK Driver Verifier, HLK VM certification, COM AMSI registration, PPL launch, and Microsoft WHQL signing attestation remain gated behind Windows WDK/HLK runners.
 
 ---
 
@@ -30,18 +30,18 @@ Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint securit
   - Ed25519 key rotation/revocation, `--verify-only` manifest validation, Nuitka + Inno Setup 6 installer/uninstaller wizard, and CI CycloneDX 1.5 SBOM generation.
 - ✅ **M7 — USB & Removable Media Protection (`v1.3.3`)**
   - Added cross-platform `USBMassStorageDaemon` (`sentinel/engine/scanning/usb_monitor.py`), composite HID BadUSB alerting, `RealTimeProtection` wiring, CLI `sentinel usb`, and REST `/api/v1/usb/*` endpoints.
-- ✅ **M8 — Expanded Threat Definitions (`v1.3.4` DB: `60,000` SHA-256 / `515` YARA / `433` Contextual) & ClamAV/KicomAV Parity**
-  - Expanded verified corpus (`3.14x` hashes over `19,069` seed / `3.20x` YARA over `161` seed) across URLhaus, MalwareBazaar, SophosLabs IoCs, ESET malware-ioc, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu; implemented `ClamAVDetector` + `.hdb`/`.hsb`/`.ndb`/`.ldb`/`.fp`/`.cvd` importer; and added `CHM`, `MSI`, `DEB`, `RPM`, `ARJ`, `LZH`, `ALZ`, `EGG`, `ACE`, `NSIS`, `Inno`, and PE SFX archive plugins.
+- ✅ **M8 — Expanded Threat Definitions (`v1.3.4` DB: `60,000` SHA-256 / `515` YARA / `433` Contextual) & Expanded Signature Format Support**
+  - Expanded verified corpus (`3.14x` hashes over `19,069` seed / `3.20x` YARA over `161` seed) across URLhaus, MalwareBazaar, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu; implemented `imported-signature detector` + `.hdb`/`.hsb`/`.ndb`/`.ldb`/`.fp`/`.cvd` importer; and added `CHM`, `MSI`, `DEB`, `RPM`, `ARJ`, `LZH`, `ALZ`, `EGG`, `ACE`, `NSIS`, `Inno`, and PE SFX archive plugins.
 - ✅ **M9 — Async Batch `mmap` Engine & Memory Optimization (`v1.3.3`)**
   - Eliminated CI `MemoryError` via shared immutable baseline/YARA caches and chunked SBOM hashing; added decoupled async I/O+CPU batch pipeline (`run_async_batch_pipeline`), single-pass `mmap` snapshots, magic-byte detector gating, and `scan_buffer()`.
-- 🔧 **M10 & M11 — Defender-Parity K1–K5 Bridges & AV Self-Protection (`v1.3.3` Software Validated; WDK/WHQL Pending)**
-  - Added `TamperProtectionLock`, Defender-hardened SDDL ACLs, `SentinelRuntimeIntegrityManifest`, `ServiceWatchdogMonitor`, `AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard`, `ELAMBootStatusVerifier`, and native C K1–K5 protocol contracts; kernel `.sys` Driver Verifier / HLK / WHQL signing remain gated on Windows WDK/HLK runners.
+- 🔧 **M10 & M11 — Native-Integration K1–K5 Bridges & AV Self-Protection (`v1.3.3` Software Validated; WDK/WHQL Pending)**
+  - Added `TamperProtectionLock`, hardened SDDL ACLs, `SentinelRuntimeIntegrityManifest`, `ServiceWatchdogMonitor`, `AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard`, `ELAMBootStatusVerifier`, and native C K1–K5 protocol contracts; kernel `.sys` Driver Verifier / HLK / WHQL signing remain gated on Windows WDK/HLK runners.
 
 ---
 
 ## 2. Product Direction — Sentinel 2.0: Reliable Endpoint Protection
 
-The next release cycle should prioritize **trustworthy protection, recoverability, and operational reliability** over feature-count or superficial “Defender parity”. Sentinel already has substantial scanning, intelligence, quarantine, USB, CLI/API, and Windows integration foundations. The main product risk is now integration complexity: multiple paths to the same state, unclear capability readiness, and native features that can be mistaken for production enforcement before their platform validation is complete.
+The next release cycle should prioritize **trustworthy protection, recoverability, and operational reliability** over feature-count or superficial “native integration”. Sentinel already has substantial scanning, intelligence, quarantine, USB, CLI/API, and Windows integration foundations. The main product risk is now integration complexity: multiple paths to the same state, unclear capability readiness, and native features that can be mistaken for production enforcement before their platform validation is complete.
 
 ### Product principles
 
@@ -267,4 +267,4 @@ Execute these in order; do not skip Windows runtime validation to add more featu
 
 **Sprint exit criteria:** latest-head CI is green or every blocker is documented; native runtime scenarios pass in isolated VMs; no unresolved critical driver defect; process/file events are correlated only on matching process generations; registry policy remains audit-only until its false-positive, rollback, and performance gates pass.
 
-**Legacy implementation notes:** The previous expansion roadmap's detailed K1–K5, USB, ClamAV/KicomAV, and performance work remains useful as a backlog/reference, but its items must be re-evaluated against the current repository before being treated as unfinished work. The completed-baseline section above is the release snapshot; do not infer that every historical roadmap item is complete merely because a related bridge, importer, or contract exists.
+**Legacy implementation notes:** The previous expansion roadmap's detailed K1–K5, USB, imported signature formats, and performance work remains useful as a backlog/reference, but its items must be re-evaluated against the current repository before being treated as unfinished work. The completed-baseline section above is the release snapshot; do not infer that every historical roadmap item is complete merely because a related bridge, importer, or contract exists.
