@@ -154,6 +154,29 @@ All response actions must be attributable to an event, policy revision, evidence
 
 **Exit gate:** no unverified rule feed; no silent ruleset loss; update rollback and signature verification pass; detection quality is measured, not inferred from rule count.
 
+## Current implementation checkpoint — 2026-12-17
+
+**Active work:** [PR #12](https://github.com/zikani/simple_antivirus/pull/12), draft branch `feat/aggressive-native-integration-phase0`, targeting `main`.
+
+The PR implements callback registration diagnostics and registry notification structure fixes; a v2 native wire ABI; process create, image-load, and exit forwarding; PID-plus-creation-time process identity; and file requestor attribution carried into bounded engine-side per-process file history. Regression tests and protocol documentation were added.
+
+**Status:** implemented in the PR, not yet merged or runtime-validated. Portable native contract tests and compile/lint/security checks have passed on reported runs; the WDK x64 build passed on a preceding head. A later source-contract correction caused a new CI run, so latest-head Python and Windows jobs must be checked before calling the PR green. No claim is made that registry enforcement, behavioral detection, memory YARA, or production kernel protection is complete.
+
+### Immediate next work — ordered integration tickets
+
+1. **Finish PR #12 CI and review:** verify latest-head Python, native Windows, schema, and WDK jobs; reconcile C/Python structure offsets and protocol v2 rejection behavior.
+2. **Windows runtime validation:** in disposable VMs, test installation, callback registration/teardown, process lifecycle ordering, PID reuse, file attribution, service disconnect/reconnect, reboot, unload, and Driver Verifier. Record reproducible evidence.
+3. **Event transport hardening:** add stable event IDs, sequence numbers, strict size limits, malformed-message tests, queue backpressure, event-loss counters, deduplication, and reconnect reconciliation.
+4. **Unified event normalizer:** define versioned file/process/registry event models with source, timestamp, identity confidence, and explicit unknown/incomplete metadata.
+5. **Process graph and behavioral correlation:** connect parent-child relationships, image loads, file writes, and registry changes using PID plus creation timestamp; resolve signer and file identity in user mode; bound retention and protect privacy.
+6. **Registry audit-mode rules:** add a versioned operation-specific rule schema, deterministic matching, provenance, expiry, and process-aware context. Begin with narrow persistence/security-tampering rules in audit mode; evaluate against benign Windows workloads.
+7. **Authoritative policy integration:** feed normalized events to the engine's verdict/evidence policy; define precedence, reason codes, policy revision, and safe fallback for missing metadata or unhealthy collectors.
+8. **Response coordinator:** implement observe/alert/recommend first. Add quarantine or containment only with authorization, identity revalidation, durable audit, idempotency, and tested rollback. Kernel blocking remains disabled until independently validated.
+9. **Bounded memory YARA:** implement user-mode memory acquisition and a separate bounded buffer scanner with access controls, byte/time limits, cancellation, and truthful partial-coverage reporting.
+10. **Capability health and operator visibility:** expose registration, collector health, event loss, correlation coverage, policy state, response mode, and validation evidence consistently in service, CLI, and UI.
+
+**Immediate milestone exit gate:** latest-head CI results are reviewed; native runtime tests pass in disposable Windows VMs; no critical driver defect remains; v2 ABI and reconnect behavior are verified; event-to-process correlation is generation-safe. Registry rules stay audit-only until false-positive, rollback, and performance evidence supports a later enforcement decision.
+
 ## 4. Release sequence and decision gates
 
 | Target | Required outcome | Release rule |
@@ -180,16 +203,16 @@ Dates are engineering targets, not promises. A phase moves only when its exit ga
 
 ## 6. First 10 engineering tickets
 
-1. **Capability inventory:** map every native and user-mode protection path and label its real readiness.
-2. **Callback lifecycle audit:** enumerate registration, failure handling, cleanup, and teardown for every Windows callback.
-3. **Registry rule schema:** design versioned operation-specific rules and deterministic policy evaluation.
-4. **Registry event pipeline:** connect native observation to authenticated IPC and the authoritative engine.
-5. **Process identity:** implement PID-plus-creation-time identity and race-safe metadata resolution.
-6. **Process-aware correlation:** correlate registry events with process, signer, parent, and file identity.
-7. **Driver CI:** pin WDK toolchain and produce reproducible signed-test artifacts for isolated VMs.
-8. **Driver verification:** add Driver Verifier and lifecycle stress scenarios with crash/reboot recovery.
-9. **Memory YARA prototype:** build a bounded user-mode memory-buffer scanning interface and coverage model.
-10. **Unified health reporting:** expose registration, event delivery, policy, and response health through CLI, service, and UI.
+1. **PR #12 validation and review:** finish latest-head CI; reconcile native/Python ABI, protocol v2 compatibility, and payload bounds.
+2. **Windows VM runtime evidence:** test driver/service lifecycle, callbacks, process lifecycle, PID reuse, file attribution, recovery, and Driver Verifier.
+3. **Transport reliability:** event IDs, sequence/replay handling, queue limits, event-loss counters, malformed messages, and reconnect recovery.
+4. **Event normalizer:** versioned file/process/registry records with provenance, identity confidence, and incomplete-state semantics.
+5. **Process graph:** parent-child and image-load relationships keyed by PID plus creation time, with bounded retention.
+6. **Registry audit pipeline:** operation-specific event schema and process-aware rules for narrowly scoped persistence/security-control events.
+7. **Policy engine integration:** normalized native events enter authoritative engine verdict/evidence policy with deterministic precedence and reason codes.
+8. **Response coordinator:** observe/alert/recommend, then reversible and authorized quarantine/containment after identity revalidation.
+9. **Memory YARA prototype:** bounded user-mode acquisition, buffer scanning, cancellation, and coverage reporting.
+10. **Capability health:** truthful service/CLI/UI reporting for registration, delivery, loss, correlation, policy, response, and validation state.
 
 ## 7. Definition of success
 
