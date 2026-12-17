@@ -149,7 +149,16 @@ static VOID SentinelRecordMetadataEvent(
     record->operation = (uint32_t)Operation;
     record->flags = ExtraFlags;
     record->timestamp_utc_ns = (uint64_t)now.QuadPart * 100ULL;
-    record->process_id = (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
+    {
+        PEPROCESS requestorProcess = FltGetRequestorProcess(Data);
+        if (requestorProcess != NULL) {
+            record->process_id = (uint32_t)(ULONG_PTR)PsGetProcessId(requestorProcess);
+            record->create_time_100ns =
+                (uint64_t)PsGetProcessCreateTimeQuadPart(requestorProcess);
+        } else {
+            record->process_id = (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
+        }
+    }
     record->is_ads = (nameInfo->Stream.Length > 0) ? 1u : 0u;
 
     copyChars = nameInfo->Name.Length / sizeof(WCHAR);
