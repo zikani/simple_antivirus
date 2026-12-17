@@ -38,7 +38,9 @@ typedef enum SentinelMfOperation {
     SENTINEL_MF_OP_PROCESS_CREATE = 5,
     SENTINEL_MF_OP_IMAGE_LOAD = 6,
     SENTINEL_MF_OP_OB_HANDLE_STRIP = 7,
-    SENTINEL_MF_OP_REGISTRY_PROTECT = 8
+    SENTINEL_MF_OP_REGISTRY_PROTECT = 8,
+    SENTINEL_MF_OP_WFP_NETWORK = 9,
+    SENTINEL_MF_OP_PROCESS_EXIT = 10
 } SentinelMfOperation;
 
 typedef enum SentinelMfEventFlags {
@@ -77,7 +79,9 @@ typedef struct SentinelMfEventRecord {
     uint64_t volume_serial;
     uint64_t file_size_bytes;
     uint64_t mtime_ns;
+    uint64_t create_time_100ns;
     uint32_t process_id;
+    uint32_t parent_process_id;
     uint32_t is_reparse_point;
     uint32_t is_ads;
     uint16_t path_chars;
