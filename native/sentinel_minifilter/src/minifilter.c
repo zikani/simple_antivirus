@@ -321,25 +321,53 @@ static NTSTATUS SentinelRegistryCallback(
     _In_opt_ PVOID Argument2
 ) {
     REG_NOTIFY_CLASS notifyClass = (REG_NOTIFY_CLASS)(ULONG_PTR)Argument1;
+    PVOID keyObject = NULL;
     PCUNICODE_STRING keyName = NULL;
+    NTSTATUS status;
     UNREFERENCED_PARAMETER(CallbackContext);
 
-    if (notifyClass != RegNtPreSetValueKey &&
-        notifyClass != RegNtPreDeleteKey &&
-        notifyClass != RegNtPreRenameKey &&
-        notifyClass != RegNtPreSetKeySecurity) {
+    /*
+     * Each registry notification has its own information structure. Reading
+     * every operation as REG_SET_VALUE_KEY_INFORMATION can fetch the Object
+     * member from the wrong offset and corrupt the callback's decision.
+     */
+    if (Argument2 == NULL || ExGetPreviousMode() == KernelMode) {
         return STATUS_SUCCESS;
     }
-    if (ExGetPreviousMode() == KernelMode || Argument2 == NULL) {
+
+    switch (notifyClass) {
+    case RegNtPreSetValueKey:
+        keyObject = ((PREG_SET_VALUE_KEY_INFORMATION)Argument2)->Object;
+        break;
+    case RegNtPreDeleteKey:
+        keyObject = ((PREG_DELETE_KEY_INFORMATION)Argument2)->Object;
+        break;
+    case RegNtPreRenameKey:
+        keyObject = ((PREG_RENAME_KEY_INFORMATION)Argument2)->Object;
+        break;
+    case RegNtPreSetKeySecurity:
+        keyObject = ((PREG_SET_KEY_SECURITY_INFORMATION)Argument2)->Object;
+        break;
+    default:
         return STATUS_SUCCESS;
     }
-    if (NT_SUCCESS(CmCallbackGetKeyObjectIDEx(
-            &g_SentinelGlobals.CmCookie,
-            ((PREG_SET_VALUE_KEY_INFORMATION)Argument2)->Object,
-            NULL,
-            &keyName,
-            0
-        )) && keyName != NULL) {
+
+    if (keyObject == NULL) {
+        return STATUS_SUCCESS;
+    }
+
+    status = CmCallbackGetKeyObjectIDEx(
+        &g_SentinelGlobals.CmCookie,
+        keyObject,
+        NULL,
+        &keyName,
+        0
+    );
+    if (!NT_SUCCESS(status) || keyName == NULL) {
+        return STATUS_SUCCESS;
+    }
+
+    {
         int isProtected = sentinel_mf_is_protected_registry_key(
             (const uint16_t*)keyName->Buffer,
             (uint16_t)(keyName->Length / sizeof(WCHAR))
@@ -956,11 +984,28 @@ NTSTATUS DriverEntry(
         return status;
     }
 
-    if (NT_SUCCESS(PsSetCreateProcessNotifyRoutineEx(SentinelProcessCreateNotify, FALSE))) {
+    status = PsSetCreateProcessNotifyRoutineEx(SentinelProcessCreateNotify, FALSE);
+    if (NT_SUCCESS(status)) {
         g_SentinelGlobals.ProcessNotifyRegistered = TRUE;
+    } else {
+        DbgPrintEx(
+            DPFLTR_IHVDRIVER_ID,
+            DPFLTR_ERROR_LEVEL,
+            "Sentinel: process notification registration failed (0x%08X).\\n",
+            status
+        );
     }
-    if (NT_SUCCESS(PsSetLoadImageNotifyRoutine(SentinelLoadImageNotify))) {
+
+    status = PsSetLoadImageNotifyRoutine(SentinelLoadImageNotify);
+    if (NT_SUCCESS(status)) {
         g_SentinelGlobals.ImageNotifyRegistered = TRUE;
+    } else {
+        DbgPrintEx(
+            DPFLTR_IHVDRIVER_ID,
+            DPFLTR_ERROR_LEVEL,
+            "Sentinel: image notification registration failed (0x%08X).\\n",
+            status
+        );
     }
 
     {
@@ -977,20 +1022,37 @@ NTSTATUS DriverEntry(
         obReg.OperationRegistrationCount = 1;
         obReg.Altitude = obAlt;
         obReg.OperationRegistration = obOps;
-        (VOID)ObRegisterCallbacks(&obReg, &g_SentinelGlobals.ObRegistrationHandle);
+        status = ObRegisterCallbacks(&obReg, &g_SentinelGlobals.ObRegistrationHandle);
+        if (!NT_SUCCESS(status)) {
+            g_SentinelGlobals.ObRegistrationHandle = NULL;
+            DbgPrintEx(
+                DPFLTR_IHVDRIVER_ID,
+                DPFLTR_ERROR_LEVEL,
+                "Sentinel: ObRegisterCallbacks failed (0x%08X); process-handle protection is unavailable.\\n",
+                status
+            );
+        }
     }
     {
         UNICODE_STRING cmAlt;
         RtlInitUnicodeString(&cmAlt, L"328512");
-        if (NT_SUCCESS(CmRegisterCallbackEx(
-                SentinelRegistryCallback,
-                &cmAlt,
-                DriverObject,
-                NULL,
-                &g_SentinelGlobals.CmCookie,
-                NULL
-            ))) {
+        status = CmRegisterCallbackEx(
+            SentinelRegistryCallback,
+            &cmAlt,
+            DriverObject,
+            NULL,
+            &g_SentinelGlobals.CmCookie,
+            NULL
+        );
+        if (NT_SUCCESS(status)) {
             g_SentinelGlobals.CmRegistered = TRUE;
+        } else {
+            DbgPrintEx(
+                DPFLTR_IHVDRIVER_ID,
+                DPFLTR_ERROR_LEVEL,
+                "Sentinel: registry callback registration failed (0x%08X); registry protection is unavailable.\\n",
+                status
+            );
         }
     }
 
