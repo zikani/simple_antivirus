@@ -490,3 +490,51 @@ def test_native_c_service_and_minifilter_contract_suite_compiles_and_passes() ->
             check=True,
         )
         subprocess.run([str(mf_bin)], check=True)
+
+
+def test_process_event_binary_roundtrip_and_driver_wire_metadata() -> None:
+    import json
+    from sentinel.engine.integrations.windows_service import (
+        BinaryProtocolCodec,
+        CBinaryDriverRecordWire,
+    )
+
+    payload = {
+        "process_event": "create",
+        "process_id": 4242,
+        "create_time_100ns": 133700000000000000,
+        "parent_process_id": 1000,
+        "image_path": r"C:\\Windows\\System32\\notepad.exe",
+        "timestamp_utc_ns": 1732800000000000000,
+    }
+    encoded_payload = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    message = ProtocolValidator.validate_message({
+        "protocol_version": PROTOCOL_VERSION,
+        "message_type": MessageType.PROCESS_EVENT.value,
+        "payload_length": len(encoded_payload),
+        "request_id": "proc-req-1",
+        "correlation_id": "proc-pid-4242-1",
+        "timestamp_utc_ns": 1732800000000000000,
+        "flags": 0,
+        "status_code": StatusCode.OK.value,
+        "payload": payload,
+    })
+    raw = BinaryProtocolCodec.encode_ipc_message(message)
+    decoded = BinaryProtocolCodec.decode_ipc_message(raw)
+    assert decoded.message_type == MessageType.PROCESS_EVENT
+    assert decoded.file_identity is None
+    assert decoded.payload["create_time_100ns"] == 133700000000000000
+    assert decoded.payload["parent_process_id"] == 1000
+    assert decoded.payload["image_path"].endswith("notepad.exe")
+
+    raw_driver_record = BinaryProtocolCodec.pack_driver_record(
+        r"C:\\Windows\\System32\\notepad.exe",
+        operation=5,
+        process_id=4242,
+        create_time_100ns=133700000000000000,
+        parent_process_id=1000,
+    )
+    driver_record = CBinaryDriverRecordWire.from_buffer_copy(raw_driver_record)
+    assert driver_record.process_id == 4242
+    assert driver_record.create_time_100ns == 133700000000000000
+    assert driver_record.parent_process_id == 1000
