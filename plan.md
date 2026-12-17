@@ -194,6 +194,37 @@ These are packaging hypotheses, not current capability claims. Do not expose a p
 
 ---
 
+## 2.6 Current Native Integration Status — PR #12
+
+**Tracking branch:** `feat/aggressive-native-integration-phase0`  
+**Pull request:** [#12 — Harden native callbacks and connect process lifecycle telemetry](https://github.com/zikani/simple_antivirus/pull/12)  
+**Snapshot:** 2026-12-17; PR is still a draft and is not part of `main` until reviewed and merged.
+
+The current PR implements the following integration groundwork:
+
+- Correct registry callback information structures for supported pre-operation classes and explicit registration-failure diagnostics for Object Manager, process, image-load, and registry callbacks.
+- A version-2 native wire contract carrying process creation time and parent PID.
+- Native process create, image-load, and exit event forwarding into a dedicated service IPC event and the Python process identity tracker.
+- PID-plus-creation-time process generation matching to protect against PID reuse and stale lifecycle events.
+- File I/O requestor process attribution using the requestor PID and creation timestamp, forwarded alongside file identity.
+- Bounded per-process image-load and file-activity histories, correlation counters, protocol documentation, and regression/source-contract tests.
+
+**Readiness is deliberately limited:** this is telemetry and correlation groundwork, not a complete behavioral detection or prevention pipeline. The PR's portable native contracts and compile/lint/security checks have passed on reported CI runs; the WDK build passed on a preceding head. The latest source-contract correction triggered a fresh CI run, so the complete latest-head Python/Windows matrix must be confirmed. Runtime installation, event ordering, registry behavior, service recovery, and Driver Verifier testing in disposable Windows VMs remain outstanding.
+
+Do not describe process-aware file protection, registry enforcement, process-memory scanning, or production kernel enforcement as complete based on this PR alone.
+
+### Next integration sequence after PR #12
+
+1. **Close the validation loop:** finish latest-head CI; review the exact C/Python ABI and message-size limits; test protocol mismatch rejection; then exercise install/load, create/image/exit ordering, PID reuse, file attribution, service disconnect/reconnect, unload, reboot, and Driver Verifier in disposable Windows VMs.
+2. **Complete event normalization:** add stable event IDs, monotonic sequence numbers, source and timestamp metadata, normalized file/process/registry event models, bounded queues, backpressure, loss counters, deduplication, and restart reconciliation.
+3. **Build the process graph:** retain parent-child relationships by process generation; resolve signer and image file identity in user mode; represent missing/protected metadata as unknown; correlate image loads, file writes, registry operations, and network events without trusting PID alone.
+4. **Integrate registry telemetry and policy:** implement an operation-specific, versioned registry event contract and rule schema; begin with audit-only rules for persistence and security-control tampering; test exact path/value matching, process attribution, benign workloads, and false positives.
+5. **Connect the authoritative policy engine:** route normalized events through engine-owned policy and evidence models; add deterministic precedence, explainable reason codes, policy revisions, and safe behavior when metadata or collectors are unavailable.
+6. **Add a response coordinator in stages:** observe, alert, recommend, then narrowly scoped quarantine/containment only after authorization, identity revalidation, rollback, and audit tests. No default kernel blocking.
+7. **Add bounded user-mode process-memory inspection:** separate acquisition from YARA scanning; enforce per-process byte/time limits, cancellation and access controls; report protected, unreadable, skipped, and partial regions as incomplete.
+8. **Expose truthful capability health:** publish registration, event-delivery, queue-loss, policy, response, and validation states consistently through service, CLI, and UI.
+9. **Release hardening:** measure performance and false positives; validate signed intelligence provenance, update rollback, driver signing/attestation requirements, clean install/upgrade/uninstall, and publish known limitations.
+
 ## 3. Priority Engineering Backlog
 
 Work in this order unless a newly discovered critical vulnerability changes the priority:
@@ -221,17 +252,19 @@ Each backlog item should be delivered as a small reviewable change with tests an
 - No kernel enforcement, PPL, ELAM, AMSI, WFP, or WHQL capability may be advertised as production-ready without its own platform validation evidence.
 - Release gates: required tests pass; no unresolved critical/high security issue; upgrade and recovery tests pass; signed artifacts and SBOM are published; docs and known limitations match the shipped build.
 
-## 5. Immediate Next Sprint
+## 5. Immediate Next Sprint — Native Integration Continuation
 
-1. Map every verdict value to every action that can quarantine, block, restore, or delete; add tests proving weak evidence cannot trigger destructive action.
-2. Trace incomplete/error/cancelled outcomes from file reader through orchestrator, engine API, CLI, REST, and UI; ensure no layer turns them into clean.
-3. Inventory definition and quarantine database writers/readers; designate one authoritative writer for each and document migrations.
-4. Add crash/restart tests for update activation, quarantine operations, and real-time event recovery.
-5. Harden and test every local API route, including path access, authorization, request size, timeouts, and job ownership.
-6. Publish a release-readiness checklist with test evidence and a list of capabilities still awaiting Windows WDK/HLK validation.
+Execute these in order; do not skip Windows runtime validation to add more features.
 
-Do not begin with more kernel callbacks or a larger definition count. First make the existing protection path correct, recoverable, and provable.
+1. **Finish PR #12 validation:** confirm the latest-head Python matrix and Windows native jobs; inspect failures rather than treating infrastructure failures as passing tests. Keep the PR draft until review and validation are complete.
+2. **Windows VM acceptance:** test driver/service install and removal, callback registration and teardown, process create/image-load/exit ordering, PID reuse, file requestor attribution, service absence/reconnect, reboot, and Driver Verifier. Record OS build, WDK version, verifier settings, results, and crash artifacts.
+3. **Harden event transport:** verify v2 structure sizes and offsets across C and Python, protocol-version rejection, maximum payload/path lengths, malformed message handling, sequence/replay behavior, queue saturation, event loss accounting, and reconnect recovery.
+4. **Normalize and correlate events:** define stable event IDs and normalized file/process/registry records; build a bounded process graph keyed by PID plus creation time; correlate parent-child, image-load, and file activity with explicit unknown states for missing metadata.
+5. **Implement registry audit policy:** add an operation-specific registry rule schema and connect native observations to the engine in audit-only mode. Start with carefully scoped persistence and security-control-tampering rules; add benign regression workloads before any enforcement.
+6. **Unify policy and response:** route native and user-mode events through the authoritative engine verdict/evidence path. Add reason codes, policy revision, identity revalidation, durable audit, and reversible response tests.
+7. **Prototype bounded memory YARA:** user-mode acquisition only, with access controls, byte/time budgets, cancellation, partial-read reporting, and a benign memory corpus.
+8. **Publish capability health:** expose registration state, event delivery/loss, correlation coverage, policy status, response mode, and validation evidence in CLI/service/UI without claiming untested protection.
 
----
+**Sprint exit criteria:** latest-head CI is green or every blocker is documented; native runtime scenarios pass in isolated VMs; no unresolved critical driver defect; process/file events are correlated only on matching process generations; registry policy remains audit-only until its false-positive, rollback, and performance gates pass.
 
 **Legacy implementation notes:** The previous expansion roadmap's detailed K1–K5, USB, ClamAV/KicomAV, and performance work remains useful as a backlog/reference, but its items must be re-evaluated against the current repository before being treated as unfinished work. The completed-baseline section above is the release snapshot; do not infer that every historical roadmap item is complete merely because a related bridge, importer, or contract exists.
