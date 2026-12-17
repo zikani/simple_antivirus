@@ -1,16 +1,16 @@
-# built-in Windows protection Integration Plan — Sentinel Security Suite
+# Windows Security Integration Plan — Sentinel Security Suite
 
 **Target:** Windows 10 and Windows 11 x64  
-**Purpose:** Replace the current registry/WMI-based imitation of antivirus registration with a supported, verifiable integration path.  
+**Purpose:** Replace the current registry/WMI-based imitation of security-product registration with a supported, verifiable integration path.  
 **Status:** Audit and implementation plan; no claim of Microsoft approval, MVI membership, or default-antivirus eligibility.
 
 ## 1. Executive decision
 
-Sentinel must not try to force Microsoft built-in Windows protection Antivirus off. The operating system should manage the handover when a genuine third-party antivirus is recognized and reports healthy, current real-time protection.
+Sentinel must not try to disable the operating system's built-in protection. The operating system should manage the handover when a a supported security product is recognized and reports healthy, current real-time protection.
 
 The current implementation is not an acceptable production registration mechanism. It directly writes protected Windows Security Center provider registry keys, creates WMI instances, and attempts to disable built-in Windows protection through Set-MpPreference. These operations do not establish that Windows has accepted Sentinel as a supported primary antivirus.
 
-**Decision:** remove the registry/WMI spoofing and direct built-in-protection-disable behavior. Build and validate Sentinel's actual protection capability first, then pursue Microsoft's supported third-party antivirus integration route, including MVI eligibility and signing requirements.
+**Decision:** remove the registry/WMI spoofing and direct built-in-protection-disable behavior. Build and validate Sentinel's actual protection capability first, then pursue Microsoft's supported Windows security integration route, including MVI eligibility and signing requirements.
 
 ## 2. Source audit
 
