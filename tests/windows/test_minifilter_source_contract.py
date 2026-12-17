@@ -26,9 +26,7 @@ def test_registry_callback_uses_operation_specific_information_structures():
         assert f"(({information_type})Argument2)->Object" in callback
 
     # The former bug treated every notification payload as a set-value payload.
-    assert "((PREG_SET_VALUE_KEY_INFORMATION)Argument2)->Object" not in callback or (
-        "case RegNtPreSetValueKey:" in callback
-    )
+    assert callback.count("((PREG_SET_VALUE_KEY_INFORMATION)Argument2)->Object") == 1
 
 
 def test_ob_callback_registration_failure_is_not_discarded():
