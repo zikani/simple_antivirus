@@ -2,6 +2,8 @@
 
 ## 1. Host & CI Portable Test Layers (Run Without Windows Kernel)
 
+- **Native callback source-contract tests** (`tests/windows/test_minifilter_source_contract.py`): verify that registry notification classes use their matching WDK information structures and that failed process, image, Object Manager, and registry callback registrations are not silently discarded. These static checks do not prove that callbacks register or behave correctly on Windows; WDK and VM validation remain mandatory.
+
 - **Native C Protocol & Service Core Tests** (`native/sentinel_service/tests/test_service_protocol.c`, `native/sentinel_minifilter/tests/test_minifilter_contract.c`):
   - Validates magic/version rejection, oversized payload rejection, invalid enum handling, string bounds/termination, bounded ring-queue overflow accounting, policy deadline fallback transitions, and client disconnect recovery.
 - **Python Protocol, TOCTOU, Policy & Pipeline Integration Tests** (`tests/windows/test_protocol_and_policy.py`, `tests/integration/test_windows_kernel_pipeline.py`):
