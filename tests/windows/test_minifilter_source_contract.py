@@ -68,3 +68,18 @@ def test_process_lifecycle_wire_contract_matches_service_and_python():
     assert '"process_event"' in service_core
     assert '"create_time_100ns"' in service_core
     assert '"parent_process_id"' in service_core
+
+
+
+def test_file_event_telemetry_carries_requestor_process_generation():
+    source = SOURCE.read_text(encoding="utf-8")
+    assert "FltGetRequestorProcess(Data)" in source
+    assert "PsGetProcessCreateTimeQuadPart(requestorProcess)" in source
+    assert "record->create_time_100ns" in source
+
+
+def test_native_service_forwards_file_process_context():
+    root = Path(__file__).resolve().parents[2]
+    service = (root / "native/sentinel_service/src/service_core.c").read_text()
+    assert '"process_context"' in service
+    assert '"create_time_100ns"' in service
