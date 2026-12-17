@@ -1,4 +1,4 @@
-# Windows Defender Integration Plan — Sentinel Security Suite
+# built-in Windows protection Integration Plan — Sentinel Security Suite
 
 **Target:** Windows 10 and Windows 11 x64  
 **Purpose:** Replace the current registry/WMI-based imitation of antivirus registration with a supported, verifiable integration path.  
@@ -6,11 +6,11 @@
 
 ## 1. Executive decision
 
-Sentinel must not try to force Microsoft Defender Antivirus off. The operating system should manage the handover when a genuine third-party antivirus is recognized and reports healthy, current real-time protection.
+Sentinel must not try to force Microsoft built-in Windows protection Antivirus off. The operating system should manage the handover when a genuine third-party antivirus is recognized and reports healthy, current real-time protection.
 
-The current implementation is not an acceptable production registration mechanism. It directly writes protected Windows Security Center provider registry keys, creates WMI instances, and attempts to disable Defender through Set-MpPreference. These operations do not establish that Windows has accepted Sentinel as a supported primary antivirus.
+The current implementation is not an acceptable production registration mechanism. It directly writes protected Windows Security Center provider registry keys, creates WMI instances, and attempts to disable built-in Windows protection through Set-MpPreference. These operations do not establish that Windows has accepted Sentinel as a supported primary antivirus.
 
-**Decision:** remove the registry/WMI spoofing and direct Defender-disable behavior. Build and validate Sentinel's actual protection capability first, then pursue Microsoft's supported third-party antivirus integration route, including MVI eligibility and signing requirements.
+**Decision:** remove the registry/WMI spoofing and direct built-in-protection-disable behavior. Build and validate Sentinel's actual protection capability first, then pursue Microsoft's supported third-party antivirus integration route, including MVI eligibility and signing requirements.
 
 ## 2. Source audit
 
@@ -30,13 +30,13 @@ Audited files on the repository default branch:
 |---|---|---|---|
 | WDI-001 | windows_security_center.py::_write_provider_keys | Writes directly under HKLM\SOFTWARE\Microsoft\Security Center\Provider; this is the exact operation producing installer Error 5. | Remove as a registration mechanism. Do not change Windows ACLs or take ownership. |
 | WDI-002 | windows_security_center.py::_wmi_register_instances | Attempts to create root/SecurityCenter2 WMI product instances with New-CimInstance. | Do not treat manually created WMI objects as supported registration. Use WMI only for read-only diagnostics where appropriate. |
-| WDI-003 | windows_security_center.py::request_default_av | Calls Set-MpPreference -DisableRealtimeMonitoring $true. | Remove this command and all logic that tries to force Defender off. |
+| WDI-003 | windows_security_center.py::request_default_av | Calls Set-MpPreference -DisableRealtimeMonitoring $true. | Remove this command and all logic that tries to force built-in protection off. |
 | WDI-004 | windows_security_center.py::query_status | Defines Sentinel as default when a matching WMI product is visible and its enabled bit is set. | Replace with truthful states: unknown, not registered, registered-but-not-primary, primary/accepted only when supported evidence exists, and protection degraded. |
 | WDI-005 | sentinel_setup.iss [Registry] | Writes ten provider values directly into protected AV/antispyware registry paths. | Remove all Security Center provider registry entries. |
 | WDI-006 | sentinel_setup.iss [Run] | Runs sentinel-cli.exe windows register after the installer already wrote the same provider keys. | Remove automatic fake registration. Installation must not fail when optional OS integration is unavailable. |
 | WDI-007 | realtime.py::RealTimeProtection.enable | Starts watchdog filesystem observers and a worker, optional behavioral monitoring and USB monitoring. | Do not equate this with kernel-level, system-wide file interception or MVI-grade real-time protection. |
 | WDI-008 | realtime.py::_compute_health | Health is based on observer/worker/recovery/watch-root conditions. | Extend health to include definition freshness, scan pipeline readiness, service/driver/event-source status, update health and remediation readiness. |
-| WDI-009 | tests/windows/test_security_center.py | Tests currently assert that direct registry writes and WMI object creation constitute successful registration. | Replace with tests for diagnostics, failure handling, truthful status, no Defender-disable calls and platform capability gating. |
+| WDI-009 | tests/windows/test_security_center.py | Tests currently assert that direct registry writes and WMI object creation constitute successful registration. | Replace with tests for diagnostics, failure handling, truthful status, no built-in-protection-disable calls and platform capability gating. |
 
 ### 2.2 Installer Error 5
 
@@ -59,7 +59,7 @@ Consequently, the presence of the UI's “real-time protection active” state o
 
 - Keep the desktop scanner, on-demand scanning, updates, quarantine and user-mode monitoring available.
 - Support Windows 10 x64 only where the specific Windows release remains supported by Microsoft or by the customer's applicable LTSC/ESU servicing arrangement.
-- Do not promise automatic Defender handover based on manually written registry keys or WMI entries.
+- Do not promise automatic Windows protection handover based on manually written registry keys or WMI entries.
 - Pursue the Microsoft-supported third-party antivirus integration route and MVI requirements.
 - Validate Windows 10 builds separately on clean VMs and upgraded installations.
 
@@ -100,7 +100,7 @@ Create a small adapter boundary, for example:
 - WindowsSecurityDiagnostics: read-only status collection and diagnostic notes.
 - WindowsIntegrationPolicy: gates optional integration by OS build, signing state, program eligibility and product health.
 
-Do not expose unsupported registry writes as a fallback. If the supported registration API is unavailable, show “Not eligible / not registered” and continue running in a clearly labelled compatible mode alongside Defender.
+Do not expose unsupported registry writes as a fallback. If the supported registration API is unavailable, show “Not eligible / not registered” and continue running in a clearly labelled compatible mode alongside built-in Windows protection.
 
 ### 4.3 Status model
 
@@ -118,7 +118,7 @@ Do not use a single Boolean called sentinel_is_default_av as the source of truth
 - primary_av_confirmed (true only when supported OS evidence confirms it)
 - diagnostics[]
 
-Unknown must remain unknown; do not convert query failure into “Defender disabled” or “Sentinel is default”.
+Unknown must remain unknown; do not convert query failure into “built-in protection disabled” or “Sentinel is default”.
 
 ## 5. Implementation phases
 
@@ -132,7 +132,7 @@ Unknown must remain unknown; do not convert query failure into “Defender disab
 - Make optional integration failure non-fatal to installation.
 - Update UI/CLI language so it never claims Sentinel is the default antivirus without confirmation.
 
-**Acceptance:** fresh install succeeds on standard Windows 10/11 accounts; no writes to protected provider keys; no attempt to disable Defender; Defender remains enabled unless Windows itself changes its state after supported recognition.
+**Acceptance:** fresh install succeeds on standard Windows 10/11 accounts; no writes to protected provider keys; no attempt to disable built-in Windows protection; built-in Windows protection remains enabled unless Windows itself changes its state after supported recognition.
 
 ### Phase 1 — Protection capability and health (P0)
 
@@ -163,14 +163,14 @@ Unknown must remain unknown; do not convert query failure into “Defender disab
 - Keep OS-specific adapters isolated from the core scanner.
 - Provide explicit diagnostics for unsupported builds, missing signing, policy restrictions and API failures.
 
-**Acceptance:** Windows Security displays Sentinel through the supported route on each approved test build; all state transitions are verified; failed registration never disables Defender.
+**Acceptance:** Windows Security displays Sentinel through the supported route on each approved test build; all state transitions are verified; failed registration never disables built-in Windows protection.
 
 ### Phase 4 — Independent validation and release (P1/P2)
 
 - Complete independent antivirus testing/certification required by the current MVI criteria.
 - Validate detection, false positives, remediation, performance, upgrade, rollback, uninstall and recovery.
 - Run clean-install, upgrade, repair and uninstall tests on Windows 10 and Windows 11 VM matrices.
-- Test Defender handover and automatic recovery when Sentinel becomes unhealthy or is removed.
+- Test Windows protection handover and automatic recovery when Sentinel becomes unhealthy or is removed.
 - Complete applicable driver signing, WDK, Driver Verifier and HLK gates before enabling kernel enforcement.
 - Publish precise supported OS builds and known limitations.
 
@@ -180,16 +180,16 @@ Unknown must remain unknown; do not convert query failure into “Defender disab
 
 | Scenario | Expected result |
 |---|---|
-| Windows 10 supported build, Sentinel installed but not MVI-eligible | Sentinel runs alongside Defender; no fake default status. |
+| Windows 10 supported build, Sentinel installed but not MVI-eligible | Sentinel runs alongside built-in Windows protection; no fake default status. |
 | Windows 11 older than WESP baseline | Legacy supported integration only if authorized/eligible; no WESP assumption. |
-| Windows 11 supported WESP build without MVI/signing eligibility | WESP registration denied/omitted; Defender remains available. |
+| Windows 11 supported WESP build without MVI/signing eligibility | WESP registration denied/omitted; built-in Windows protection remains available. |
 | Windows 11 supported WESP build with approved eligibility and signing | Supported registration flow and status reporting are exercised. |
 | Registry provider path returns access denied | No retry loop, no ACL change, no installer failure. |
 | Sentinel real-time worker stops | Health becomes degraded/error; never report fully protected. |
 | Definitions are stale or update verification fails | Report degraded protection; do not claim healthy primary AV. |
 | Native service/driver unavailable | Report missing native coverage; do not claim kernel-level protection. |
 | Sentinel is uninstalled | Remove only Sentinel-owned integration through the supported cleanup contract; Windows protection recovers normally. |
-| Defender remains active after Sentinel install | Report that Windows has not handed over; do not try to disable it. |
+| built-in Windows protection remains active after Sentinel install | Report that Windows has not handed over; do not try to disable it. |
 
 ## 7. CLI and UI behavior
 
@@ -199,12 +199,12 @@ Replace the current windows default wording with status-oriented commands:
 - sentinel windows capabilities: OS/build and integration eligibility.
 - sentinel protection health: actual Sentinel protection health.
 
-Do not offer a command that directly disables Defender. The UI should distinguish:
+Do not offer a command that directly disables built-in Windows protection. The UI should distinguish:
 
 - Sentinel protection active — Sentinel's own validated components are healthy.
 - Windows registration confirmed — Windows has recognized Sentinel through an approved route.
 - Primary antivirus confirmed — supported OS evidence confirms Sentinel is primary.
-- Defender active — Defender is still providing real-time protection.
+- built-in Windows protection active — built-in Windows protection is still providing real-time protection.
 - Degraded — Sentinel's required protection components are not healthy.
 
 These are separate facts and must not be collapsed into a single green “Protected” badge.
@@ -215,7 +215,7 @@ Use current Microsoft documentation and partner guidance as the authority:
 
 - Microsoft Virus Initiative criteria: https://learn.microsoft.com/en-us/microsoft-365/security/intelligence/virus-initiative-criteria
 - Windows Security Center overview: https://learn.microsoft.com/en-us/windows/win32/devnotes/windows-security-center
-- Windows Security / Defender behavior: https://learn.microsoft.com/en-us/windows/security/operating-system-security/system-security/windows-defender-security-center/windows-defender-security-center
+- Windows Security / built-in Windows protection behavior: https://learn.microsoft.com/en-us/windows/security/operating-system-security/system-security/windows-defender-security-center/windows-defender-security-center
 - Windows Endpoint Security Platform requirements: https://learn.microsoft.com/en-us/windows/win32/wesp/wesp-requirements
 - ELAM prerequisites: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/elam-prerequisites
 
@@ -230,7 +230,7 @@ Sentinel is not considered a supported primary antivirus merely because:
 - the CLI returns success;
 - a UI badge says “active”;
 - a file watcher is running; or
-- Defender's real-time setting was manually changed.
+- built-in Windows protection's real-time setting was manually changed.
 
 The feature is complete only when Sentinel has independently validated real-time protection, approved registration capability, accurate health reporting, required signing/certification, and repeatable Windows 10/11 test evidence.
 
