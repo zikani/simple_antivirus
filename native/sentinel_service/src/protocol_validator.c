@@ -120,8 +120,7 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
         }
     } else if (msg->header.message_type == SENTINEL_MSG_FILE_EVENT ||
                msg->header.message_type == SENTINEL_MSG_MOCK_EVENT ||
-               msg->header.message_type == SENTINEL_MSG_POLICY_QUERY ||
-               msg->header.message_type == SENTINEL_MSG_PROCESS_EVENT) {
+               msg->header.message_type == SENTINEL_MSG_POLICY_QUERY) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
 
