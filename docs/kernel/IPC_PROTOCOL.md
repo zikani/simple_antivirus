@@ -51,3 +51,13 @@ time and parent PID, and adds the `process_event` message type. Version 1 and
 version 2 driver/service binaries are not wire-compatible: install and start
 matching driver and service builds together. A version mismatch or record-size
 mismatch is rejected rather than interpreted using the wrong field offsets.
+
+## File-to-process correlation
+
+Ordinary `file_event` messages retain their `file_identity` and may also carry
+a `process_context` payload object with `process_id` and
+`create_time_100ns`. The minifilter captures the requestor process (not merely
+the callback worker's current PID), and the service forwards that generation
+identity. The engine attaches the file path to an active process only when both
+PID and creation timestamp match; missing, stale, or mismatched context is
+left uncorrelated rather than guessed.
