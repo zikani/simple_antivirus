@@ -130,6 +130,7 @@ static void test_driver_record_protocol_validation_and_ingestion(void) {
     TEST_CHECK(out_msg.header.payload_length > 0u);
     TEST_CHECK(strstr((const char*)out_msg.payload, "process_event") != NULL);
     TEST_CHECK(strstr((const char*)out_msg.payload, "create_time_100ns") != NULL);
+    TEST_CHECK(strstr((const char*)out_msg.payload, "133700000000000000") != NULL);
     TEST_CHECK(strstr((const char*)out_msg.payload, "parent_process_id") != NULL);
     TEST_CHECK(strstr((const char*)out_msg.payload, "notepad.exe") != NULL);
 
