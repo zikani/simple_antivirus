@@ -36,7 +36,7 @@ def test_win32_pipe_busy_retry_fail_closed_set_state_and_correlation() -> None:
     mismatched_reply = BinaryProtocolCodec.encode_ipc_message(
         ProtocolValidator.validate_message(
             {
-                "protocol_version": 1,
+                "protocol_version": 2,
                 "message_type": MessageType.ACK.value,
                 "payload_length": 0,
                 "request_id": "wrong-id-999",
@@ -97,7 +97,7 @@ def test_win32_pipe_busy_retry_fail_closed_set_state_and_correlation() -> None:
         assert fake_ok.wait_calls == 1
         req = ProtocolValidator.validate_message(
             {
-                "protocol_version": 1,
+                "protocol_version": 2,
                 "message_type": MessageType.HEALTH_QUERY.value,
                 "payload_length": 0,
                 "request_id": "req-expected-1",

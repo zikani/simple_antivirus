@@ -26,7 +26,7 @@ from sentinel.engine.errors import SentinelEngineError
 from sentinel.engine.integrations.windows_security_center import WindowsSecurityCenterBridge
 
 PROTOCOL_MAGIC = 0x4C544E53
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_PAYLOAD_BYTES = 4096
 MAX_FRAME_BYTES = 8192
 MAX_PATH_CHARS = 1024
@@ -94,6 +94,7 @@ class MessageType(str, Enum):
     ERROR = "error"
     EVENT_POLL = "event_poll"
     EVENT_EMPTY = "event_empty"
+    PROCESS_EVENT = "process_event"
 
 
 class StatusCode(str, Enum):
@@ -709,6 +710,7 @@ _MESSAGE_TYPE_TO_INT = {
     MessageType.ERROR: 9,
     MessageType.EVENT_POLL: 10,
     MessageType.EVENT_EMPTY: 11,
+    MessageType.PROCESS_EVENT: 12,
 }
 _INT_TO_MESSAGE_TYPE = {v: k for k, v in _MESSAGE_TYPE_TO_INT.items()}
 
@@ -816,7 +818,9 @@ class CBinaryDriverRecordWire(ctypes.LittleEndianStructure):
         ("volume_serial", ctypes.c_uint64),
         ("file_size_bytes", ctypes.c_uint64),
         ("mtime_ns", ctypes.c_uint64),
+        ("create_time_100ns", ctypes.c_uint64),
         ("process_id", ctypes.c_uint32),
+        ("parent_process_id", ctypes.c_uint32),
         ("is_reparse_point", ctypes.c_uint32),
         ("is_ads", ctypes.c_uint32),
         ("path_chars", ctypes.c_uint16),
@@ -850,6 +854,8 @@ class BinaryProtocolCodec:
         file_size_bytes: int = 0,
         mtime_ns: int = 1,
         process_id: int = 1000,
+        create_time_100ns: int = 0,
+        parent_process_id: int = 0,
         is_reparse_point: bool = False,
         is_ads: bool = False,
         timestamp_utc_ns: Optional[int] = None,
@@ -869,7 +875,9 @@ class BinaryProtocolCodec:
         rec.volume_serial = volume_serial
         rec.file_size_bytes = file_size_bytes
         rec.mtime_ns = mtime_ns
+        rec.create_time_100ns = create_time_100ns
         rec.process_id = process_id
+        rec.parent_process_id = parent_process_id
         rec.is_reparse_point = 1 if is_reparse_point else 0
         rec.is_ads = 1 if is_ads else 0
         rec.path_chars = chars

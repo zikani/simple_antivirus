@@ -10,7 +10,7 @@ extern "C" {
 
 #define SENTINEL_PROTO_MAGIC         0x4C544E53u /* 'SNTL' */
 #define SENTINEL_FILTER_CONNECT_MAGIC 0x43544E53u /* 'SNTC' */
-#define SENTINEL_PROTO_VERSION       1u
+#define SENTINEL_PROTO_VERSION       2u
 #define SENTINEL_MAX_PAYLOAD_BYTES   4096u
 #define SENTINEL_MAX_ID_CHARS        64u
 #define SENTINEL_MAX_PATH_CHARS      1024u
@@ -36,7 +36,8 @@ typedef enum SentinelMessageType {
     SENTINEL_MSG_ACK = 8,
     SENTINEL_MSG_ERROR = 9,
     SENTINEL_MSG_EVENT_POLL = 10,
-    SENTINEL_MSG_EVENT_EMPTY = 11
+    SENTINEL_MSG_EVENT_EMPTY = 11,
+    SENTINEL_MSG_PROCESS_EVENT = 12
 } SentinelMessageType;
 
 typedef enum SentinelStatusCode {
@@ -73,7 +74,8 @@ typedef enum SentinelDriverOp {
     SENTINEL_DRV_OP_IMAGE_LOAD = 6,
     SENTINEL_DRV_OP_OB_HANDLE_STRIP = 7,
     SENTINEL_DRV_OP_REGISTRY_PROTECT = 8,
-    SENTINEL_DRV_OP_WFP_NETWORK = 9
+    SENTINEL_DRV_OP_WFP_NETWORK = 9,
+    SENTINEL_DRV_OP_PROCESS_EXIT = 10
 } SentinelDriverOp;
 
 enum SentinelEventFlags {
@@ -138,7 +140,9 @@ typedef struct SentinelDriverRecordWire {
     uint64_t volume_serial;
     uint64_t file_size_bytes;
     uint64_t mtime_ns;
+    uint64_t create_time_100ns;
     uint32_t process_id;
+    uint32_t parent_process_id;
     uint32_t is_reparse_point;
     uint32_t is_ads;
     uint16_t path_chars;
