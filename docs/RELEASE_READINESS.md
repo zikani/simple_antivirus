@@ -28,7 +28,7 @@ These items have user-mode/C contract bridges implemented in the codebase, **but
 |---|---|---|
 | **Kernel Minifilter (`native/`) Driver Signing & Stress** | **Implemented not validated** | Windows WDK compiler runner (warnings-as-errors), Static Driver Verifier, CodeQL, HLK/WHQL attestation signing, and 72-hour Driver Verifier VM stress testing. |
 | **Windows Security Center (WSC/WESP) Registration** | **Blocked** (external program) | Microsoft Virus Initiative (MVI) enrollment, NDA WSC/WESP API access, Artifact Signing/WESP baseline, and independent AV lab certification. Sentinel currently remains read-only side-by-side (`Not registered`). |
-| **ELAM Boot Driver, PPL Service Launch, COM AMSI, WFP Callout Registration** | **Implemented not validated** | Live Windows 10/11 clean-install, upgrade, uninstall, and Defender handover VM test matrices with signed binaries. |
+| **ELAM Boot Driver, PPL Service Launch, COM AMSI, WFP Callout Registration** | **Implemented not validated** | Live Windows 10/11 clean-install, upgrade, uninstall, and Windows protection handover VM test matrices with signed binaries. |
 | **Clean Install / Upgrade / Rollback / Uninstall Matrix** | **In progress** | Automated CI/packaging tests verify Inno Setup script + Nuitka layout; interactive Windows VM upgrade/downgrade and uninstaller recovery tests remain required pre-release. |
 
 ---
