@@ -7,14 +7,14 @@
 
 > Aggressive means short delivery cycles, explicit ownership, measurable gates, and removal of disconnected/stub integrations. It does not mean enabling unvalidated kernel enforcement or sacrificing endpoint stability.
 
-## 1. Mission and comparison outcome
+## 1. Mission and current implementation assessment
 
 The comparison identified two different profiles:
 
 - **Sentinel strengths to preserve:** resilient YARA loading and diagnostics; local threat intelligence (reported baseline: 60,000 SHA-256 entries); a substantial YARA corpus (reported baseline: 515 rules); signed definitions and richer validation/telemetry.
 - **Sentinel gaps to close:** registry protection is too narrow and partly marker-driven; callback registration and failure states need stronger handling; process-aware policy is incomplete; kernel protection coverage is narrower; process-memory inspection is not yet a mature integrated capability.
-- **Integration capabilities to implement independently:** broader operation-specific registry monitoring, process-aware decisions, more complete kernel event coverage, and memory-oriented YARA inspection.
-- **Do not copy:** third-party source code, proprietary assets, or unlicensed rule content. Implement capabilities independently, with provenance and license review for all external intelligence.
+- **Next capabilities to complete:** broader operation-specific registry monitoring, process-aware decisions, complete kernel event coverage, and bounded process-memory inspection.
+- **Engineering rule:** implement each capability within Sentinel's architecture, with documented provenance, licensing, tests, and measurable validation gates.
 
 The objective is not to win a feature-count comparison. Sentinel must demonstrate that each protection layer starts, registers, receives events, makes a policy decision, responds safely, recovers after failure, and reports truthful health.
 
