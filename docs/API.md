@@ -78,7 +78,7 @@ Default detectors:
 | --- | --- |
 | `clear_cache() -> int` | Clear the shared scan cache. |
 | `get_cache_stats() -> dict` | Entries, hits, misses, stores, corruption recoveries. |
-| `get_protection_health(*, behavioral_summary=None, kernel_verified=False, defender_parity=None, max_age_days=30) -> ProtectionHealth` | Aggregate detector/definition/cache/watchdog/parity state. |
+| `get_protection_health(...) -> ProtectionHealth` | Aggregate detector, definition, cache, watchdog, native integration and parity state. |
 | `get_self_defense_status() -> dict` | Tamper lock, watchdog heartbeat, integrity report. |
 | `verify_integrity(*, quarantine_service=None, policy_path=None, repair=False) -> IntegrityReport` | Verify definitions, vault, audit/policy, and self-defense artifacts. |
 | `shutdown()` | Stop realtime workers, correlator, detector pools, and owned resources. |
@@ -90,7 +90,7 @@ Default detectors:
 | `realtime_protection_active` | Whether the Windows event correlator worker is running. |
 | `start_realtime_protection() -> dict` | Connect `WindowsServiceBridge`/named-pipe transport and start `WindowsEventCorrelator`. |
 | `stop_realtime_protection()` | Stop correlator and disconnect bridge. |
-| `get_defender_parity_status() -> dict` | Live K1–K5 parity telemetry (service, driver, AMSI, WFP, Ob/Cm, ELAM where available). |
+| Native capability telemetry | Live K1–K5 service, driver, AMSI, WFP, process callback and early-launch status where available. |
 
 ---
 
