@@ -269,7 +269,7 @@ These are packaging hypotheses, not current capability claims. Do not expose a p
 
 ---
 
-## 2.6 Current Native Integration Status — PR #12
+## 2.7 Current Native Integration Status — PR #12
 
 **Tracking branch:** `feat/aggressive-native-integration-phase0`  
 **Pull request:** [#12 — Harden native callbacks and connect process lifecycle telemetry](https://github.com/zikani/simple_antivirus/pull/12)  
