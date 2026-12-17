@@ -18,7 +18,7 @@
 | `timestamp_utc_ns` | `uint64` | `> 0` (UTC nanoseconds since Unix epoch) | Monotonic event ordering & staleness detection. |
 | `flags` | `uint32` | Bitmask (`0x01` execute intent, `0x02` modified on close, `0x04` rename, `0x08` reparse point, `0x10` alternate data stream) | Lightweight operation metadata. |
 | `status_code` | `enum` | `ok`, `timeout_fallback`, `queue_overflow`, `invalid_version`, `invalid_length`, `invalid_type`, `malformed_payload`, `unauthorized_client`, `policy_rejected`, `engine_unavailable`, `disconnected` | Explicit state reporting (never silent loss). |
-| `file_identity` | object (optional for health/ack) | `path` (`<= 1024`), `volume_serial`, `file_id`, `size_bytes`, `mtime_ns`, `is_reparse_point`, `is_ads` | Used for TOCTOU revalidation before scan or policy decision. |
+| `file_identity` | object (optional for health/ack/process_event) | `path` (`<= 1024`), `volume_serial`, `file_id`, `size_bytes`, `mtime_ns`, `is_reparse_point`, `is_ads` | Used for TOCTOU revalidation before scan or policy decision. |
 
 ## Binary C Framing (`native/sentinel_service/include/sentinel_protocol.h`)
 
@@ -42,3 +42,12 @@ timestamp in 100-ns units), `parent_process_id`, `image_path`, and
 process-instance key, so stale lifecycle records cannot be applied to a later
 process that reused the same PID. Image-load events carry the same process
 creation timestamp as the owning process.
+
+
+## Protocol version compatibility
+
+Version 2 changes the fixed-size driver record ABI by adding process creation
+time and parent PID, and adds the `process_event` message type. Version 1 and
+version 2 driver/service binaries are not wire-compatible: install and start
+matching driver and service builds together. A version mismatch or record-size
+mismatch is rejected rather than interpreted using the wrong field offsets.
