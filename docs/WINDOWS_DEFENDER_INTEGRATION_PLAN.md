@@ -114,7 +114,7 @@ Do not use a single Boolean called sentinel_is_default_av as the source of truth
 - realtime_pipeline_healthy
 - native_service_healthy
 - native_driver_healthy
-- defender_realtime_state (observed, not controlled)
+- built_in_protection_realtime_state (observed, not controlled)
 - primary_av_confirmed (true only when supported OS evidence confirms it)
 - diagnostics[]
 
@@ -215,7 +215,7 @@ Use current Microsoft documentation and partner guidance as the authority:
 
 - Microsoft Virus Initiative criteria: https://learn.microsoft.com/en-us/microsoft-365/security/intelligence/virus-initiative-criteria
 - Windows Security Center overview: https://learn.microsoft.com/en-us/windows/win32/devnotes/windows-security-center
-- Windows Security / built-in Windows protection behavior: https://learn.microsoft.com/en-us/windows/security/operating-system-security/system-security/windows-defender-security-center/windows-defender-security-center
+- Windows Security overview: https://learn.microsoft.com/en-us/windows/security/
 - Windows Endpoint Security Platform requirements: https://learn.microsoft.com/en-us/windows/win32/wesp/wesp-requirements
 - ELAM prerequisites: https://learn.microsoft.com/en-us/windows-hardware/drivers/install/elam-prerequisites
 
