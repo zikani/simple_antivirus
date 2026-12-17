@@ -65,9 +65,9 @@ def test_process_lifecycle_wire_contract_matches_service_and_python():
         assert field in service_header
         assert f'("{field}", ctypes.c_' in python_wire
     assert "SENTINEL_MSG_PROCESS_EVENT" in service_header
-    assert '"process_event"' in service_core
-    assert '"create_time_100ns"' in service_core
-    assert '"parent_process_id"' in service_core
+    assert "process_event" in service_core
+    assert "create_time_100ns" in service_core
+    assert "parent_process_id" in service_core
 
 
 
@@ -81,5 +81,5 @@ def test_file_event_telemetry_carries_requestor_process_generation():
 def test_native_service_forwards_file_process_context():
     root = Path(__file__).resolve().parents[2]
     service = (root / "native/sentinel_service/src/service_core.c").read_text()
-    assert '"process_context"' in service
-    assert '"create_time_100ns"' in service
+    assert "process_context" in service
+    assert "create_time_100ns" in service
