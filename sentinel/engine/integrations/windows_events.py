@@ -924,6 +924,10 @@ class WindowsDefenderParityManager:
                 "process_protect_events": metrics.process_protect_events,
                 "network_connect_events": metrics.network_connect_events,
                 "amsi_buffer_scans": metrics.amsi_buffer_scans,
+                "process_create_events": metrics.process_create_events,
+                "process_exit_events": metrics.process_exit_events,
+                "process_image_correlations": metrics.process_image_correlations,
+                "tracked_process_instances": len(self.correlator.process_tracker.snapshot()),
                 "enforced_denies": metrics.enforced_denies,
             },
         }
