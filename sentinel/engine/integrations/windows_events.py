@@ -64,12 +64,120 @@ class CorrelatorMetrics:
     process_protect_events: int = 0
     network_connect_events: int = 0
     amsi_buffer_scans: int = 0
+    process_create_events: int = 0
+    process_exit_events: int = 0
+    process_image_correlations: int = 0
     cache_epochs_bumped: int = 0
     outcomes_by_status: dict[str, int] = field(default_factory=dict)
 
     def record_outcome(self, outcome: FileOutcome) -> None:
         key = outcome.value
         self.outcomes_by_status[key] = self.outcomes_by_status.get(key, 0) + 1
+
+
+@dataclass(frozen=True)
+class ProcessInstance:
+    """A PID plus kernel process-create timestamp; PID alone is never an identity."""
+
+    process_id: int
+    create_time_100ns: int
+    image_path: str
+    parent_process_id: int
+    first_seen_utc_ns: int
+    last_seen_utc_ns: int
+    image_loads: tuple[str, ...] = ()
+
+
+class ProcessIdentityTracker:
+    """Bounded process-instance registry resistant to PID reuse and stale exit events."""
+
+    def __init__(self, *, max_processes: int = 4096, max_image_loads: int = 64) -> None:
+        self.max_processes = max(1, int(max_processes))
+        self.max_image_loads = max(1, int(max_image_loads))
+        self._lock = threading.RLock()
+        self._active: dict[int, ProcessInstance] = {}
+
+    @staticmethod
+    def _valid_pid(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and 0 < value <= 0xFFFFFFFF
+
+    @staticmethod
+    def _valid_create_time(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+    def process_create(
+        self, *, process_id: int, create_time_100ns: int, image_path: str,
+        parent_process_id: int = 0, timestamp_utc_ns: Optional[int] = None,
+    ) -> ProcessInstance:
+        if not self._valid_pid(process_id) or not self._valid_create_time(create_time_100ns):
+            raise ValueError("process_id and create_time_100ns must identify a real process instance")
+        if not isinstance(image_path, str) or not image_path or "\x00" in image_path:
+            raise ValueError("image_path must be a non-empty path without NUL characters")
+        if not isinstance(parent_process_id, int) or isinstance(parent_process_id, bool) or parent_process_id < 0:
+            raise ValueError("parent_process_id must be a non-negative integer")
+        now = timestamp_utc_ns or time.time_ns()
+        if not isinstance(now, int) or isinstance(now, bool) or now <= 0:
+            raise ValueError("timestamp_utc_ns must be a positive integer")
+        instance = ProcessInstance(
+            process_id=process_id,
+            create_time_100ns=create_time_100ns,
+            image_path=image_path[:1024],
+            parent_process_id=parent_process_id,
+            first_seen_utc_ns=now,
+            last_seen_utc_ns=now,
+        )
+        with self._lock:
+            # A new create event replaces any older instance using the same PID.
+            self._active.pop(process_id, None)
+            if len(self._active) >= self.max_processes:
+                oldest_pid = min(self._active, key=lambda pid: self._active[pid].last_seen_utc_ns)
+                self._active.pop(oldest_pid, None)
+            self._active[process_id] = instance
+        return instance
+
+    def image_load(
+        self, *, process_id: int, image_path: str,
+        create_time_100ns: Optional[int] = None, timestamp_utc_ns: Optional[int] = None,
+    ) -> Optional[ProcessInstance]:
+        if not self._valid_pid(process_id) or not isinstance(image_path, str) or not image_path:
+            return None
+        now = timestamp_utc_ns or time.time_ns()
+        with self._lock:
+            current = self._active.get(process_id)
+            if current is None:
+                return None
+            if create_time_100ns is not None and create_time_100ns != current.create_time_100ns:
+                return None
+            loads = (*current.image_loads, image_path[:1024])[-self.max_image_loads:]
+            updated = ProcessInstance(
+                process_id=current.process_id,
+                create_time_100ns=current.create_time_100ns,
+                image_path=current.image_path,
+                parent_process_id=current.parent_process_id,
+                first_seen_utc_ns=current.first_seen_utc_ns,
+                last_seen_utc_ns=now,
+                image_loads=loads,
+            )
+            self._active[process_id] = updated
+            return updated
+
+    def process_exit(self, *, process_id: int, create_time_100ns: int) -> bool:
+        if not self._valid_pid(process_id) or not self._valid_create_time(create_time_100ns):
+            return False
+        with self._lock:
+            current = self._active.get(process_id)
+            if current is None or current.create_time_100ns != create_time_100ns:
+                return False
+            self._active.pop(process_id, None)
+            return True
+
+    def get(self, process_id: int) -> Optional[ProcessInstance]:
+        with self._lock:
+            return self._active.get(process_id)
+
+    def snapshot(self) -> tuple[ProcessInstance, ...]:
+        with self._lock:
+            return tuple(self._active.values())
 
 
 @dataclass(frozen=True)
@@ -259,6 +367,7 @@ class WindowsEventCorrelator:
         self._recent_events: dict[tuple[str, str, int, int], float] = {}
         self._correlation_history: dict[str, list[str]] = {}
         self._metrics = CorrelatorMetrics()
+        self.process_tracker = ProcessIdentityTracker()
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sentinel-win-evt")
         self._worker_stop = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
@@ -313,6 +422,9 @@ class WindowsEventCorrelator:
                 process_protect_events=self._metrics.process_protect_events,
                 network_connect_events=self._metrics.network_connect_events,
                 amsi_buffer_scans=self._metrics.amsi_buffer_scans,
+                process_create_events=self._metrics.process_create_events,
+                process_exit_events=self._metrics.process_exit_events,
+                process_image_correlations=self._metrics.process_image_correlations,
                 cache_epochs_bumped=self._metrics.cache_epochs_bumped,
                 outcomes_by_status=dict(self._metrics.outcomes_by_status),
             )
@@ -402,10 +514,59 @@ class WindowsEventCorrelator:
         )
         return live, FileOutcome.CLEAN, changed, ""
 
+    def ingest_process_event(self, event: dict[str, object]) -> Optional[ProcessInstance]:
+        """Apply a validated process lifecycle/image event supplied by the native service."""
+        kind = event.get("process_event")
+        process_id = event.get("process_id")
+        create_time = event.get("create_time_100ns")
+        timestamp = event.get("timestamp_utc_ns")
+        if kind == "create":
+            if not isinstance(create_time, int) or not isinstance(event.get("image_path"), str):
+                return None
+            instance = self.process_tracker.process_create(
+                process_id=process_id,  # type: ignore[arg-type]
+                create_time_100ns=create_time,
+                image_path=event["image_path"],  # type: ignore[arg-type]
+                parent_process_id=event.get("parent_process_id", 0),  # type: ignore[arg-type]
+                timestamp_utc_ns=timestamp if isinstance(timestamp, int) else None,
+            )
+            with self._lock:
+                self._metrics.process_create_events += 1
+            return instance
+        if kind == "image_load":
+            if not isinstance(event.get("image_path"), str):
+                return None
+            instance = self.process_tracker.image_load(
+                process_id=process_id,  # type: ignore[arg-type]
+                image_path=event["image_path"],  # type: ignore[arg-type]
+                create_time_100ns=create_time if isinstance(create_time, int) else None,
+                timestamp_utc_ns=timestamp if isinstance(timestamp, int) else None,
+            )
+            if instance is not None:
+                with self._lock:
+                    self._metrics.process_image_correlations += 1
+            return instance
+        if kind == "exit":
+            if not isinstance(create_time, int):
+                return None
+            removed = self.process_tracker.process_exit(
+                process_id=process_id,  # type: ignore[arg-type]
+                create_time_100ns=create_time,
+            )
+            if removed:
+                with self._lock:
+                    self._metrics.process_exit_events += 1
+            return None
+        return None
+
     def process_message(self, msg: DriverMessage) -> EventProcessingRecord:
         self.policy_engine.update_snapshot(self.bridge.active_policy)
         identity = msg.file_identity
         mode = self.policy_engine.snapshot.mode
+
+        process_event = msg.payload.get("process_event")
+        if isinstance(process_event, dict):
+            self.ingest_process_event(process_event)
 
         with self._lock:
             if msg.flags & int(EventFlag.IMAGE_LOAD):
