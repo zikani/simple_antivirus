@@ -67,6 +67,7 @@ class CorrelatorMetrics:
     process_create_events: int = 0
     process_exit_events: int = 0
     process_image_correlations: int = 0
+    process_file_correlations: int = 0
     cache_epochs_bumped: int = 0
     outcomes_by_status: dict[str, int] = field(default_factory=dict)
 
@@ -86,14 +87,19 @@ class ProcessInstance:
     first_seen_utc_ns: int
     last_seen_utc_ns: int
     image_loads: tuple[str, ...] = ()
+    file_events: tuple[str, ...] = ()
 
 
 class ProcessIdentityTracker:
     """Bounded process-instance registry resistant to PID reuse and stale exit events."""
 
-    def __init__(self, *, max_processes: int = 4096, max_image_loads: int = 64) -> None:
+    def __init__(
+        self, *, max_processes: int = 4096, max_image_loads: int = 64,
+        max_file_events: int = 64,
+    ) -> None:
         self.max_processes = max(1, int(max_processes))
         self.max_image_loads = max(1, int(max_image_loads))
+        self.max_file_events = max(1, int(max_file_events))
         self._lock = threading.RLock()
         self._active: dict[int, ProcessInstance] = {}
 
@@ -157,6 +163,41 @@ class ProcessIdentityTracker:
                 first_seen_utc_ns=current.first_seen_utc_ns,
                 last_seen_utc_ns=now,
                 image_loads=loads,
+                file_events=current.file_events,
+            )
+            self._active[process_id] = updated
+            return updated
+
+    def file_event(
+        self, *, process_id: int, create_time_100ns: int, image_path: str,
+        timestamp_utc_ns: Optional[int] = None,
+    ) -> Optional[ProcessInstance]:
+        """Attach file activity only to the exact active PID generation."""
+        if (
+            not self._valid_pid(process_id)
+            or not self._valid_create_time(create_time_100ns)
+            or not isinstance(image_path, str)
+            or not image_path
+            or "\x00" in image_path
+        ):
+            return None
+        now = timestamp_utc_ns or time.time_ns()
+        if not isinstance(now, int) or isinstance(now, bool) or now <= 0:
+            return None
+        with self._lock:
+            current = self._active.get(process_id)
+            if current is None or current.create_time_100ns != create_time_100ns:
+                return None
+            events = (*current.file_events, image_path[:1024])[-self.max_file_events:]
+            updated = ProcessInstance(
+                process_id=current.process_id,
+                create_time_100ns=current.create_time_100ns,
+                image_path=current.image_path,
+                parent_process_id=current.parent_process_id,
+                first_seen_utc_ns=current.first_seen_utc_ns,
+                last_seen_utc_ns=now,
+                image_loads=current.image_loads,
+                file_events=events,
             )
             self._active[process_id] = updated
             return updated
@@ -425,6 +466,7 @@ class WindowsEventCorrelator:
                 process_create_events=self._metrics.process_create_events,
                 process_exit_events=self._metrics.process_exit_events,
                 process_image_correlations=self._metrics.process_image_correlations,
+                process_file_correlations=self._metrics.process_file_correlations,
                 cache_epochs_bumped=self._metrics.cache_epochs_bumped,
                 outcomes_by_status=dict(self._metrics.outcomes_by_status),
             )
@@ -574,6 +616,18 @@ class WindowsEventCorrelator:
         process_event = msg.payload.get("process_event")
         if isinstance(process_event, dict):
             self.ingest_process_event(process_event)
+
+        process_context = msg.payload.get("process_context")
+        if isinstance(process_context, dict) and identity is not None:
+            correlated = self.process_tracker.file_event(
+                process_id=process_context.get("process_id"),  # type: ignore[arg-type]
+                create_time_100ns=process_context.get("create_time_100ns"),  # type: ignore[arg-type]
+                image_path=identity.path,
+                timestamp_utc_ns=msg.timestamp_utc_ns,
+            )
+            if correlated is not None:
+                with self._lock:
+                    self._metrics.process_file_correlations += 1
 
         with self._lock:
             if msg.flags & int(EventFlag.IMAGE_LOAD):
@@ -927,6 +981,7 @@ class WindowsDefenderParityManager:
                 "process_create_events": metrics.process_create_events,
                 "process_exit_events": metrics.process_exit_events,
                 "process_image_correlations": metrics.process_image_correlations,
+                "process_file_correlations": metrics.process_file_correlations,
                 "tracked_process_instances": len(self.correlator.process_tracker.snapshot()),
                 "enforced_denies": metrics.enforced_denies,
             },
