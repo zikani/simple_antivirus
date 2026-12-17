@@ -885,6 +885,12 @@ class StatusPage(QWidget):
             self.ring.set_color(CORAL)
             self.ring.status_lbl.setText(f"{report.threats_found} Threat(s)")
             self.ring.sub_lbl.setText(f"{report.files_checked:,} files checked")
+        elif getattr(report, "cancelled", False) or not getattr(report, "inspection_complete", True):
+            self.ring.set_color(AMBER)
+            self.ring.status_lbl.setText(
+                "Cancelled" if getattr(report, "cancelled", False) else "Incomplete"
+            )
+            self.ring.sub_lbl.setText(f"{report.files_checked:,} checked (incomplete)")
         else:
             self._update_protection_state()
 

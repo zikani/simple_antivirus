@@ -378,6 +378,13 @@ class ScansPage(QWidget):
 
     def _delete_threat(self, row: int, threat: ThreatItem):
         target = Path(threat.path)
+        if target.is_symlink():
+            QMessageBox.warning(
+                self,
+                "Delete Blocked",
+                f"Refusing to delete symbolic link target: {target.name}",
+            )
+            return
         reply = QMessageBox.question(
             self,
             "Delete Threat",
@@ -387,7 +394,7 @@ class ScansPage(QWidget):
         )
         if reply == QMessageBox.StandardButton.Yes:
             try:
-                if target.exists():
+                if target.exists() and not target.is_symlink():
                     target.unlink()
                 threat.action = "deleted"
                 self.main_window.logger.log("WARN", f"Deleted threat file {target.name}")
@@ -402,15 +409,34 @@ class ScansPage(QWidget):
         self.scanning = False
         summary = getattr(self.scan_engine, "last_summary", None) if self.scan_engine else None
         extra_notes = []
-        if summary is not None:
-            unscanned = summary.skipped + summary.inaccessible + summary.unsupported + summary.error
-            if unscanned > 0:
-                extra_notes.append(f"{unscanned:,} skipped/inaccessible")
-            if summary.cancelled > 0:
-                extra_notes.append(f"{summary.cancelled:,} cancelled")
+        skipped_cnt = (
+            (summary.skipped + summary.inaccessible + summary.unsupported + summary.error)
+            if summary is not None
+            else (
+                getattr(report, "skipped_files", 0)
+                + getattr(report, "inaccessible_files", 0)
+                + getattr(report, "error_files", 0)
+            )
+        )
+        cancelled_cnt = summary.cancelled if summary is not None else 0
+        if skipped_cnt > 0:
+            extra_notes.append(f"{skipped_cnt:,} skipped/inaccessible/error")
+        if cancelled_cnt > 0:
+            extra_notes.append(f"{cancelled_cnt:,} cancelled")
+        is_cancelled = bool(getattr(report, "cancelled", False))
+        is_complete = bool(getattr(report, "inspection_complete", True)) and not is_cancelled
+        if not is_complete and not extra_notes:
+            inc = getattr(report, "incomplete_files", 0)
+            extra_notes.append(f"{inc:,} incomplete" if inc > 0 else getattr(report, "completeness", "partial"))
         suffix = f" ({', '.join(extra_notes)})" if extra_notes else ""
+        if is_cancelled:
+            prefix = "Scan cancelled"
+        elif not is_complete:
+            prefix = "Scan incomplete"
+        else:
+            prefix = "Scan completed"
         self.progress_title.setText(
-            f"Scan completed — {report.files_checked:,} files checked{suffix}, {report.threats_found} threat(s)"
+            f"{prefix} — {report.files_checked:,} files checked{suffix}, {report.threats_found} threat(s)"
         )
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(100)

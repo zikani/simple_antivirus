@@ -234,11 +234,67 @@ class QuarantineManager:
         except OSError:
             return False
 
+    def sync_from_authoritative(self) -> int:
+        """
+        Reconcile the desktop SQLite projection against the authoritative
+        RecoverableQuarantineService vault index (CLI/REST additions, restores, deletions).
+        Preserves unindexed legacy records so explicit recovery tests/flows remain intact.
+        """
+        if self.db is None:
+            return 0
+        try:
+            entries = self._service.list_entries(active_only=False)
+        except Exception as exc:
+            logger.debug("Quarantine vault sync skipped: %s", exc)
+            return 0
+
+        existing_records = self.db.get_quarantine_records()
+        by_storage = {rec.quarantine_path: rec for rec in existing_records}
+        changes = 0
+
+        for entry in entries:
+            is_active = entry.state.value in ("pending", "stored", "verified", "restore_pending")
+            rec = by_storage.get(entry.storage_path)
+            if is_active and rec is None:
+                self.db.add_quarantine_record(
+                    original_path=entry.original_path,
+                    quarantine_path=entry.storage_path,
+                    filename=entry.filename,
+                    threat_type=entry.verdict or "KnownThreat",
+                    reason=entry.reason or "Isolated in quarantine vault",
+                    sha256=entry.sha256,
+                )
+                changes += 1
+            elif not is_active and rec is not None:
+                self.db.delete_quarantine_record(rec.id)
+                changes += 1
+        return changes
+
+    def is_restore_eligible(self, record_id: int) -> tuple[bool, str]:
+        if self.db is None:
+            return False, "Quarantine database unavailable."
+        record = self.db.get_quarantine_by_id(record_id)
+        if not record:
+            return False, f"Quarantine record not found: {record_id}"
+        entry = self._find_entry_for_record(record)
+        if entry is not None:
+            return self._service.is_restore_eligible(entry.entry_id)
+        expected_sha = (record.sha256 or "").strip().lower()
+        if len(expected_sha) != 64:
+            return False, "Legacy record lacks trusted SHA-256; requires explicit unverified recovery."
+        return True, "Legacy record carries trusted SHA-256."
+
     def get_all_records(self) -> list[QuarantineRecord]:
-        return self.db.get_quarantine_records() if self.db else []
+        if not self.db:
+            return []
+        self.sync_from_authoritative()
+        return self.db.get_quarantine_records()
 
     def get_count(self) -> int:
-        return self.db.get_quarantine_count() if self.db else 0
+        if not self.db:
+            return 0
+        self.sync_from_authoritative()
+        return self.db.get_quarantine_count()
 
     def get_record(self, record_id: int) -> Optional[QuarantineRecord]:
         return self.db.get_quarantine_by_id(record_id) if self.db else None

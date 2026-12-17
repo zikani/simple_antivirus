@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from sentinel.engine.models import (
     DetectionEvidence,
@@ -12,7 +13,24 @@ from sentinel.engine.models import (
     Verdict,
 )
 
-POLICY_VERSION = "1.0.0"
+POLICY_VERSION = "1.1.0"
+
+_VALID_REMEDIATION_ACTIONS = frozenset({"auto_quarantine", "quarantine", "block", "restore", "delete"})
+
+
+def _summarize_evidence(evidence: list[DetectionEvidence]) -> tuple[dict[str, Any], ...]:
+    return tuple(
+        {
+            "engine": ev.engine,
+            "engine_version": ev.engine_version,
+            "identifier": ev.identifier,
+            "category": ev.category,
+            "strength": ev.strength.value,
+            "source": ev.source,
+            "definition_version": ev.definition_version,
+        }
+        for ev in evidence[:8]
+    )
 
 
 @dataclass(frozen=True)
@@ -22,6 +40,9 @@ class VerdictDecision:
     reason: str
     auto_quarantine_eligible: bool
     policy_version: str = POLICY_VERSION
+    reason_code: str = "clean"
+    confidence: str = "none"
+    evidence_summary: tuple[dict[str, Any], ...] = ()
 
 
 class VerdictPolicy:
@@ -35,6 +56,7 @@ class VerdictPolicy:
     4. Weak contextual indicators (filename, extension, folder location, unsigned PE) alone NEVER produce
        MALICIOUS and NEVER authorize automatic quarantine.
     5. Multiple independent non-weak indicators or strong script/masquerade/PE evidence yield SUSPICIOUS.
+    6. Incomplete, inaccessible, skipped, unsupported, cancelled, or error outcomes never authorize destructive actions.
     """
 
     version = POLICY_VERSION
@@ -47,6 +69,9 @@ class VerdictPolicy:
                 verdict=Verdict.CLEAN,
                 reason="",
                 auto_quarantine_eligible=False,
+                reason_code="clean",
+                confidence="none",
+                evidence_summary=(),
             )
 
         # Deduplicate correlated evidence within (engine, category, identifier)
@@ -58,6 +83,8 @@ class VerdictPolicy:
                 seen_keys.add(key)
                 unique_evidence.append(item)
 
+        summary_items = _summarize_evidence(unique_evidence)
+
         # 1. Explicit test artifact (EICAR) takes precedence as safe verification signal
         test_hits = [e for e in unique_evidence if e.category == "test_artifact"]
         if test_hits:
@@ -66,6 +93,9 @@ class VerdictPolicy:
                 verdict=Verdict.TEST_ARTIFACT,
                 reason=test_hits[0].description,
                 auto_quarantine_eligible=False,
+                reason_code="test_artifact_eicar",
+                confidence="definitive",
+                evidence_summary=summary_items,
             )
 
         # 2. Definitive / strong evidence (verified SHA-256 malware hash or validated malware YARA rule)
@@ -79,11 +109,15 @@ class VerdictPolicy:
                 definitive_hits,
                 key=lambda e: 0 if e.strength == EvidenceStrength.DEFINITIVE else 1,
             )[0]
+            is_def = primary.strength == EvidenceStrength.DEFINITIVE
             return VerdictDecision(
                 status=FileOutcome.MALICIOUS,
                 verdict=Verdict.MALICIOUS,
                 reason=primary.description,
                 auto_quarantine_eligible=True,
+                reason_code="definitive_threat_evidence" if is_def else "strong_threat_evidence",
+                confidence="definitive" if is_def else "high",
+                evidence_summary=summary_items,
             )
 
         # 3. Moderate evidence grouped by independent signal categories
@@ -100,6 +134,9 @@ class VerdictPolicy:
                 verdict=Verdict.SUSPICIOUS,
                 reason=summary_desc,
                 auto_quarantine_eligible=False,
+                reason_code="multiple_moderate_indicators",
+                confidence="medium",
+                evidence_summary=summary_items,
             )
 
         if len(moderate_hits) == 1 and weak_hits:
@@ -110,6 +147,9 @@ class VerdictPolicy:
                 verdict=Verdict.SUSPICIOUS,
                 reason=summary_desc,
                 auto_quarantine_eligible=False,
+                reason_code="moderate_with_weak_context",
+                confidence="medium",
+                evidence_summary=summary_items,
             )
 
         if moderate_hits:
@@ -119,6 +159,9 @@ class VerdictPolicy:
                 verdict=Verdict.SUSPICIOUS,
                 reason=moderate_hits[0].description,
                 auto_quarantine_eligible=False,
+                reason_code="single_moderate_indicator",
+                confidence="low",
+                evidence_summary=summary_items,
             )
 
         # 4. Weak contextual indicators alone (e.g. .exe in Downloads, filename similarity, unsigned PE)
@@ -128,9 +171,97 @@ class VerdictPolicy:
             verdict=Verdict.CLEAN,
             reason="",
             auto_quarantine_eligible=False,
+            reason_code="weak_context_only",
+            confidence="none",
+            evidence_summary=summary_items,
         )
 
     @classmethod
     def is_auto_quarantine_allowed(cls, result: FileScanResult) -> bool:
-        """Automatic quarantine is strictly limited to MALICIOUS outcomes."""
-        return result.status == FileOutcome.MALICIOUS and result.verdict == Verdict.MALICIOUS
+        """Automatic quarantine is strictly limited to verified MALICIOUS results with strong/definitive proof."""
+        allowed, _reason = cls.is_action_allowed(result, "auto_quarantine")
+        return allowed
+
+    @classmethod
+    def is_action_allowed(cls, result: FileScanResult, action: str) -> tuple[bool, str]:
+        """Explicitly gate every response action against status, verdict, evidence strength, and identity integrity."""
+        act = str(action).strip().lower()
+        if act not in _VALID_REMEDIATION_ACTIONS:
+            return False, f"Unknown remediation action: {action!r}"
+
+        if act == "restore":
+            return True, "Quarantined item restore is evaluated against vault integrity and confirmation."
+
+        non_actionable_statuses = (
+            FileOutcome.CLEAN,
+            FileOutcome.SKIPPED,
+            FileOutcome.UNSUPPORTED,
+            FileOutcome.INACCESSIBLE,
+            FileOutcome.ERROR,
+            FileOutcome.CANCELLED,
+        )
+        if result.status in non_actionable_statuses or result.verdict in (Verdict.CLEAN, Verdict.UNKNOWN):
+            return False, (
+                f"Action '{act}' refused for outcome status={result.status.value}, verdict={result.verdict.value}."
+            )
+
+        if not result.file_identity_verified or not result.snapshot_consistent:
+            return False, (
+                f"Action '{act}' refused because file identity or snapshot consistency could not be verified."
+            )
+
+        has_strong_or_definitive = any(
+            ev.strength in (EvidenceStrength.DEFINITIVE, EvidenceStrength.STRONG)
+            and ev.category != "test_artifact"
+            for ev in result.evidence
+        )
+
+        if act in ("auto_quarantine", "block"):
+            if result.status != FileOutcome.MALICIOUS or result.verdict != Verdict.MALICIOUS:
+                return False, f"Action '{act}' requires verified MALICIOUS outcome (got {result.verdict.value})."
+            if not has_strong_or_definitive:
+                return False, f"Action '{act}' refused: lacks definitive or strong non-test threat evidence."
+            return True, "Authorized by definitive or strong malicious evidence."
+
+        if act == "quarantine":
+            if result.verdict in (Verdict.MALICIOUS, Verdict.SUSPICIOUS, Verdict.TEST_ARTIFACT):
+                if result.verdict == Verdict.SUSPICIOUS and not any(
+                    ev.strength in (EvidenceStrength.MODERATE, EvidenceStrength.STRONG, EvidenceStrength.DEFINITIVE)
+                    for ev in result.evidence
+                ):
+                    return False, "Quarantine refused: weak contextual evidence alone cannot quarantine."
+                return True, f"Manual/confirmed quarantine permitted for verdict={result.verdict.value}."
+            return False, f"Quarantine refused for verdict={result.verdict.value}."
+
+        if act == "delete":
+            if result.status != FileOutcome.MALICIOUS or result.verdict != Verdict.MALICIOUS:
+                return False, "Permanent delete policy requires verified MALICIOUS verdict."
+            if not has_strong_or_definitive:
+                return False, "Permanent delete policy refused without definitive/strong evidence."
+            return True, "Confirmed destructive delete permitted with strong malicious evidence."
+
+        return False, "Action denied by default fail-closed policy."
+
+    @classmethod
+    def explain(cls, result: FileScanResult) -> dict[str, Any]:
+        """Return a structured, user-facing explanation of the result and permitted response actions."""
+        auto_ok, auto_reason = cls.is_action_allowed(result, "auto_quarantine")
+        quar_ok, quar_reason = cls.is_action_allowed(result, "quarantine")
+        del_ok, del_reason = cls.is_action_allowed(result, "delete")
+        return {
+            "policy_version": cls.version,
+            "path": str(result.path),
+            "status": result.status.value,
+            "verdict": result.verdict.value,
+            "reason": result.reason,
+            "inspection_complete": result.inspection_complete,
+            "completeness": result.completeness.value,
+            "file_identity_verified": result.file_identity_verified,
+            "snapshot_consistent": result.snapshot_consistent,
+            "actions": {
+                "auto_quarantine": {"allowed": auto_ok, "reason": auto_reason},
+                "quarantine": {"allowed": quar_ok, "reason": quar_reason},
+                "delete": {"allowed": del_ok, "reason": del_reason},
+            },
+            "evidence_provenance": list(_summarize_evidence(result.evidence)),
+        }

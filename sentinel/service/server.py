@@ -44,6 +44,7 @@ logger = logging.getLogger("sentinel.service.http")
 
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
 MAX_SCAN_BUFFER_BYTES = MAX_REQUEST_BODY_BYTES
+MAX_KEY_FILE_BYTES = 64 * 1024
 MAX_SCAN_WORKERS = 16
 MAX_PATH_CHARS = 4096
 MAX_FILENAME_CHARS = 256
@@ -99,6 +100,13 @@ def _validate_text_field(
 def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHandler]:
     class SentinelRequestHandler(BaseHTTPRequestHandler):
         server_version = f"SentinelCore/{ENGINE_VERSION}"
+
+        def setup(self) -> None:
+            super().setup()
+            try:
+                self.connection.settimeout(15.0)
+            except OSError:
+                pass
 
         def log_message(self, format: str, *args: Any) -> None:
             logger.debug("HTTP %s - " + format, self.address_string(), *args)
@@ -314,7 +322,12 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     return
 
                 target_path = Path(raw_target)
-                if not target_path.exists():
+                if target_path.is_symlink():
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST, {"error": f"Refusing symlink scan target: {target_path}"}
+                    )
+                    return
+                if not target_path.exists() or not (target_path.is_file() or target_path.is_dir()):
                     self._send_json(
                         HTTPStatus.BAD_REQUEST, {"error": f"Target not found: {target_path}"}
                     )
@@ -399,6 +412,39 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
                 return
 
+            if path.startswith("/api/v1/quarantine/") and path.endswith("/delete"):
+                entry_id = path[len("/api/v1/quarantine/") : -len("/delete")].strip("/")
+                if not _is_valid_resource_id(entry_id):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid quarantine entry_id"})
+                    return
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    confirmed = _validate_optional_bool(body, "confirmed", False)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                if not confirmed:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "Permanent deletion requires confirmed=true"},
+                    )
+                    return
+                try:
+                    deleted = service.delete_quarantine_entry(entry_id, confirmed=True)
+                    if not deleted:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Quarantine entry not found"})
+                        return
+                    self._send_json(HTTPStatus.OK, {"entry_id": entry_id, "deleted": True})
+                except QuarantineError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                except Exception:
+                    self._send_json(
+                        HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Quarantine delete failed"}
+                    )
+                return
+
             if path == "/api/v1/usb/scan":
                 body = self._read_json_body()
                 if body is None:
@@ -411,6 +457,13 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                         )
                     except ValueError as exc:
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                        return
+                    mp = Path(mount_path)
+                    if mp.is_symlink() or not mp.exists() or not mp.is_dir():
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": f"Invalid USB mount_path directory: {mount_path}"},
+                        )
                         return
                 events = service.scan_usb(mount_path)
                 self._send_json(
@@ -681,6 +734,10 @@ class SentinelLocalService:
             )
         return svc.restore(entry_id, overwrite=overwrite)
 
+    def delete_quarantine_entry(self, entry_id: str, *, confirmed: bool = False) -> bool:
+        svc = RecoverableQuarantineService(self.vault_dir)
+        return svc.delete(entry_id, confirmed=confirmed)
+
     def apply_definition_update(self, body: dict[str, Any]) -> dict[str, Any]:
         pubkey: Optional[Ed25519PublicKey] = None
         pubkey_pem = body.get("pubkey_pem")
@@ -699,7 +756,12 @@ class SentinelLocalService:
                 pubkey_file, field="pubkey_file", max_len=MAX_PATH_CHARS, allow_empty=True
             )
             if key_path_str.strip():
-                loaded = load_pem_public_key(Path(key_path_str).read_bytes())
+                key_path = Path(key_path_str)
+                if key_path.is_symlink() or not key_path.exists() or not key_path.is_file():
+                    raise ValidationError("pubkey_file must be an existing regular non-symlink file")
+                if key_path.stat().st_size > MAX_KEY_FILE_BYTES:
+                    raise ValidationError("pubkey_file exceeds maximum key size")
+                loaded = load_pem_public_key(key_path.read_bytes())
                 if not isinstance(loaded, Ed25519PublicKey):
                     raise ValueError("pubkey_file is not an Ed25519 public key")
                 pubkey = loaded

@@ -52,6 +52,8 @@ class ScanJob:
     percent: int = 0
     current_file: str = ""
     summary: Optional[dict[str, Any]] = None
+    inspection_complete: Optional[bool] = None
+    completeness: Optional[str] = None
     findings: list[dict[str, Any]] = field(default_factory=list)
     error: Optional[str] = None
     cancellation_token: CancellationToken = field(default_factory=CancellationToken, repr=False)
@@ -70,6 +72,8 @@ class ScanJob:
                 "percent": self.percent,
                 "current_file": self.current_file,
             },
+            "inspection_complete": self.inspection_complete,
+            "completeness": self.completeness,
             "summary": self.summary,
             "findings": list(self.findings),
             "error": self.error,
@@ -161,6 +165,8 @@ class ScanJobManager:
             job.cancellation_token.cancel()
             if job.status == ScanJobStatus.QUEUED:
                 job.status = ScanJobStatus.CANCELLED
+                job.inspection_complete = False
+                job.completeness = "cancelled"
                 job.finished_at = datetime.now(timezone.utc).isoformat()
             return job
 
@@ -202,6 +208,8 @@ class ScanJobManager:
                 return
             if job.cancellation_token.is_cancelled:
                 job.status = ScanJobStatus.CANCELLED
+                job.inspection_complete = False
+                job.completeness = "cancelled"
                 job.finished_at = datetime.now(timezone.utc).isoformat()
                 return
             job.status = ScanJobStatus.RUNNING
@@ -244,6 +252,8 @@ class ScanJobManager:
             ]
             with self._lock:
                 job.summary = result.summary.to_dict()
+                job.inspection_complete = bool(result.summary.inspection_complete and not result.cancelled)
+                job.completeness = "cancelled" if result.cancelled else result.summary.completeness.value
                 job.findings = findings
                 job.finished_at = result.finished_at.isoformat()
                 job.percent = 100
@@ -258,6 +268,8 @@ class ScanJobManager:
             logger.exception("Daemon scan job %s failed", scan_id)
             with self._lock:
                 job.status = ScanJobStatus.FAILED
+                job.inspection_complete = False
+                job.completeness = "failed"
                 job.error = str(exc)
                 job.finished_at = datetime.now(timezone.utc).isoformat()
 

@@ -158,25 +158,49 @@ class ScanEngine(QThread):
                 if (
                     self.quarantine
                     and self.settings.auto_quarantine
-                    and VerdictPolicy.is_auto_quarantine_allowed(item)
+                    and VerdictPolicy.is_action_allowed(item, "auto_quarantine")[0]
                 ):
                     record = self.quarantine.quarantine(
                         item.path, threat.threat_type.value, threat.reason
                     )
                     if record:
                         threat.action = "quarantined"
-                if self.quarantine and self.quarantine.db:
+                if self.quarantine and self.quarantine.db and (
+                    threat.action == "quarantined" or item.verdict == Verdict.MALICIOUS
+                ):
                     self.quarantine.db.increment_stat("threats_blocked", 1)
                 self._threats_found.append(threat)
                 self.threat_found.emit(threat)
 
-        self.progress.emit(100, "Scan complete" if not self._stopped else "Scan stopped")
+        status_msg = (
+            "Scan cancelled"
+            if self._stopped or result.cancelled
+            else (
+                "Scan complete"
+                if result.summary.inspection_complete
+                else f"Scan incomplete ({result.summary.completeness.value})"
+            )
+        )
+        self.progress.emit(100, status_msg)
         self._finish_scan()
 
     def _finish_scan(self) -> None:
         finished_at = datetime.now()
         started_at = self._started_at or finished_at
         duration = (finished_at - started_at).total_seconds()
+        summary = self.last_summary
+
+        cancelled = bool(self._stopped or (summary.scan_cancelled if summary else False))
+        incomplete_files = summary.incomplete if summary else 0
+        skipped_files = summary.skipped if summary else 0
+        inaccessible_files = summary.inaccessible if summary else 0
+        error_files = summary.error if summary else 0
+        if summary is not None:
+            inspection_complete = bool(summary.inspection_complete and not self._stopped)
+            completeness = "cancelled" if cancelled else summary.completeness.value
+        else:
+            inspection_complete = not self._stopped
+            completeness = "cancelled" if cancelled else "complete"
 
         report = ScanReport(
             scan_type=self.scan_type,
@@ -186,11 +210,19 @@ class ScanEngine(QThread):
             started_at=started_at,
             finished_at=finished_at,
             threats=self._threats_found,
+            inspection_complete=inspection_complete,
+            completeness=completeness,
+            cancelled=cancelled,
+            incomplete_files=incomplete_files,
+            skipped_files=skipped_files,
+            inaccessible_files=inaccessible_files,
+            error_files=error_files,
         )
         if self.logger:
             self.logger.log(
-                "INFO",
-                f"Scan finished: {self._files_checked} files checked, {len(self._threats_found)} threats found",
+                "INFO" if inspection_complete else "WARN",
+                f"Scan finished ({completeness}): {self._files_checked} files checked, "
+                f"{len(self._threats_found)} threats found, incomplete={incomplete_files}",
             )
         self.finished.emit(report)
 

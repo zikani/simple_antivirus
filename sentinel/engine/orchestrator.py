@@ -1445,11 +1445,13 @@ class ScanOrchestrator:
         reason = decision.reason or f"Inspected in-memory buffer from {source}"
         completeness = InspectionCompleteness.COMPLETE
         inspection_complete = True
+        buffer_incomplete_reasons: list[str] = []
         if cancelled:
             status = FileOutcome.CANCELLED
             verdict = Verdict.UNKNOWN
             completeness = InspectionCompleteness.CANCELLED
             inspection_complete = False
+            buffer_incomplete_reasons.append(f"cancelled_during_buffer_scan:{source}")
         elif detector_errors:
             inspection_complete = False
             completeness = (
@@ -1457,6 +1459,7 @@ class ScanOrchestrator:
                 if status == FileOutcome.CLEAN
                 else InspectionCompleteness.PARTIAL
             )
+            buffer_incomplete_reasons.append(f"detector_error:{source}")
             if status == FileOutcome.CLEAN:
                 status = FileOutcome.ERROR
                 verdict = Verdict.UNKNOWN
@@ -1490,7 +1493,7 @@ class ScanOrchestrator:
                 ScanStage.DETECTOR_INSPECTION.value,
                 ScanStage.VERDICT_EVALUATION.value,
             ],
-            incomplete_reasons=[f"source:{source}"] if not inspection_complete else [],
+            incomplete_reasons=buffer_incomplete_reasons,
         )
 
     def scan(
