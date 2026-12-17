@@ -23,8 +23,8 @@
 
 ## Highlights in v1.3.3 (Definitions DB v1.3.4)
 
-- **Expanded threat intelligence (`v1.3.4` DB)** — `60,000` verified SHA-256 definitions (over `3x` the `19,069` seed baseline across URLhaus, MalwareBazaar, SophosLabs IoCs, ESET malware-ioc, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu), `515` provenance-verified YARA rules, and `433` contextual behavioral indicators.
-- **10-module detection engine** — exact SHA-256, YARA433 contextual indicators, heuristics, PE static analysis, similarity/fuzzy hashing, ELF static analysis, document analysis, script analysis, and optional ClamAV signature scanning.
+- **Expanded threat intelligence (`v1.3.4` DB)** — `60,000` verified SHA-256 definitions (over `3x` the `19,069` seed baseline across URLhaus, MalwareBazaar, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu), `515` provenance-verified YARA rules, and `433` contextual behavioral indicators.
+- **10-module detection engine** — exact SHA-256, YARA433 contextual indicators, heuristics, PE static analysis, similarity/fuzzy hashing, ELF static analysis, document analysis, script analysis, and optional imported signature format signature scanning.
 - **Broad archive & container coverage** — bounded inspection for ZIP, 7z, RAR, TAR/GZIP/XZ/BZ2, CAB, APK, OOXML/OLE2, CHM/MSI, DEB/RPM, legacy archive formats, OneNote, PyInstaller, and installer/SFX containers.
 - **Behavioral & real-time protection** — filesystem event monitoring, startup/watch-path reconciliation, USB mass-storage auto-scanning, BadUSB composite-device alerts, and persistent recovery queues.
 - **Recoverable quarantine vault** — encrypted, authenticated storage with verified restore, explicit unverified recovery, permanent deletion, audit records, and startup reconciliation.
@@ -62,9 +62,9 @@ The authoritative scanning implementation lives under `sentinel/engine/`:
 - `detection/` — pluggable detector modules
 - `scanning/` — traversal, snapshots, identity checks, cache, workers, USB monitor, and archive plugins
 - `behavioral/` — runtime behavior telemetry
-- `intelligence/` — authoritative SQLite definition store, signed updater, manifest verification, transport, ClamAV import, family classification, and auto-updater
+- `intelligence/` — authoritative SQLite definition store, signed updater, manifest verification, transport, imported signature formats, family classification, and auto-updater
 - `response/` — quarantine vault, tamper guard/watchdog, audit log, recovery
-- `integrations/` — Windows service bridge, event correlation, policy engine, Defender-parity checks, and Security Center registration
+- `integrations/` — Windows service bridge, event correlation, policy engine, native-integration checks, and Security Center registration
 
 `sentinel/core/` contains Qt-compatible adapters and compatibility views used by the desktop app. `sentinel/cli/` and `sentinel/service/` are the headless entry points. `native/` contains Windows kernel/service source, `protocol/` contains IPC schemas, and `packaging/` contains installer/build assets.
 
