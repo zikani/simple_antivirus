@@ -84,7 +84,7 @@ Persistence & native components
 - detector registry and detector health telemetry
 - `ScanOrchestrator`
 - tamper lock and service watchdog
-- optional Windows defender-parity manager
+- optional Windows native capability manager
 
 Core methods include `scan()`, `scan_file()`, `scan_buffer()`, detector registration/removal, `reload_definitions()`, signed definition update helpers, `create_usb_monitor()`, `create_behavioral_monitor()`, integrity verification, and protection-health reporting.
 
