@@ -45,7 +45,7 @@ analysis, and staged release gates.
 
 The first release will not build a custom kernel, filesystem,
 bootloader, or hypervisor; hide system objects; disable or bypass
-Defender, Secure Boot, HVCI, or code integrity; inject into processes;
+built-in Windows protection, Secure Boot, HVCI, or code integrity; inject into processes;
 use undocumented kernel APIs; run Python or complex parsers in kernel
 mode; block arbitrary I/O while waiting indefinitely for user-mode
 scanning; or include ELAM/WFP callouts in the first minifilter release.
@@ -260,7 +260,7 @@ enabled by default.
 -   Stress high-volume file I/O, large files, rapid rename/delete and
     volume removal.
 -   Test sleep/resume, shutdown and service restart.
--   Test interaction with Defender, backup, encryption, sync and
+-   Test interaction with built-in Windows protection, backup, encryption, sync and
     endpoint tools.
 -   Measure CPU, memory, I/O latency, event loss and queue depth.
 -   Review HVCI/Memory Integrity and Secure Boot compatibility.
