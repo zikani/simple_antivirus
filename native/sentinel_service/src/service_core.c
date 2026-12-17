@@ -340,8 +340,8 @@ SentinelStatusCode sentinel_svc_ingest_driver_record(
         int payloadLength = snprintf(
             (char*)msg.payload,
             sizeof(msg.payload),
-            "{\\"process_context\\":{\\"process_id\\":%u,"
-            "\\"create_time_100ns\\":%llu}}",
+            "{\"process_context\":{\"process_id\":%u,"
+            "\"create_time_100ns\":%llu}}",
             (unsigned)record->process_id,
             (unsigned long long)record->create_time_100ns
         );
