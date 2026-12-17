@@ -398,10 +398,10 @@ Use statuses: **Not started**, **In progress**, **Implemented not validated**, *
 - **Autorun & Removable Threat Sweep**: Automatic fast sweep on mount prioritizing `autorun.inf`, weaponized `.lnk` files, hidden payload folders, dual-extension masquerades, and portable executables, followed by optional full-volume background scan.
 - **USB Device Policy & BadUSB Guard**: Enforce `Prompt & Scan`, `Auto-Scan Only`, `Quarantine Uninspected`, or `USB Allowlist (VID/PID/Serial)` policies, and flag unexpected composite HID keyboard/storage interfaces.
 
-### 15.3 Workstream B+/D+ — 3x Definitions (`>= 57,207` Hashes / `>= 483` YARA) & imported signature format / additional archive formats Parity
+### 15.3 Workstream B+/D+ — 3x Definitions (`>= 57,207` Hashes / `>= 483` YARA) & broader signature-format and archive support
 - **Scale Multiplier (`>= 3x` over `v1.3.1` `19,069` hashes & `161` YARA)**: Triple verified threat definitions strictly from provenance-verified threat feeds (`ThreatFox`, `MalwareBazaar`, `URLhaus`, Nextron `signature-base`, `Unit42`, `StrangerealIntel`, `AmnestyTech`) paired with compact `.sdef`/WAL storage and mandatory zero-false-positive benign regression gates.
-- **imported signature format Compatibility**: Import and execute verified imported signature format `.cvd`/`.cld` containers, `.hdb`/`.hsb` hash sets, `.ndb`/`.ldb` logical rules, `.mdb` PE section hashes, `.fp` allowlists, and `.crb` cert rules.
-- **additional archive formats Container Parity**: Add safe, budget-bounded plugins under `sentinel/engine/scanning/archive/` for `NSIS`, `Inno Setup`, self-extracting EXEs, `CHM`, `MSI`, `RPM`, `DEB`, `ARJ`, `LHA`, `ACE`, `ALZ`, and `EGG`.
+- **Imported signature compatibility**: Import and execute verified imported signature format `.cvd`/`.cld` containers, `.hdb`/`.hsb` hash sets, `.ndb`/`.ldb` logical rules, `.mdb` PE section hashes, `.fp` allowlists, and `.crb` cert rules.
+- **Additional archive/container coverage**: Add safe, budget-bounded plugins under `sentinel/engine/scanning/archive/` for `NSIS`, `Inno Setup`, self-extracting EXEs, `CHM`, `MSI`, `RPM`, `DEB`, `ARJ`, `LHA`, `ACE`, `ALZ`, and `EGG`.
 
 ### 15.4 Workstream G+ — Windows Native-Integration Kernel Track (`K1–K5` Enhanced)
 - **K1 (ELAM & Clean-File Stream Context)**: Add `ELAM` boot-start driver (`IoRegisterBootDriverCallback`, `SERVICE_BOOT_START`) and `FltSetStreamContext` USN/file-ID clean caching with instant invalidation on write or signature update.
