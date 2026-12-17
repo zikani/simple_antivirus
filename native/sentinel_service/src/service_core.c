@@ -4,6 +4,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int escape_json_string(const char* src, char* dst, size_t dst_cap) {
+    size_t in = 0u, out = 0u;
+    if (src == NULL || dst == NULL || dst_cap == 0u) return 0;
+    while (src[in] != '\0') {
+        unsigned char ch = (unsigned char)src[in++];
+        if (ch == '"' || ch == '\\') {
+            if (out + 2u >= dst_cap) return 0;
+            dst[out++] = '\\';
+            dst[out++] = (char)ch;
+        } else if (ch < 0x20u) {
+            return 0;
+        } else {
+            if (out + 1u >= dst_cap) return 0;
+            dst[out++] = (char)ch;
+        }
+    }
+    dst[out] = '\0';
+    return 1;
+}
+
 static int encode_utf16le_to_utf8(
     const uint16_t* src,
     uint16_t src_chars,
@@ -251,6 +271,46 @@ SentinelStatusCode sentinel_svc_ingest_driver_record(
         (unsigned)record->process_id,
         (unsigned long long)ctx->next_driver_seq
     );
+
+    if (record->operation == SENTINEL_DRV_OP_PROCESS_CREATE ||
+        record->operation == SENTINEL_DRV_OP_IMAGE_LOAD ||
+        record->operation == SENTINEL_DRV_OP_PROCESS_EXIT) {
+        char imagePath[SENTINEL_MAX_PATH_CHARS];
+        char escapedPath[SENTINEL_MAX_PAYLOAD_BYTES];
+        const char* eventKind = record->operation == SENTINEL_DRV_OP_PROCESS_CREATE
+            ? "create"
+            : (record->operation == SENTINEL_DRV_OP_IMAGE_LOAD ? "image_load" : "exit");
+        int payloadLength;
+        imagePath[0] = '\0';
+        if (record->operation != SENTINEL_DRV_OP_PROCESS_EXIT &&
+            !encode_utf16le_to_utf8(record->path_utf16, record->path_chars,
+                                    imagePath, sizeof(imagePath))) {
+            ctx->health.rejected_messages += 1u;
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
+        if (!escape_json_string(imagePath, escapedPath, sizeof(escapedPath))) {
+            ctx->health.rejected_messages += 1u;
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
+        msg.header.message_type = SENTINEL_MSG_PROCESS_EVENT;
+        payloadLength = snprintf(
+            (char*)msg.payload, sizeof(msg.payload),
+            "{\"process_event\":\"%s\",\"process_id\":%u,"
+            "\"create_time_100ns\":%llu,\"parent_process_id\":%u,"
+            "\"image_path\":\"%s\",\"timestamp_utc_ns\":%llu}",
+            eventKind, (unsigned)record->process_id,
+            (unsigned long long)record->create_time_100ns,
+            (unsigned)record->parent_process_id, escapedPath,
+            (unsigned long long)record->timestamp_utc_ns
+        );
+        if (payloadLength <= 0 || (size_t)payloadLength >= sizeof(msg.payload)) {
+            ctx->health.rejected_messages += 1u;
+            return SENTINEL_STATUS_INVALID_LENGTH;
+        }
+        msg.header.payload_length = (uint32_t)payloadLength;
+        msg.has_file_identity = 0u;
+        return sentinel_svc_submit_message(ctx, &msg, 1u);
+    }
 
     msg.has_file_identity = 1u;
     msg.file_identity.volume_serial = record->volume_serial;
