@@ -26,7 +26,7 @@ from sentinel.engine.errors import SentinelEngineError
 from sentinel.engine.integrations.windows_security_center import WindowsSecurityCenterBridge
 
 PROTOCOL_MAGIC = 0x4C544E53
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_PAYLOAD_BYTES = 4096
 MAX_FRAME_BYTES = 8192
 MAX_PATH_CHARS = 1024
