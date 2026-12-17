@@ -5,7 +5,8 @@
 Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint security suite featuring a **PyQt6 desktop application (`sentinel/ui/` & `sentinel/core/`)**, an **independent PyQt6-free Python scanning engine (`sentinel/engine/`)**, **headless CLI & loopback REST daemon (`sentinel/cli/`, `sentinel/service/`)**, and **native Windows service/minifilter foundations (`native/`)**. Sentinel is engineered **Windows-first** with **Linux (and macOS) secondary support**.
 
 - **Current Release Baseline**: `v1.3.3` App / `v1.3.4` Definitions DB (`60,000` verified SHA-256 definitions, `515` curated YARA rules, `433` contextual indicators, `10` static/imported-signature/heuristic/similarity detectors, async batch `mmap` worker pipeline, `USBMassStorageDaemon`, AV self-protection, Nuitka + Inno Setup 6 installer, CycloneDX 1.5 SBOM)
-- **Next Target Track**: `v1.4.0 – v2.0.0` (Signed WDK Kernel Enforcement & Microsoft WHQL / HLK Attestation)
+- **Next Target Track**: `v1.4.0 – v2.0.0` (Staged Windows kernel enforcement: minifilter file controls, registry protection, process telemetry, and separately validated network controls; signed WDK releases and Microsoft HLK/attestation track)
+- **Kernel enforcement objective**: move from callback/telemetry foundations to narrowly scoped, policy-driven prevention on Windows. Enable each capability only after Windows VM validation, fail-safe behavior, rollback, performance, and false-positive gates pass.
 - **Primary Target**: Windows 10 / Windows 11 (x64; ARM64 post-x64 validation)
 - **Secondary Targets**: Desktop Linux (X11/Wayland + headless Xvfb/noVNC) and macOS
 - **Truthful Scope Boundary**: `v1.3.3` + `v1.3.4` DB delivers production user-mode inspection, USB auto-scan + BadUSB guard, 3.14x threat definitions + additional signature-format coverage, async batch `mmap` file processing, PBKDF2/SDDL self-protection, and K1–K5 user-mode/native C contract bridges (`AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard`, `ELAMBootStatusVerifier`). Live Windows `.sys` WDK Driver Verifier, HLK VM certification, COM AMSI registration, PPL launch, and Microsoft WHQL signing attestation remain gated behind Windows WDK/HLK runners.
@@ -152,7 +153,81 @@ The next release cycle should prioritize **trustworthy protection, recoverabilit
 
 **Windows gate:** no kernel enforcement or boot protection is advertised as production-ready until the relevant driver is built, signed, installed, stress-tested, and validated on supported Windows versions. Never put Python, YARA, archive parsing, or complex policy evaluation in kernel mode.
 
-### 2.4 P2 — Product experience, administration and release engineering
+### 2.4 P1 — Aggressive Windows kernel enforcement programme
+
+**Goal:** Deliver real-time prevention in the Windows kernel where Windows provides a supported, narrowly scoped callback or filter interface. “Aggressive” means broad, disciplined coverage and fast iteration—not complex detection logic in kernel mode, blocking unknown activity by default, or shipping unvalidated drivers.
+
+**Implementation boundary**
+- Keep parsing, YARA, hash intelligence, reputation, machine learning, correlation, and complex policy evaluation in the user-mode engine/service.
+- Kernel callbacks perform bounded operations only: validate request metadata, capture minimal event context, enforce an already-authorized narrow decision, and emit a versioned event to the service.
+- Define behavior for service unavailable, queue full, timeout, policy unavailable, malformed message, and driver restart. Each operation needs a documented fail-open/fail-closed decision based on its Windows callback contract; never wait indefinitely in a callback.
+- Never trust executable basename, PID alone, user-supplied paths, or a claimed signer as identity. Bind decisions to process generation (PID + creation time), kernel-observed object identity, and independently verified signer/file identity where available.
+- Roll out as **audit → alert → opt-in enforcement → staged default-on**. Maintain emergency disable, signed policy rollback, safe mode/uninstall, and a known-good driver recovery path.
+
+**Workstream A — Kernel minifilter file-system prevention**
+- [ ] Audit native minifilter source and inventory every registered operation, altitude requirement, IRQL/context restriction, and teardown path.
+- [ ] Implement a bounded pre-operation policy gate for a deliberately limited set of operations (initially create/write/set-information/rename/delete as supported); do not intercept every I/O path indiscriminately.
+- [ ] Add a user-mode decision protocol with strict versioning, request IDs, sequence numbers, bounded payloads, deadlines, and authenticated service identity. Cache only short-lived, policy-versioned decisions whose object and process identity remain valid.
+- [ ] Add protected-file and ransomware-style controls only with measured behavior and a documented allowlist model; avoid broad path-only rules and avoid blocking OS-critical boot/update activity.
+- [ ] Test paging I/O, cached I/O, re-entrancy, transactions, network/removable volumes, alternate data streams, reparse points, hard links, rename races, oplocks, and high-I/O workloads.
+- [ ] Ensure cancellation, cleanup, unload, service disconnect, and driver restart cannot strand I/O or leak references/resources.
+- [ ] Publish p50/p95/p99 added I/O latency, throughput impact, event loss, and deadlock/bugcheck results against a defined budget.
+
+**Workstream B — Registry persistence and security-setting protection**
+- [ ] Complete CmRegisterCallbackEx lifecycle and operation coverage; safely capture pre/post data and distinguish create/open/set/delete/rename/security operations.
+- [ ] Replace basename-based trusted-process exceptions with verified process identity and signer policy. A filename resembling a system executable is never proof of trust.
+- [ ] Implement narrow, versioned rules for high-risk persistence and security-control locations, with per-operation semantics and explicit exclusions for servicing, installers, and legitimate management tools.
+- [ ] Start in audit mode; enforce only selected high-confidence operations with an explainable block reason and tested restore/rollback.
+- [ ] Preserve original registry value/type and relevant security metadata before remediation. Make rollback idempotent and safe across reboot.
+- [ ] Test benign Windows workloads, software installation/update, service creation, scheduled tasks, policy refresh, accessibility tools, and security software interoperability.
+
+**Workstream C — Process and image-load controls**
+- [ ] Harden process-create, process-exit, and image-load callback registration, ordering, teardown, and health reporting.
+- [ ] Use callbacks for telemetry and narrowly justified controls only; perform signature/reputation analysis in user mode.
+- [ ] Add a decision handshake only for operations whose callback contract permits a bounded wait; otherwise record telemetry and respond asynchronously.
+- [ ] Revalidate process generation immediately before user-mode containment. PID + creation time being present is not proof that the process still exists or is the same instance.
+- [ ] Do not implement broad process termination or image-load denial until boot-critical, accessibility, anti-cheat, security-tool, and application compatibility tests pass.
+
+**Workstream D — Network enforcement (separate WFP driver/callout gate)**
+- [ ] Treat WFP as a separately versioned native component and capability; telemetry bridges do not constitute network blocking.
+- [ ] Specify supported layers, flow/context lifetime, classify rights, pend/complete behavior, injection handling, and resource cleanup before implementation.
+- [ ] Keep DNS/domain reputation and threat-intelligence lookups in user mode; kernel callouts consume compact, expiring, signed policy decisions only.
+- [ ] Test IPv4/IPv6, loopback, VPNs, DNS changes, sleep/resume, network transitions, high connection rates, and service/driver restart.
+- [ ] Require independent latency, packet-loss, throughput, and connectivity-recovery evidence before enabling enforcement.
+
+**Workstream E — Policy, IPC and response integration**
+- [ ] Make the capability registry the source of truth for implemented/supported/registered/running/healthy/enabled/validated state; expose exact enforcement scope and policy revision.
+- [ ] Normalize native events into the versioned event schema and correlate them with generation-aware process graph identities.
+- [ ] Use the shared policy engine and response coordinator; distinguish proposed, authorized, submitted, completed, and failed actions in APIs and UI.
+- [ ] Add bounded queues, backpressure, event IDs, replay protection, deduplication, event-loss counters, reconnect reconciliation, and authenticated named-pipe ACLs.
+- [ ] Every kernel block must have a stable reason code, event ID, policy revision, object/process identity, and durable audit record. Surface audit loss explicitly.
+
+**Workstream F — Verification, rollout and release gates**
+- [ ] Establish pinned WDK/SDK/toolchain builds for x64, then ARM64 after x64 stability; compile with warnings as errors and run Static Driver Verifier, CodeQL, and applicable driver analysis.
+- [ ] Run Driver Verifier in disposable Windows VMs, including Special Pool, pool tracking, I/O verification, deadlock detection, security checks, low-resource simulation, and stress cycles where supported.
+- [ ] Build a repeatable matrix for supported Windows versions and profiles; test clean install, upgrade, rollback, reboot, sleep/resume, service outage, driver unload, uninstall, and recovery.
+- [ ] Maintain signed test packages and a known-good rollback package. Never test experimental kernel drivers on a primary workstation.
+- [ ] Measure boot impact, CPU, nonpaged/paged pool, memory, I/O latency, throughput, network impact, event loss, false positives, bugcheck rate, and recovery time.
+- [ ] Stage deployment: internal lab → opt-in pilot → limited production cohort → broader default-on only after exit criteria and rollback drills pass.
+- [ ] Obtain the required Microsoft driver signing/attestation and HLK evidence for the distribution model; do not claim certification before it is granted.
+
+**Enforcement milestones**
+1. **K0 — Truthful telemetry:** callback registration, event delivery, attribution, health and loss metrics verified on real Windows VMs.
+2. **K1 — Safe blocking primitives:** narrowly scoped minifilter/registry test rules with deterministic allow/block outcomes, bounded latency, audit trail, and rollback.
+3. **K2 — Policy-backed prevention:** engine-authorized, signed/versioned policies drive selected file and registry blocks; identity and TOCTOU checks enforced.
+4. **K3 — Resilience and compatibility:** Driver Verifier, reboot/upgrade/uninstall, service outage, performance and benign application compatibility gates pass.
+5. **K4 — Network prevention:** WFP callout independently validated and rolled out separately, with its own emergency-disable path.
+6. **K5 — Production rollout:** signed release, pilot telemetry, rollback drill, supported OS matrix, and required Microsoft attestation evidence.
+
+**Hard release gates**
+- No unresolved critical/high driver security defect, reproducible bugcheck, deadlock, unbounded wait, or resource leak.
+- No enforcement based solely on basename, PID, path string, weak YARA/context signal, or unverified metadata.
+- No automatic destructive response from incomplete inspection or stale process identity.
+- Every enforcement rule has a threat model, benign regression corpus, false-positive budget, performance budget, audit reason, expiry/revocation path, and rollback test.
+- Driver/service failure behavior is documented and tested per operation; no blanket fail-closed policy that can make Windows unbootable or block essential I/O.
+- Enforcement remains opt-in until the specific capability passes its own validation gate. A successful build or unit test is not runtime validation.
+
+### 2.5 P2 — Product experience, administration and release engineering
 
 **Goal:** Make the existing protection understandable, supportable, and maintainable.
 
@@ -166,7 +241,7 @@ The next release cycle should prioritize **trustworthy protection, recoverabilit
 - [ ] Add clean install, upgrade, downgrade/rollback, uninstall, data migration, and recovery tests on supported Windows and Linux environments.
 - [ ] Publish support diagnostics with secrets, tokens, personal paths, and sensitive file content redacted by default.
 
-### 2.5 P3 — Enterprise management and commercial readiness
+### 2.6 P3 — Enterprise management and commercial readiness
 
 **Goal:** Build a sustainable commercial product without fragmenting essential endpoint protection.
 
