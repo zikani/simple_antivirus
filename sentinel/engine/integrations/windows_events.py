@@ -521,15 +521,22 @@ class WindowsEventCorrelator:
         create_time = event.get("create_time_100ns")
         timestamp = event.get("timestamp_utc_ns")
         if kind == "create":
-            if not isinstance(create_time, int) or not isinstance(event.get("image_path"), str):
+            if (
+                not isinstance(create_time, int)
+                or isinstance(create_time, bool)
+                or not isinstance(event.get("image_path"), str)
+            ):
                 return None
-            instance = self.process_tracker.process_create(
-                process_id=process_id,  # type: ignore[arg-type]
-                create_time_100ns=create_time,
-                image_path=event["image_path"],  # type: ignore[arg-type]
-                parent_process_id=event.get("parent_process_id", 0),  # type: ignore[arg-type]
-                timestamp_utc_ns=timestamp if isinstance(timestamp, int) else None,
-            )
+            try:
+                instance = self.process_tracker.process_create(
+                    process_id=process_id,  # type: ignore[arg-type]
+                    create_time_100ns=create_time,
+                    image_path=event["image_path"],  # type: ignore[arg-type]
+                    parent_process_id=event.get("parent_process_id", 0),  # type: ignore[arg-type]
+                    timestamp_utc_ns=timestamp if isinstance(timestamp, int) else None,
+                )
+            except (TypeError, ValueError):
+                return None
             with self._lock:
                 self._metrics.process_create_events += 1
             return instance
