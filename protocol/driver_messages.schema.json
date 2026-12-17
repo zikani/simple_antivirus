@@ -34,7 +34,8 @@
         "ack",
         "error",
         "event_poll",
-        "event_empty"
+        "event_empty",
+        "process_event"
       ]
     },
     "payload_length": {
