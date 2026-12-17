@@ -173,7 +173,7 @@ class _FakeHealthTransport(NativeServiceTransport):
         req = BinaryProtocolCodec.decode_ipc_message(raw_request)
         reply = ProtocolValidator.validate_message(
             {
-                "protocol_version": 1,
+                "protocol_version": 2,
                 "message_type": MessageType.HEALTH_REPORT.value,
                 "payload_length": 0,
                 "request_id": req.request_id,
