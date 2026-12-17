@@ -51,7 +51,7 @@ static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_emp
 
 static int is_valid_message_type(uint32_t message_type) {
     return message_type >= SENTINEL_MSG_FILE_EVENT &&
-           message_type <= SENTINEL_MSG_EVENT_EMPTY;
+           message_type <= SENTINEL_MSG_PROCESS_EVENT;
 }
 
 static int is_valid_status_code(uint32_t status_code) {
@@ -120,8 +120,14 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
         }
     } else if (msg->header.message_type == SENTINEL_MSG_FILE_EVENT ||
                msg->header.message_type == SENTINEL_MSG_MOCK_EVENT ||
-               msg->header.message_type == SENTINEL_MSG_POLICY_QUERY) {
+               msg->header.message_type == SENTINEL_MSG_POLICY_QUERY ||
+               msg->header.message_type == SENTINEL_MSG_PROCESS_EVENT) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+
+    if (msg->header.message_type == SENTINEL_MSG_PROCESS_EVENT &&
+        msg->header.payload_length == 0u) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
     }
 
     if (msg->header.message_type == SENTINEL_MSG_POLICY_SNAPSHOT_PUSH &&
@@ -189,7 +195,7 @@ SentinelStatusCode sentinel_validate_driver_record(
         return SENTINEL_STATUS_INVALID_VERSION;
     }
     if (record->operation < SENTINEL_DRV_OP_CREATE ||
-        record->operation > SENTINEL_DRV_OP_WFP_NETWORK) {
+        record->operation > SENTINEL_DRV_OP_PROCESS_EXIT) {
         return SENTINEL_STATUS_INVALID_TYPE;
     }
     if ((record->flags & ~SENTINEL_EVENT_FLAGS_MASK) != 0u || record->reserved != 0u) {
