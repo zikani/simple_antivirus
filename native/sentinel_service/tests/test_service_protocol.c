@@ -109,6 +109,7 @@ static void test_driver_record_protocol_validation_and_ingestion(void) {
     rec.volume_serial = 0xAABBCCDDu;
     rec.file_size_bytes = 68u;
     rec.mtime_ns = 1732800000000000000ULL;
+    rec.create_time_100ns = 133700000000000000ULL;
     rec.process_id = 4242u;
     fill_utf16_ascii(&rec, "C:\\Users\\Public\\sample.bin");
 
@@ -117,6 +118,10 @@ static void test_driver_record_protocol_validation_and_ingestion(void) {
     TEST_CHECK(out_msg.header.message_type == SENTINEL_MSG_FILE_EVENT);
     TEST_CHECK((out_msg.header.flags & SENTINEL_FLAG_MODIFIED) != 0u);
     TEST_CHECK(strcmp(out_msg.file_identity.path, "C:\\Users\\Public\\sample.bin") == 0);
+    TEST_CHECK(out_msg.header.payload_length > 0u);
+    TEST_CHECK(strstr((const char*)out_msg.payload, "process_context") != NULL);
+    TEST_CHECK(strstr((const char*)out_msg.payload, "create_time_100ns") != NULL);
+    TEST_CHECK(strstr((const char*)out_msg.payload, "133700000000000000") != NULL);
 
     /* Process lifecycle records become identity-bearing engine payloads without file metadata. */
     rec.operation = SENTINEL_DRV_OP_PROCESS_CREATE;
