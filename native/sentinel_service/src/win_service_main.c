@@ -320,6 +320,8 @@ static int read_exact_pipe(HANDLE pipe, HANDLE io_event, void* buf, DWORD len) {
     while (total < len) {
         OVERLAPPED ov;
         DWORD chunk = 0;
+        HANDLE handles[2];
+        DWORD wait_res;
         memset(&ov, 0, sizeof(ov));
         ResetEvent(io_event);
         ov.hEvent = io_event;
@@ -327,8 +329,6 @@ static int read_exact_pipe(HANDLE pipe, HANDLE io_event, void* buf, DWORD len) {
             if (GetLastError() != ERROR_IO_PENDING) {
                 return 0;
             }
-            HANDLE handles[2];
-            DWORD wait_res;
             handles[0] = g_stop_event;
             handles[1] = io_event;
             wait_res = WaitForMultipleObjects(2, handles, FALSE, SENTINEL_PIPE_IO_TIMEOUT_MS);

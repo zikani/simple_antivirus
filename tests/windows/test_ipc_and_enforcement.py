@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import ctypes
 import sqlite3
 from pathlib import Path
@@ -132,7 +133,7 @@ def test_audit_log_hash_chain_detects_tamper_and_deletion(tmp_path: Path) -> Non
     assert audit.verify_chain() == (True, None)
 
     # Deleting a middle record breaks hash chain
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         conn.execute("DELETE FROM response_audit_log WHERE entry_id = 'q-1'")
         conn.commit()
     ok, reason = audit.verify_chain()

@@ -297,7 +297,7 @@ class LogRow(QWidget):
         tag_lbl = QLabel(tag.upper())
         tag_lbl.setStyleSheet(
             f"background-color: {bg}; color: {fg}; border: 1px solid {fg}44; "
-            f"border-radius: 6px; padding: 2px 6px; "
+            "border-radius: 6px; padding: 2px 6px; "
             f"font-size: 10px; font-weight: 700; font-family: '{FONT_BODY}';"
         )
         tag_lbl.setFixedWidth(62)

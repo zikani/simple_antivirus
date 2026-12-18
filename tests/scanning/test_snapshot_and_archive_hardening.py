@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import io
 import sqlite3
 import struct
@@ -112,7 +113,7 @@ def test_scan_cache_rejects_tampered_row_hmac(tmp_path: Path) -> None:
     assert res1.files[0].verdict == Verdict.CLEAN
 
     # Tamper cached verdict directly in SQLite -> row_hmac must detect & reject lookup!
-    with sqlite3.connect(cache_db) as conn:
+    with closing(sqlite3.connect(cache_db)) as conn:
         conn.execute("UPDATE scan_cache SET verdict = 'malicious', status = 'malicious'")
         conn.commit()
 

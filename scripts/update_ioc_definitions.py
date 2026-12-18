@@ -897,10 +897,10 @@ def main() -> int:
     data["verified_definitions"] = merged
     data["version"] = new_version
     data["description"] = (
-        f"Sentinel verified local definition baseline "
+        "Sentinel verified local definition baseline "
         f"(v{new_version} — {len(data['verified_definitions'])} verified SHA-256 IOCs "
-        f"from public threat-intel sources, curated multi-family YARA collection, "
-        f"and expanded contextual indicators)."
+        "from public threat-intel sources, curated multi-family YARA collection, "
+        "and expanded contextual indicators)."
     )
     SIGNATURES_PATH.write_text(
         json.dumps(data, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8"

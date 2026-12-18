@@ -278,7 +278,7 @@ class QuarantinePage(QWidget):
             self,
             "Confirm Verified Restore",
             (
-                f"Restore quarantined file to its original location?\n\n"
+                "Restore quarantined file to its original location?\n\n"
                 f"File: {info.get('filename')}\n"
                 f"Original path: {info.get('original_path')}\n"
                 f"SHA-256: {info.get('sha256') or 'Unavailable'}\n"
@@ -357,7 +357,7 @@ class QuarantinePage(QWidget):
                 self,
                 "Confirm Backup-First Cure",
                 (
-                    f"Create an encrypted AEAD vault backup before applying clean-room cure?\n\n"
+                    "Create an encrypted AEAD vault backup before applying clean-room cure?\n\n"
                     f"Target: {preview.target_path}\n"
                     f"Plugin: {preview.plugin_id}\n"
                     f"Action: {preview.description}"

@@ -30,7 +30,7 @@ BODY_STACK = f'"{FONT_BODY}", "Noto Sans", "Liberation Sans", "DejaVu Sans", san
 MONO_STACK = f'"{FONT_MONO}", "JetBrains Mono", "DejaVu Sans Mono", monospace'
 
 GLASS_SURFACE = (
-    f"qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+    "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
     f"stop:0 {BG_GLASS_TOP}, stop:1 {BG_GLASS_BOTTOM})"
 )
 GLASS_SURFACE_HOVER = (

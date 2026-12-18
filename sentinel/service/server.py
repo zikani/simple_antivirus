@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import secrets
+import socket
 import sys
 import threading
 from http import HTTPStatus
@@ -111,20 +112,61 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
         def log_message(self, format: str, *args: Any) -> None:
             logger.debug("HTTP %s - " + format, self.address_string(), *args)
 
+        def _drain_pending_unread(self, max_bytes: int = 65536) -> None:
+            """Drain already-buffered/in-flight request bytes after half-close to prevent TCP RST."""
+            sock = getattr(self, "connection", None)
+            if sock is None:
+                return
+            try:
+                prev_timeout = sock.gettimeout()
+                try:
+                    sock.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                sock.settimeout(0.05)
+                drained = 0
+                try:
+                    while drained < max_bytes:
+                        chunk = sock.recv(min(4096, max_bytes - drained))
+                        if not chunk:
+                            break
+                        drained += len(chunk)
+                except (BlockingIOError, TimeoutError, InterruptedError, OSError):
+                    pass
+                finally:
+                    try:
+                        sock.settimeout(prev_timeout)
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+
         def _send_json(
-            self, status: int, payload: Any, *, extra_headers: Optional[dict[str, str]] = None
+            self,
+            status: int,
+            payload: Any,
+            *,
+            extra_headers: Optional[dict[str, str]] = None,
+            close_conn: bool = False,
         ) -> None:
+            if close_conn:
+                self.close_connection = True
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if close_conn:
+                self.send_header("Connection", "close")
             if extra_headers:
                 for hk, hv in extra_headers.items():
                     self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(body)
+            self.wfile.flush()
+            if close_conn:
+                self._drain_pending_unread()
 
         def _check_auth(self) -> bool:
             auth_header = self.headers.get("Authorization", "")
@@ -144,18 +186,24 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(
                     HTTPStatus.LENGTH_REQUIRED,
                     {"error": "Transfer-Encoding is not supported; provide fixed Content-Length"},
+                    close_conn=True,
                 )
                 return None
 
             raw_len = self.headers.get("Content-Length", "0").strip()
             if not raw_len.isdigit():
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "Invalid Content-Length"},
+                    close_conn=True,
+                )
                 return None
             content_len = int(raw_len)
             if content_len < 0 or content_len > MAX_REQUEST_BODY_BYTES:
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                     {"error": f"Request body exceeds {MAX_REQUEST_BODY_BYTES} bytes"},
+                    close_conn=True,
                 )
                 return None
             if content_len == 0:

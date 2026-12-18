@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import sqlite3
@@ -166,7 +167,7 @@ def test_quarantine_metadata_hmac_verification_and_unverified_restore(tmp_path: 
     assert not sample.exists()
 
     # Tamper metadata sha256 directly in SQLite without updating metadata_hmac
-    with sqlite3.connect(svc.db_path) as conn:
+    with closing(sqlite3.connect(svc.db_path)) as conn:
         conn.execute(
             "UPDATE quarantine_entries SET sha256 = ? WHERE entry_id = ?",
             ("f" * 64, entry.entry_id),
@@ -180,7 +181,7 @@ def test_quarantine_metadata_hmac_verification_and_unverified_restore(tmp_path: 
 
     # Restore original tampered metadata hash back OR verify unverified recovery behavior when HMAC mismatches:
     # Since AES-GCM binds sha256 as AAD, first test corrupted metadata_hmac while sha256 remains intact!
-    with sqlite3.connect(svc.db_path) as conn:
+    with closing(sqlite3.connect(svc.db_path)) as conn:
         conn.execute(
             "UPDATE quarantine_entries SET sha256 = ?, metadata_hmac = ? WHERE entry_id = ?",
             (entry.sha256, "0" * 64, entry.entry_id),

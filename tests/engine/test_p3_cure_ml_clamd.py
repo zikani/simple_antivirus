@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -349,8 +350,9 @@ def test_dual_archive_member_scan_cache_hmac_and_clear(tmp_path: Path) -> None:
     # Tamper row_hmac in sqlite and confirm rejection + clear
     import sqlite3
 
-    with sqlite3.connect(tmp_path / "dual_cache.db") as conn:
+    with closing(sqlite3.connect(tmp_path / "dual_cache.db")) as conn:
         conn.execute("UPDATE archive_member_cache SET row_hmac = 'deadbeef'")
+        conn.commit()
     assert cache.lookup_archive_member(**lookup_kw) is None
     cache.store_archive_member(**lookup_kw, verdict="clean")
     assert cache.clear() >= 1
@@ -366,7 +368,12 @@ def test_clamd_compat_loopback_server_protocol_and_safety(tmp_path: Path) -> Non
     eicar_file = tmp_path / "eicar.txt"
     eicar_file.write_bytes(EICAR_BYTES)
     sym_file = tmp_path / "sym_eicar.txt"
-    os.symlink(eicar_file, sym_file)
+    symlink_created = False
+    try:
+        os.symlink(eicar_file, sym_file)
+        symlink_created = True
+    except OSError:
+        symlink_created = False
 
     engine = _make_engine(tmp_path)
     srv = ClamdCompatServer(engine, host="127.0.0.1", port=0, max_stream_bytes=4096)
@@ -383,7 +390,8 @@ def test_clamd_compat_loopback_server_protocol_and_safety(tmp_path: Path) -> Non
         assert _send(b"VERSION\n").startswith("SentinelCore ")
         assert _send(f"SCAN {clean_file}\n".encode("utf-8")).endswith(": OK")
         assert "FOUND" in _send(f"SCAN {eicar_file}\n".encode("utf-8"))
-        assert "ERROR" in _send(f"SCAN {sym_file}\n".encode("utf-8"))
+        if symlink_created:
+            assert "ERROR" in _send(f"SCAN {sym_file}\n".encode("utf-8"))
 
         # INSTREAM clean & EICAR
         clean_payload = b"hello safe instream"
@@ -524,51 +532,61 @@ def test_rest_cli_settings_ui_and_clean_room_notices(tmp_path: Path, monkeypatch
             assert rb_payload["rolled_back"] is True
             assert api_script.read_bytes() == orig_script
 
-            # Symlink rejected cleanly with 400
+            # Symlink rejected cleanly with 400 (skip subcheck on unprivileged Windows hosts)
             sym_target = tmp_path / "sym_api.ps1"
-            os.symlink(api_script, sym_target)
-            sym_req = urllib.request.Request(
-                f"http://{svc.host}:{svc.port}/api/v1/quarantine/cure",
-                data=json.dumps({"target": str(sym_target)}).encode("utf-8"),
-                headers={
-                    "Authorization": "Bearer cure-token",
-                    "Content-Type": "application/json",
-                },
-                method="POST",
-            )
-            with pytest.raises(urllib.error.HTTPError) as exc_info:
-                urllib.request.urlopen(sym_req, timeout=5.0)
-            assert exc_info.value.code == 400
+            try:
+                os.symlink(api_script, sym_target)
+            except OSError:
+                sym_target = None
+            if sym_target is not None:
+                sym_req = urllib.request.Request(
+                    f"http://{svc.host}:{svc.port}/api/v1/quarantine/cure",
+                    data=json.dumps({"target": str(sym_target)}).encode("utf-8"),
+                    headers={
+                        "Authorization": "Bearer cure-token",
+                        "Content-Type": "application/json",
+                    },
+                    method="POST",
+                )
+                with pytest.raises(urllib.error.HTTPError) as exc_info:
+                    urllib.request.urlopen(sym_req, timeout=5.0)
+                assert exc_info.value.code == 400
     finally:
         engine.shutdown()
 
     # 3. Settings & Quarantine UI smoke + CapabilityRegistry + Clean-room LICENSE/NOTICE checks
     app = QApplication.instance() or QApplication([])
     assert app is not None
+    monkeypatch.setattr("sentinel.core.settings.config_path", lambda: tmp_path / "settings.json")
+    monkeypatch.setattr("sentinel.core.database.database_path", lambda: tmp_path / "ui_smoke.db")
+    monkeypatch.setattr("sentinel.core.quarantine.quarantine_dir", lambda: tmp_path / "ui_vault")
     store = SettingsStore()
     db = Database()
-    logger = ActivityLogger(db)
-    q_mgr = QuarantineManager(db)
-    fake_mw = SimpleNamespace(
-        settings=store,
-        db=db,
-        logger=logger,
-        quarantine=q_mgr,
-        pages={},
-        update_quarantine_badge=lambda: None,
-    )
-    settings_page = SettingsPage(fake_mw)
-    for key in (
-        "onnx_ml_enabled",
-        "authenticode_strict",
-        "clamd_compat_enabled",
-        "kernel_enforcement_optin",
-    ):
-        assert key in settings_page.toggles
+    try:
+        logger = ActivityLogger(db)
+        q_mgr = QuarantineManager(db)
+        fake_mw = SimpleNamespace(
+            settings=store,
+            db=db,
+            logger=logger,
+            quarantine=q_mgr,
+            pages={},
+            update_quarantine_badge=lambda: None,
+        )
+        settings_page = SettingsPage(fake_mw)
+        for key in (
+            "onnx_ml_enabled",
+            "authenticode_strict",
+            "clamd_compat_enabled",
+            "kernel_enforcement_optin",
+        ):
+            assert key in settings_page.toggles
 
-    q_page = QuarantinePage(fake_mw)
-    btn_texts = {btn.text() for btn in q_page.findChildren(QPushButton)}
-    assert "Cure File..." in btn_texts
+        q_page = QuarantinePage(fake_mw)
+        btn_texts = {btn.text() for btn in q_page.findChildren(QPushButton)}
+        assert "Cure File..." in btn_texts
+    finally:
+        db._conn.close()
 
     root = Path(__file__).resolve().parents[2]
     notice_txt = (root / "NOTICE").read_text(encoding="utf-8")

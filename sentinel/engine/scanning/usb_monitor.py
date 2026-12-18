@@ -746,7 +746,7 @@ class USBMassStorageDaemon:
                     event_type="badusb_alert",
                     device=dev,
                     error=(
-                        f"Composite USB storage + HID keyboard spoofing interface detected on "
+                        "Composite USB storage + HID keyboard spoofing interface detected on "
                         f"{dev.mount_path} (VID={dev.vendor_id or 'unknown'} PID={dev.product_id or 'unknown'})"
                     ),
                 )

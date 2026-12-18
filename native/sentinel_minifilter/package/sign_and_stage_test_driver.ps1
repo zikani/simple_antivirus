@@ -24,31 +24,35 @@ if (-not (Test-Path $InfTemplate)) {
 }
 
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
-$StagedSys = Join-Path $StageDir "sentinel_minifilter.sys"
-$StagedInf = Join-Path $StageDir "sentinel_minifilter.inf"
-$StagedCat = Join-Path $StageDir "sentinel_minifilter.cat"
+$ResolvedStageDir = (Resolve-Path $StageDir).Path
+$StagedSys = Join-Path $ResolvedStageDir "sentinel_minifilter.sys"
+$StagedInf = Join-Path $ResolvedStageDir "sentinel_minifilter.inf"
+$StagedCat = Join-Path $ResolvedStageDir "sentinel_minifilter.cat"
 
 Copy-Item -Force $SysPath $StagedSys
 
 $dateStr = (Get-Date -Format "MM/dd/yyyy")
 $infBody = Get-Content -Raw -Encoding UTF8 $InfTemplate
 $infBody = $infBody -replace 'TBD_MICROSOFT_ASSIGNED_ALTITUDE', $Altitude
-$infBody = $infBody -replace 'DriverVer\s*=.*', "DriverVer   = $dateStr,$DriverVersion"
-Set-Content -Path $StagedInf -Value $infBody -Encoding UTF8
+$infBody = $infBody -replace 'DriverVer\s*=[^\r\n]*', "DriverVer   = $dateStr,$DriverVersion"
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText($StagedInf, $infBody, $utf8NoBom)
 
 $kitsRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
 $inf2cat = Get-ChildItem $kitsRoot -Recurse -Filter "inf2cat.exe" -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -match '\\x86\\' -or $_.FullName -match '\\x64\\' } |
+    Sort-Object FullName -Descending |
     Select-Object -First 1
 $signtool = Get-ChildItem $kitsRoot -Recurse -Filter "signtool.exe" -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -match '\\x64\\' } |
+    Sort-Object FullName -Descending |
     Select-Object -First 1
 
 $signingMode = "unsigned"
 if ($inf2cat) {
-    & $inf2cat.FullName "/driver:$StageDir" "/os:10_X64,Server10_X64" | Out-Null
+    $infOut = (& $inf2cat.FullName "/driver:$ResolvedStageDir" "/os:10_X64,Server10_X64" 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) {
-        throw "Inf2Cat failed with exit code $LASTEXITCODE"
+        throw "Inf2Cat failed with exit code $LASTEXITCODE`:`n$infOut"
     }
 }
 
@@ -64,20 +68,20 @@ if ($CreateTestCert -and $signtool) {
             -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3") `
             -CertStoreLocation "Cert:\CurrentUser\My"
     }
-    $pfxPath = Join-Path $StageDir "sentinel_lab_test.pfx"
-    $certCerPath = Join-Path $StageDir "sentinel_lab_test.cer"
+    $pfxPath = Join-Path $ResolvedStageDir "sentinel_lab_test.pfx"
+    $certCerPath = Join-Path $ResolvedStageDir "sentinel_lab_test.cer"
     $pwd = ConvertTo-SecureString -String "SentinelLabTestOnly" -Force -AsPlainText
     Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pwd | Out-Null
     Export-Certificate -Cert $cert -FilePath $certCerPath | Out-Null
 
-    & $signtool.FullName sign /fd SHA256 /f $pfxPath /p "SentinelLabTestOnly" $StagedSys | Out-Null
+    $signSysOut = (& $signtool.FullName sign /fd SHA256 /f $pfxPath /p "SentinelLabTestOnly" $StagedSys 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) {
-        throw "SignTool failed signing $StagedSys"
+        throw "SignTool failed signing $StagedSys`:`n$signSysOut"
     }
     if (Test-Path $StagedCat) {
-        & $signtool.FullName sign /fd SHA256 /f $pfxPath /p "SentinelLabTestOnly" $StagedCat | Out-Null
+        $signCatOut = (& $signtool.FullName sign /fd SHA256 /f $pfxPath /p "SentinelLabTestOnly" $StagedCat 2>&1 | Out-String)
         if ($LASTEXITCODE -ne 0) {
-            throw "SignTool failed signing $StagedCat"
+            throw "SignTool failed signing $StagedCat`:`n$signCatOut"
         }
     }
     Remove-Item -Force $pfxPath -ErrorAction SilentlyContinue
@@ -95,5 +99,6 @@ $manifest = @{
     cat_generated = (Test-Path $StagedCat)
     sys_hash_sha256 = (Get-FileHash -Algorithm SHA256 $StagedSys).Hash.ToLowerInvariant()
 }
-$manifest | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $StageDir "driver_package_manifest.json") -Encoding UTF8
-Write-Host "Staged minifilter driver package ($signingMode) at $StageDir"
+$manifestJson = $manifest | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText((Join-Path $ResolvedStageDir "driver_package_manifest.json"), $manifestJson, $utf8NoBom)
+Write-Host "Staged minifilter driver package ($signingMode) at $ResolvedStageDir"

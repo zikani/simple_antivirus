@@ -81,6 +81,16 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
     _In_opt_ PVOID CompletionContext,
     _In_ FLT_POST_OPERATION_FLAGS Flags
 );
+FLT_PREOP_CALLBACK_STATUS SentinelPreWrite(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
+);
+FLT_PREOP_CALLBACK_STATUS SentinelPreSetInformation(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
+);
 FLT_POSTOP_CALLBACK_STATUS SentinelPostSetInformation(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
@@ -1199,8 +1209,8 @@ NTSTATUS DriverEntry(
         DbgPrintEx(
             DPFLTR_IHVDRIVER_ID,
             DPFLTR_ERROR_LEVEL,
-            "Sentinel: process notification registration failed (0x%08X).\\n",
-            status
+            "Sentinel: process notification registration failed (0x%08lX).\n",
+            (ULONG)status
         );
     }
 
@@ -1211,8 +1221,8 @@ NTSTATUS DriverEntry(
         DbgPrintEx(
             DPFLTR_IHVDRIVER_ID,
             DPFLTR_ERROR_LEVEL,
-            "Sentinel: image notification registration failed (0x%08X).\\n",
-            status
+            "Sentinel: image notification registration failed (0x%08lX).\n",
+            (ULONG)status
         );
     }
 
@@ -1236,8 +1246,8 @@ NTSTATUS DriverEntry(
             DbgPrintEx(
                 DPFLTR_IHVDRIVER_ID,
                 DPFLTR_ERROR_LEVEL,
-                "Sentinel: ObRegisterCallbacks failed (0x%08X); process-handle protection is unavailable.\\n",
-                status
+                "Sentinel: ObRegisterCallbacks failed (0x%08lX); process-handle protection is unavailable.\n",
+                (ULONG)status
             );
         }
     }
@@ -1258,8 +1268,8 @@ NTSTATUS DriverEntry(
             DbgPrintEx(
                 DPFLTR_IHVDRIVER_ID,
                 DPFLTR_ERROR_LEVEL,
-                "Sentinel: registry callback registration failed (0x%08X); registry protection is unavailable.\\n",
-                status
+                "Sentinel: registry callback registration failed (0x%08lX); registry protection is unavailable.\n",
+                (ULONG)status
             );
         }
     }

@@ -199,18 +199,34 @@ def test_incomplete_error_cancelled_outcomes_propagate_through_ui_cli_and_rest(
     finally:
         eng.shutdown()
 
-    # Directory containing broken symlink scanned via CLI exits with EXIT_INCOMPLETE
+    # Directory containing broken symlink (or oversized skipped file on unprivileged Windows) exits with EXIT_INCOMPLETE
     scan_dir = tmp_path / "scan_target"
     scan_dir.mkdir()
     broken = scan_dir / "dangling.txt"
-    broken.symlink_to(tmp_path / "does_not_exist.txt")
-    rc = cli_main(["scan", str(scan_dir), "--json"])
+    try:
+        broken.symlink_to(tmp_path / "does_not_exist.txt")
+        rc = cli_main(["scan", str(scan_dir), "--json"])
+    except OSError:
+        big_dir_file = scan_dir / "oversized.bin"
+        big_dir_file.write_bytes(b"B" * (2 * 1024 * 1024))
+        rc = cli_main(["scan", str(scan_dir), "--json", "--max-size-mb", "1"])
     assert rc == EXIT_INCOMPLETE
     cli_payload = json.loads(capsys.readouterr().out)
     assert cli_payload["summary"]["inspection_complete"] is False
 
     # REST job exposes top-level inspection_complete=False when incomplete
-    svc = SentinelLocalService(vault_dir=tmp_path / "vault", host="127.0.0.1", port=0)
+    oversized_fallback = (scan_dir / "oversized.bin").exists()
+    svc_engine = (
+        SentinelEngine(
+            config=EngineConfig(max_file_size_mb=1),
+            definition_store=DefinitionStore(tmp_path / "defs_svc.db"),
+        )
+        if oversized_fallback
+        else None
+    )
+    svc = SentinelLocalService(
+        engine=svc_engine, vault_dir=tmp_path / "vault", host="127.0.0.1", port=0
+    )
     svc.start()
     try:
         job = svc.jobs.submit(target=scan_dir)
@@ -227,6 +243,8 @@ def test_incomplete_error_cancelled_outcomes_propagate_through_ui_cli_and_rest(
         assert payload["completeness"] in ("partial", "failed")
     finally:
         svc.stop()
+        if svc_engine is not None:
+            svc_engine.shutdown()
 
 
 def test_authoritative_quarantine_reconciliation_and_restore_eligibility(
@@ -295,10 +313,14 @@ def test_local_api_adversarial_validation_and_confirmed_delete(tmp_path: Path) -
 
         # 1) Non-existent / broken symlink target rejected cleanly on POST /api/v1/scans
         dangling = tmp_path / "dangling.bin"
-        dangling.symlink_to(tmp_path / "missing.bin")
+        try:
+            dangling.symlink_to(tmp_path / "missing.bin")
+            bad_scan_target = dangling
+        except OSError:
+            bad_scan_target = tmp_path / "missing.bin"
         req = Request(
             f"{base}/api/v1/scans",
-            data=json.dumps({"target": str(dangling)}).encode("utf-8"),
+            data=json.dumps({"target": str(bad_scan_target)}).encode("utf-8"),
             headers=headers,
             method="POST",
         )
@@ -306,14 +328,18 @@ def test_local_api_adversarial_validation_and_confirmed_delete(tmp_path: Path) -
             urlopen(req, timeout=5)
         assert exc.value.code == 400
 
-        # 2) Symlink pubkey_file rejected cleanly on POST /api/v1/definitions/update
+        # 2) Symlink (or missing) pubkey_file rejected cleanly on POST /api/v1/definitions/update
         real_key = tmp_path / "real.pem"
         real_key.write_text("not-a-key", encoding="utf-8")
         sym_key = tmp_path / "sym.pem"
-        sym_key.symlink_to(real_key)
+        try:
+            sym_key.symlink_to(real_key)
+            bad_key_target = sym_key
+        except OSError:
+            bad_key_target = tmp_path / "missing_key.pem"
         req_upd = Request(
             f"{base}/api/v1/definitions/update",
-            data=json.dumps({"file": str(tmp_path / "m.json"), "pubkey_file": str(sym_key)}).encode("utf-8"),
+            data=json.dumps({"file": str(tmp_path / "m.json"), "pubkey_file": str(bad_key_target)}).encode("utf-8"),
             headers=headers,
             method="POST",
         )
