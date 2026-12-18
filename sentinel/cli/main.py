@@ -351,6 +351,65 @@ def _cmd_quarantine_restore(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
+def _cmd_cure(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    vault_path = Path(args.vault_dir) if getattr(args, "vault_dir", None) else quarantine_dir()
+    try:
+        rollback_entry = getattr(args, "rollback_entry", None)
+        if rollback_entry:
+            restored = engine.rollback_cure(
+                rollback_entry,
+                overwrite=bool(getattr(args, "overwrite", True)),
+                vault_dir=vault_path,
+            )
+            payload = {
+                "success": True,
+                "rolled_back": True,
+                "entry_id": rollback_entry,
+                "restored_path": str(restored),
+            }
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(f"Rolled back pre-cure backup {rollback_entry} -> {restored}")
+            return EXIT_CLEAN
+
+        raw_target = getattr(args, "target", None)
+        if not raw_target:
+            err = {"error": "Provide a target file path or --rollback-entry <entry_id>."}
+            if args.json:
+                print(json.dumps(err, indent=2))
+            else:
+                print(f"Error: {err['error']}", file=sys.stderr)
+            return EXIT_ERROR
+
+        target = Path(raw_target)
+        res = engine.cure_file(
+            target,
+            reason=str(getattr(args, "reason", "CLI backup-first cure")),
+            target_member=getattr(args, "member", None),
+            vault_dir=vault_path,
+            rescan=not bool(getattr(args, "no_rescan", False)),
+        )
+        if args.json:
+            print(json.dumps(res.to_dict(), indent=2))
+        else:
+            status = "CURED" if res.cured else "FAILED"
+            print(
+                f"[{status}] {res.target_path} (plugin={res.plugin_id}, "
+                f"removed={res.bytes_removed} B, backup_id={res.pre_cure_entry_id or '-'}): {res.message}"
+            )
+        return EXIT_CLEAN if res.success else EXIT_ERROR
+    except Exception as exc:
+        if args.json:
+            print(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            print(f"Cure error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    finally:
+        engine.shutdown()
+
+
 def _cmd_usb_status(args: argparse.Namespace) -> int:
     engine = _build_engine(args)
     try:
@@ -668,6 +727,48 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
     return EXIT_CLEAN
 
 
+def _cmd_diagnostics(args: argparse.Namespace) -> int:
+    engine = _build_engine(args)
+    try:
+        timeline_limit = max(1, min(200, int(getattr(args, "timeline_limit", 25))))
+        output_file = getattr(args, "output", None)
+        if output_file:
+            meta = engine.export_support_diagnostics(
+                Path(output_file),
+                timeline_limit=timeline_limit,
+                include_windows_diagnostics=False,
+                redact=True,
+            )
+            if args.json:
+                print(json.dumps(meta, indent=2))
+            else:
+                print(
+                    f"Redacted support diagnostics written to {meta['output_path']} "
+                    f"({meta['bytes_written']} bytes, schema={meta['schema_version']})"
+                )
+            return EXIT_CLEAN
+
+        bundle = engine.get_support_diagnostics(
+            timeline_limit=timeline_limit,
+            include_windows_diagnostics=False,
+            redact=True,
+        )
+        if args.json:
+            print(json.dumps(bundle, indent=2))
+        else:
+            caps = bundle.get("capabilities", {}).get("summary", {})
+            prot = bundle.get("protection_health", {})
+            print(f"Sentinel support diagnostics (schema={bundle['schema_version']}, redacted={bundle['redacted']}):")
+            print(f"  App / Engine:   {bundle['app_version']} / {bundle['engine']['engine_version']}")
+            print(f"  Platform:       {bundle['runtime']['system']} {bundle['runtime']['machine']} (Python {bundle['runtime']['python_version']})")
+            print(f"  Protection:     {prot.get('state')} (scope={prot.get('coverage_scope')})")
+            print(f"  Capabilities:   implemented={caps.get('implemented')}/{caps.get('total')}, validated={caps.get('validated')}")
+            print(f"  Detectors:      {len(bundle['engine'].get('detectors', []))}")
+        return EXIT_CLEAN
+    finally:
+        engine.shutdown()
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--definitions-db", default=argparse.SUPPRESS, help="Path to DefinitionStore SQLite database.")
@@ -733,6 +834,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_qrest.add_argument("--unverified", action="store_true", help="Explicitly bypass metadata HMAC for damaged recovery.")
     p_qrest.add_argument("--dest", help="Override destination path (used with --unverified).")
     p_qrest.set_defaults(func=_cmd_quarantine_restore)
+
+    p_cure = sub.add_parser(
+        "cure",
+        parents=[common],
+        help="Apply backup-first clean-room PE/script/ZIP cure with AEAD vault snapshot and rollback.",
+    )
+    p_cure.add_argument("target", nargs="?", help="File or ZIP archive to disinfect safely.")
+    p_cure.add_argument("--member", help="Optional specific ZIP archive member path to remove.")
+    p_cure.add_argument("--reason", default="CLI backup-first cure", help="Audit log reason.")
+    p_cure.add_argument("--no-rescan", action="store_true", help="Skip post-cure re-scan verification gate.")
+    p_cure.add_argument("--rollback-entry", help="Restore a pre-cure AEAD vault backup entry ID.")
+    p_cure.add_argument("--overwrite", action="store_true", default=True, help="Overwrite destination on rollback.")
+    p_cure.set_defaults(func=_cmd_cure)
 
     p_usb = sub.add_parser("usb", parents=[common], help="Monitor and scan USB removable storage devices.")
     usb_sub = p_usb.add_subparsers(dest="usb_cmd", required=True)
@@ -851,6 +965,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_k_unload = k_sub.add_parser("unload-driver", parents=[common], help="Unload sentinel_minifilter via fltmc.")
     p_k_unload.set_defaults(func=_cmd_kernel)
+
+    p_diag = sub.add_parser(
+        "diagnostics",
+        parents=[common],
+        help="Collect or export redacted support diagnostics (no secrets/personal paths).",
+    )
+    p_diag.add_argument("--output", help="Write redacted diagnostics JSON bundle to this file path.")
+    p_diag.add_argument(
+        "--timeline-limit",
+        type=int,
+        default=25,
+        help="Maximum redacted incident timeline entries to include (1-200).",
+    )
+    p_diag.set_defaults(func=_cmd_diagnostics)
 
     return parser
 

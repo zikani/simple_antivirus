@@ -195,12 +195,16 @@ class DetectorHealth:
     avg_latency_ms: float = 0.0
     max_latency_ms: float = 0.0
     loaded_version: Optional[str] = None
+    api_version: str = "2.0.0"
+    trust_level: str = "builtin"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "detector_id": self.detector_id,
             "name": self.name,
             "version": self.version,
+            "api_version": self.api_version,
+            "trust_level": self.trust_level,
             "state": self.state.value,
             "capabilities": list(self.capabilities),
             "last_error": self.last_error,

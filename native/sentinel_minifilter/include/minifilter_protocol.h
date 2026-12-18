@@ -546,6 +546,88 @@ static __inline uint32_t sentinel_mf_verdict_cache_bump_epoch(
     return cache->active_policy_version;
 }
 
+#define SENTINEL_MF_STATUS_QUERY_MAGIC    0x5154534Eu /* 'NTSQ' */
+#define SENTINEL_MF_EMERGENCY_AUDIT_MAGIC 0x4B4D454Eu /* 'NEMK' */
+#define SENTINEL_MF_PROTECTED_PID_MAGIC   0x4450534Eu /* 'NSPD' */
+
+typedef struct SentinelMfStatusQuery {
+    uint32_t magic;
+    uint32_t protocol_version;
+} SentinelMfStatusQuery;
+
+typedef struct SentinelMfProtectedPidUpdate {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t protected_service_pid;
+    uint32_t reserved;
+} SentinelMfProtectedPidUpdate;
+
+typedef struct SentinelMfStatusSnapshot {
+    uint32_t protocol_version;
+    uint32_t active_policy_version;
+    uint32_t active_mode;
+    uint32_t decision_deadline_ms;
+    uint32_t cb_process;
+    uint32_t cb_image;
+    uint32_t cb_ob;
+    uint32_t cb_cm;
+    uint32_t ring_count;
+    uint32_t protected_service_pid;
+    uint64_t enqueued;
+    uint64_t overflow_drops;
+    uint64_t port_send_failures;
+    uint64_t timeout_fallbacks;
+    uint64_t pre_create_checks;
+    uint64_t pre_create_denies;
+    uint64_t cm_registry_blocks;
+    uint64_t ob_stripped_attempts;
+} SentinelMfStatusSnapshot;
+
+static __inline int sentinel_mf_is_protected_sentinel_path(
+    const uint16_t* path_utf16,
+    uint16_t path_chars
+) {
+    if (!path_utf16 || path_chars == 0u) {
+        return 0;
+    }
+    if (sentinel_mf_utf16_contains_ci(path_utf16, path_chars, "\\sentinel security suite\\") ||
+        sentinel_mf_utf16_contains_ci(path_utf16, path_chars, "\\sentinel\\quarantine\\") ||
+        sentinel_mf_utf16_contains_ci(path_utf16, path_chars, "\\sentinel_minifilter.sys") ||
+        sentinel_mf_utf16_contains_ci(path_utf16, path_chars, "\\sentinelservice.exe") ||
+        sentinel_mf_utf16_contains_ci(path_utf16, path_chars, "\\sentinel-service.exe")) {
+        return 1;
+    }
+    return 0;
+}
+
+static __inline SentinelMfVerdictAction sentinel_mf_evaluate_tamper_write(
+    const SentinelMfRingBuffer* ring,
+    uint32_t target_is_protected,
+    uint32_t caller_is_self_or_system
+) {
+    if (!ring || !target_is_protected || caller_is_self_or_system) {
+        return SENTINEL_MF_ACTION_ALLOW;
+    }
+    if (ring->metrics.active_mode == SENTINEL_MF_MODE_CONTROLLED_ENFORCE) {
+        return SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS;
+    }
+    if (ring->metrics.active_mode == SENTINEL_MF_MODE_AUDIT_ONLY) {
+        return SENTINEL_MF_ACTION_AUDIT_LOG;
+    }
+    return SENTINEL_MF_ACTION_ALLOW;
+}
+
+static __inline uint32_t sentinel_mf_emergency_revert_audit(
+    SentinelMfRingBuffer* ring,
+    SentinelMfVerdictCache* cache
+) {
+    if (!ring || !cache) {
+        return 0u;
+    }
+    ring->metrics.active_mode = SENTINEL_MF_MODE_AUDIT_ONLY;
+    return sentinel_mf_verdict_cache_bump_epoch(cache);
+}
+
 #ifdef __cplusplus
 }
 #endif

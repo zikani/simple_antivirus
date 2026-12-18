@@ -11,11 +11,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from sentinel.engine.config import EngineConfig
 from sentinel.engine.detection.base import Detector
+from sentinel.engine.detection.authenticode import AuthenticodeResult, verify_authenticode_file
 from sentinel.engine.detection.clamav_engine import ClamAVDetector
 from sentinel.engine.detection.document_analyzer import DocumentStaticAnalyzer
 from sentinel.engine.detection.elf_analyzer import ELFStaticAnalyzer
 from sentinel.engine.detection.hash_engine import HashDetector
 from sentinel.engine.detection.heuristic_engine import HeuristicDetector
+from sentinel.engine.detection.onnx_classifier import ONNXPEClassifierDetector
 from sentinel.engine.detection.script_analyzer import ScriptStaticAnalyzer
 from sentinel.engine.detection.signature_engine import SignatureIndicatorDetector
 from sentinel.engine.detection.similarity import SimilarityDetector
@@ -47,6 +49,12 @@ from sentinel.engine.models import (
     ScanResult,
 )
 from sentinel.engine.orchestrator import ScanOrchestrator
+from sentinel.engine.response.disinfection import (
+    CurePreview,
+    CureResult,
+    DisinfectionEngine,
+)
+from sentinel.engine.response.quarantine import RecoverableQuarantineService
 from sentinel.engine.response.tamper import (
     IntegrityReport,
     ServiceWatchdogMonitor,
@@ -101,6 +109,7 @@ class SentinelEngine:
                 DocumentStaticAnalyzer(),
                 ScriptStaticAnalyzer(),
                 ClamAVDetector(),
+                ONNXPEClassifierDetector(),
             ]
 
         if system_exclusions is None:
@@ -769,12 +778,129 @@ class SentinelEngine:
             poll_interval_seconds=poll_interval_seconds,
         )
 
+    def create_disinfection_engine(
+        self,
+        *,
+        vault_dir: Optional[Path] = None,
+        audit_db_path: Optional[Path] = None,
+    ) -> DisinfectionEngine:
+        """Construct a vault-backed backup-first DisinfectionEngine."""
+        from sentinel.engine.response.audit import ResponseAuditLog
+
+        resolved_vault = Path(vault_dir) if vault_dir else quarantine_dir()
+        q_svc = RecoverableQuarantineService(resolved_vault)
+        audit = (
+            ResponseAuditLog(Path(audit_db_path))
+            if audit_db_path is not None
+            else q_svc.audit
+        )
+        return DisinfectionEngine(q_svc, audit_log=audit)
+
+    def preview_cure(
+        self,
+        path: Path | str,
+        *,
+        target_member: Optional[str] = None,
+        vault_dir: Optional[Path] = None,
+    ) -> Optional[CurePreview]:
+        """Preview whether a safe clean-room PE/script/ZIP cure applies to ``path``."""
+        disinf = self.create_disinfection_engine(vault_dir=vault_dir)
+        return disinf.preview_cure(Path(path), target_member=target_member)
+
+    def cure_file(
+        self,
+        path: Path | str,
+        *,
+        reason: str = "Backup-first disinfection",
+        target_member: Optional[str] = None,
+        vault_dir: Optional[Path] = None,
+        rescan: bool = True,
+    ) -> CureResult:
+        """Snapshot ``path`` to the AEAD vault, apply clean-room cure, and re-scan gate before replacing."""
+        disinf = self.create_disinfection_engine(vault_dir=vault_dir)
+
+        def _rescan_clean(candidate: Path) -> bool:
+            res = self.scan_file(candidate, use_cache=False, scan_archives=True)
+            if not res.inspection_complete:
+                return False
+            return res.verdict.value not in ("malicious", "suspicious", "test_artifact")
+
+        return disinf.cure_file(
+            Path(path),
+            reason=reason,
+            target_member=target_member,
+            rescan_callback=_rescan_clean if rescan else None,
+        )
+
+    def rollback_cure(
+        self,
+        pre_cure_entry_id: str,
+        *,
+        overwrite: bool = True,
+        vault_dir: Optional[Path] = None,
+    ) -> Path:
+        """Restore the pre-cure AEAD vault snapshot back to its original path."""
+        disinf = self.create_disinfection_engine(vault_dir=vault_dir)
+        return disinf.rollback_cure(pre_cure_entry_id, overwrite=overwrite)
+
+    def verify_authenticode(self, path: Path | str) -> AuthenticodeResult:
+        """Inspect WIN_CERTIFICATE/PKCS#7 and run WinVerifyTrust on Windows hosts."""
+        return verify_authenticode_file(Path(path))
+
+    def get_support_diagnostics(
+        self,
+        *,
+        settings_snapshot: Optional[dict[str, Any]] = None,
+        quarantine_summary: Optional[dict[str, Any]] = None,
+        timeline_limit: int = 25,
+        include_windows_diagnostics: bool = False,
+        redact: bool = True,
+    ) -> dict[str, Any]:
+        """Collect structured support diagnostics with secrets, personal paths, and content redacted by default."""
+        from sentinel.engine.diagnostics import collect_support_diagnostics
+
+        return collect_support_diagnostics(
+            self,
+            settings_snapshot=settings_snapshot,
+            quarantine_summary=quarantine_summary,
+            timeline_limit=timeline_limit,
+            include_windows_diagnostics=include_windows_diagnostics,
+            redact=redact,
+        )
+
+    def export_support_diagnostics(
+        self,
+        output_path: Path | str,
+        *,
+        settings_snapshot: Optional[dict[str, Any]] = None,
+        quarantine_summary: Optional[dict[str, Any]] = None,
+        timeline_limit: int = 25,
+        include_windows_diagnostics: bool = False,
+        redact: bool = True,
+    ) -> dict[str, Any]:
+        """Atomically export a redacted JSON support diagnostics bundle to disk."""
+        from sentinel.engine.diagnostics import export_support_diagnostics
+
+        return export_support_diagnostics(
+            output_path,
+            self,
+            settings_snapshot=settings_snapshot,
+            quarantine_summary=quarantine_summary,
+            timeline_limit=timeline_limit,
+            include_windows_diagnostics=include_windows_diagnostics,
+            redact=redact,
+        )
+
 
 __all__ = [
+    "AuthenticodeResult",
     "AutomatedDefinitionUpdater",
     "CancellationToken",
+    "CurePreview",
+    "CureResult",
     "DetectorHealth",
     "DetectorHealthState",
+    "DisinfectionEngine",
     "EngineConfig",
     "FileScanResult",
     "InspectionCompleteness",

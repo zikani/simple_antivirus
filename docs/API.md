@@ -55,7 +55,8 @@ Default detectors:
 - `ELFStaticAnalyzer` — ELF static analysis
 - `DocumentStaticAnalyzer` — document/container risk indicators
 - `ScriptStaticAnalyzer` — script/static indicators
-- `imported-signature detector` — optional imported signature scanning
+- `ClamAVDetector` — optional imported signature scanning
+- `ONNXPEClassifierDetector` — local SHA-256-verified ONNX / calibrated static PE classifier (`WEAK_CONTEXT`)
 
 ### Definitions and updates
 
@@ -76,8 +77,12 @@ Default detectors:
 
 | Method | Description |
 | --- | --- |
-| `clear_cache() -> int` | Clear the shared scan cache. |
-| `get_cache_stats() -> dict` | Entries, hits, misses, stores, corruption recoveries. |
+| `clear_cache() -> int` | Clear both `scan_cache` and `archive_member_cache` tables. |
+| `get_cache_stats() -> dict` | Entries, archive member entries, hits, misses, stores, corruption recoveries. |
+| `preview_cure(path, *, target_member=None) -> CurePreview | None` | Check if safe PE overlay, script prepender, or ZIP member cure applies. |
+| `cure_file(path, *, reason=..., target_member=None, rescan=True) -> CureResult` | Take AEAD vault snapshot, disinfect clean-room, and re-scan gate before replacing. |
+| `rollback_cure(pre_cure_entry_id, *, overwrite=True) -> Path` | Restore exact pre-cure AEAD vault snapshot on disk. |
+| `verify_authenticode(path) -> AuthenticodeResult` | Inspect `WIN_CERTIFICATE`/PKCS#7 framing and invoke `WinVerifyTrust` on Windows. |
 | `get_protection_health(...) -> ProtectionHealth` | Aggregate detector, definition, cache, watchdog, native integration and parity state. |
 | `get_self_defense_status() -> dict` | Tamper lock, watchdog heartbeat, integrity report. |
 | `verify_integrity(*, quarantine_service=None, policy_path=None, repair=False) -> IntegrityReport` | Verify definitions, vault, audit/policy, and self-defense artifacts. |
@@ -163,6 +168,7 @@ The CLI has no PyQt6 dependency and emits text or JSON (`--json`). Common global
 | `update` | Baseline sync, local manifest apply, remote URL apply, or `--verify-only`; supports `--pubkey`, `--allow-rollback`, `--force-sync`. |
 | `quarantine list` | List active or `--all` quarantine entries. |
 | `quarantine restore <entry_id>` | Verified restore; `--overwrite`, `--unverified`, `--dest` for explicit recovery. |
+| `cure [<target>]` | Backup-first PE overlay/script/ZIP cure (`--member`, `--no-rescan`, `--rollback-entry <id>`). |
 | `usb status` | List detected removable storage devices. |
 | `usb scan [--target <mount>]` | Scan USB devices or one mount path. |
 | `usb watch [--interval N] [--cycles N] [--no-auto-scan]` | Poll arrivals/removals and optionally auto-scan. |
@@ -216,6 +222,10 @@ with SentinelLocalService(host="127.0.0.1", port=8765, auth_token="dev-token") a
 | Path | Description |
 | --- | --- |
 | `/api/v1/status` | Engine version, protection health, definitions, detectors, cache, queue depth, USB status, optional native integration. |
+| `/api/v1/protection/health` | Unified section-7 protection and OS capability health snapshot. |
+| `/api/v1/capabilities` | Machine-readable capability truth matrix (`implemented`/`supported`/`registered`/`running`/`healthy`/`validated`). |
+| `/api/v1/timeline` | Bounded incident/correlation timeline (`?limit=1..500&severity=...&stage=...`). |
+| `/api/v1/diagnostics` | Redacted support diagnostics JSON (`?timeline_limit=1..200`, scrubs secrets/tokens/personal paths/content). |
 | `/api/v1/scans` | List scan jobs. |
 | `/api/v1/scans/{scan_id}` | Get one scan job. |
 | `/api/v1/threats` | List recorded threats. |
@@ -224,6 +234,7 @@ with SentinelLocalService(host="127.0.0.1", port=8765, auth_token="dev-token") a
 | `/api/v1/usb/status` | USB monitor status/devices/events. |
 | `/api/v1/security/self-defense` | Tamper/self-defense status. |
 | `/api/v1/security/windows-center` | Read-only Windows Security Center diagnostics and integration eligibility. |
+| `/api/v1/windows/capabilities` | Windows Security Integration capability summary. |
 
 #### Authenticated POST
 
@@ -231,13 +242,15 @@ with SentinelLocalService(host="127.0.0.1", port=8765, auth_token="dev-token") a
 | --- | --- |
 | `/api/v1/scans` | `{target, profile?, use_cache?, scan_archives?, yara_enabled?, max_workers?}` → `202` scan job. |
 | `/api/v1/scans/{scan_id}/cancel` | Cancel a queued/running scan job. |
+| `/api/v1/scan/process` | `{pid, max_regions?, max_bytes_per_region?, total_max_bytes?, include_readonly?, yara_enabled?}` → bounded user-mode process memory YARA scan. |
 | `/api/v1/definitions/update` | `{file? or url?, pubkey_pem?/pubkey_file?, verify_only?, allow_rollback?, tamper_passphrase?, force?}` → verify/apply/baseline sync. |
 | `/api/v1/quarantine/{entry_id}/restore` | `{overwrite?, unverified?}` → restore vault entry. |
+| `/api/v1/quarantine/cure` | `{target, target_member?, reason?, rescan?}` or `{rollback_entry_id, overwrite?}` → AEAD backup-first cure or rollback. |
 | `/api/v1/usb/scan` | `{mount_path?}` → scan connected USB devices or a specific mount. |
 | `/api/v1/security/tamper-lock` | `{action: status|enable|disable|verify, passphrase?}` → tamper lock control. |
 | `/api/v1/scan/buffer` | `{content_base64? or content?, filename?, source?, yara_enabled?}` → in-memory buffer scan. |
 
-Request bodies are JSON objects capped at 1 MiB. Responses are JSON with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+Request bodies are JSON objects capped at 1 MiB. Responses are JSON with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. When started with `clamd_port=` (`--clamd-port`), `SentinelLocalService` also hosts a loopback-only `ClamdCompatServer` (`PING`, `VERSION`, `SCAN`, bounded `INSTREAM <= 16 MiB`).
 
 ---
 

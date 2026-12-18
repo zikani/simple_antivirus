@@ -89,6 +89,11 @@ class BaseDetector(ABC):
     detector_id: str = "sentinel.detector.base"
     name: str = "base"
     version: str = "1.0.0"
+    api_version: str = "2.0.0"
+    trust_level: str = "builtin"
+    max_timeout_seconds: Optional[float] = None
+    max_evidence_count: int = 64
+    declared_privileges: tuple[str, ...] = ("read_snapshot_only",)
     capabilities: tuple[str, ...] = ()
 
     def initialize(self) -> None:
@@ -106,6 +111,11 @@ class BaseDetector(ABC):
             "detector_id": getattr(self, "detector_id", self.name),
             "name": self.name,
             "version": self.version,
+            "api_version": getattr(self, "api_version", "2.0.0"),
+            "trust_level": getattr(self, "trust_level", "builtin"),
+            "max_timeout_seconds": getattr(self, "max_timeout_seconds", None),
+            "max_evidence_count": int(getattr(self, "max_evidence_count", 64)),
+            "declared_privileges": tuple(getattr(self, "declared_privileges", ("read_snapshot_only",))),
             "capabilities": tuple(getattr(self, "capabilities", ())),
             "status": "ready",
         }

@@ -99,8 +99,17 @@ jobs:
           cmake --build build_mf --config Release
           ctest --test-dir build_mf --output-on-failure -C Release
 
+      - name: Verify SentinelService binary built on Windows
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "build_svc/Release/SentinelService.exe")) {
+            throw "Expected SentinelService.exe binary not built"
+          }
+          Write-Host "Verified Release SentinelService.exe"
+
   wdk-driver-build:
-    name: Windows Kernel Minifilter WDK Build (.sys)
+    name: Windows Kernel Minifilter WDK Build (.sys + Test-Signed Package)
     # WDK 10.0.26100.6584 ships MSBuild 17 tasks; pair it with VS 2022.
     runs-on: windows-2022
     steps:
@@ -160,18 +169,25 @@ jobs:
             /p:SpectreMitigation=false `
             /p:SignMode=Off
 
-      - name: Validate sentinel_minifilter.sys PE image & INF package template
+      - name: Stage INF, generate catalog & test-sign lab package
         shell: pwsh
         run: |
-          $sysPath = "native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.sys"
+          pwsh -File native/sentinel_minifilter/package/sign_and_stage_test_driver.ps1 -CreateTestCert
+
+      - name: Validate sentinel_minifilter.sys PE image & INF/CAT package
+        shell: pwsh
+        run: |
+          $sysPath = "native/sentinel_minifilter/out/x64/Release/package/sentinel_minifilter.sys"
           if (-not (Test-Path $sysPath)) {
-            throw "Expected driver binary not produced: $sysPath"
+            throw "Expected staged driver binary not produced: $sysPath"
           }
           @'
+          import json
           import struct
           from pathlib import Path
 
-          sys_path = Path("native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.sys")
+          pkg_dir = Path("native/sentinel_minifilter/out/x64/Release/package")
+          sys_path = pkg_dir / "sentinel_minifilter.sys"
           data = sys_path.read_bytes()
           assert len(data) > 4096, f"Driver binary unexpectedly small: {len(data)} bytes"
           assert data[:2] == b"MZ", "Invalid DOS MZ header"
@@ -185,7 +201,7 @@ jobs:
           assert subsystem == 1, f"Expected IMAGE_SUBSYSTEM_NATIVE (1), got {subsystem}"
           print(f"Validated {sys_path} ({len(data)} bytes, AMD64 PE32+, Subsystem=NATIVE)")
 
-          inf_text = Path("native/sentinel_minifilter/package/sentinel_minifilter.inf.in").read_text(encoding="utf-8")
+          inf_text = (pkg_dir / "sentinel_minifilter.inf").read_text(encoding="utf-8")
           for marker in (
               "[Version]",
               "[DefaultInstall.NTamd64]",
@@ -196,7 +212,10 @@ jobs:
               "FSFilter Anti-Virus",
           ):
               assert marker in inf_text, f"Missing INF marker: {marker}"
-          print("Validated sentinel_minifilter.inf.in package structure")
+          manifest = json.loads((pkg_dir / "driver_package_manifest.json").read_text(encoding="utf-8"))
+          assert manifest["whql_attested"] is False
+          assert manifest["default_policy_mode"] == "audit_only"
+          print(f"Validated staged package manifest: {manifest}")
           '@ | python -
           if ($LASTEXITCODE -ne 0) {
             throw "Driver PE/INF validation script failed with exit code $LASTEXITCODE"
@@ -207,9 +226,8 @@ jobs:
         with:
           name: sentinel-minifilter-wdk-x64
           path: |
-            native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.sys
+            native/sentinel_minifilter/out/x64/Release/package/*
             native/sentinel_minifilter/out/x64/Release/sentinel_minifilter.pdb
-            native/sentinel_minifilter/package/sentinel_minifilter.inf.in
           retention-days: 14
 
   test:

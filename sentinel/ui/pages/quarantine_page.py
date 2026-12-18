@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -58,6 +61,12 @@ class QuarantinePage(QWidget):
         row.addWidget(title)
         row.addStretch()
 
+        cure_btn = QPushButton("Cure File...")
+        cure_btn.setProperty("class", "secondaryBtn")
+        cure_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        cure_btn.clicked.connect(self._cure_file_dialog)
+        row.addWidget(cure_btn)
+
         refresh_btn = QPushButton("Refresh")
         refresh_btn.setProperty("class", "secondaryBtn")
         refresh_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -105,9 +114,17 @@ class QuarantinePage(QWidget):
 
     def _build_quarantine_table(self):
         self.table = QTableWidget()
-        self.table.setColumnCount(5)
+        self.table.setColumnCount(7)
         self.table.setHorizontalHeaderLabels(
-            ["Filename", "Original Path", "Threat Type", "Date Quarantined", "Actions"]
+            [
+                "Filename",
+                "Original Path",
+                "SHA-256",
+                "Detection Source",
+                "Integrity & Restore",
+                "Date Quarantined",
+                "Actions",
+            ]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
@@ -121,13 +138,12 @@ class QuarantinePage(QWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 180)
-        self.table.setColumnWidth(4, 150)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(0, 150)
+        self.table.setColumnWidth(6, 150)
         return self.table
-
-    def refresh_data(self):
-        self._refresh_quarantine()
 
     def _refresh_quarantine(self):
         records = self.main_window.quarantine.get_all_records()
@@ -145,11 +161,43 @@ class QuarantinePage(QWidget):
                 row = self.table.rowCount()
                 self.table.insertRow(row)
 
+                inspected: dict[str, object]
+                if hasattr(self.main_window.quarantine, "get_record_inspection"):
+                    inspected = self.main_window.quarantine.get_record_inspection(record.id)
+                else:
+                    inspected = {
+                        "sha256": getattr(record, "sha256", ""),
+                        "detection_source": record.threat_type,
+                        "integrity_status": "Legacy",
+                        "restore_eligible": bool(getattr(record, "sha256", "")),
+                        "eligibility_reason": record.reason or "",
+                    }
+
+                sha_hex = str(inspected.get("sha256") or "")
+                sha_short = f"{sha_hex[:12]}..." if len(sha_hex) >= 12 else (sha_hex or "N/A")
+                sha_item = QTableWidgetItem(sha_short)
+                if sha_hex:
+                    sha_item.setToolTip(sha_hex)
+
+                src_text = str(inspected.get("detection_source") or record.threat_type)
+                src_item = QTableWidgetItem(src_text)
+                if record.reason:
+                    src_item.setToolTip(record.reason)
+
+                eligible = bool(inspected.get("restore_eligible", False))
+                elig_label = "Eligible" if eligible else "Ineligible"
+                integ_item = QTableWidgetItem(f"{inspected.get('integrity_status', '')} · {elig_label}")
+                integ_item.setToolTip(str(inspected.get("eligibility_reason") or ""))
+
                 self.table.setItem(row, 0, QTableWidgetItem(record.filename))
-                self.table.setItem(row, 1, QTableWidgetItem(record.original_path))
-                self.table.setItem(row, 2, QTableWidgetItem(record.threat_type))
+                path_item = QTableWidgetItem(record.original_path)
+                path_item.setToolTip(record.original_path)
+                self.table.setItem(row, 1, path_item)
+                self.table.setItem(row, 2, sha_item)
+                self.table.setItem(row, 3, src_item)
+                self.table.setItem(row, 4, integ_item)
                 self.table.setItem(
-                    row, 3, QTableWidgetItem(record.quarantined_at.strftime("%Y-%m-%d %H:%M"))
+                    row, 5, QTableWidgetItem(record.quarantined_at.strftime("%Y-%m-%d %H:%M"))
                 )
 
                 actions_widget = QWidget()
@@ -178,7 +226,7 @@ class QuarantinePage(QWidget):
                 actions_layout.addWidget(delete_btn)
                 actions_layout.addStretch()
 
-                self.table.setCellWidget(row, 4, actions_widget)
+                self.table.setCellWidget(row, 6, actions_widget)
         finally:
             self.table.setUpdatesEnabled(True)
 
@@ -188,7 +236,7 @@ class QuarantinePage(QWidget):
         empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_label.setStyleSheet(f"color: {TEXT_DIM}; font-size: 14px; padding: 40px;")
         self.table.setCellWidget(0, 0, empty_label)
-        self.table.setSpan(0, 0, 1, 5)
+        self.table.setSpan(0, 0, 1, 7)
 
     def _sync_other_views(self):
         self._refresh_quarantine()
@@ -198,10 +246,45 @@ class QuarantinePage(QWidget):
             status_page._refresh_stats()
 
     def _restore_item(self, record_id: int):
+        info: dict[str, object]
+        if hasattr(self.main_window.quarantine, "get_record_inspection"):
+            info = self.main_window.quarantine.get_record_inspection(record_id)
+        else:
+            rec = self.main_window.db.get_quarantine_by_id(record_id)
+            info = {
+                "filename": rec.filename if rec else str(record_id),
+                "original_path": rec.original_path if rec else "",
+                "sha256": getattr(rec, "sha256", "") if rec else "",
+                "detection_source": rec.threat_type if rec else "unknown",
+                "integrity_status": "Verified",
+                "restore_eligible": True,
+                "eligibility_reason": "Proceed with restore confirmation.",
+            }
+
+        if not info.get("restore_eligible", False):
+            QMessageBox.warning(
+                self,
+                "Restore Blocked — Integrity or Eligibility Check Failed",
+                (
+                    f"File: {info.get('filename')}\n"
+                    f"Original path: {info.get('original_path')}\n"
+                    f"SHA-256: {info.get('sha256') or 'Unavailable'}\n\n"
+                    f"Reason: {info.get('eligibility_reason')}"
+                ),
+            )
+            return
+
         reply = QMessageBox.question(
             self,
-            "Restore File",
-            "Are you sure you want to restore this file? It will be moved back to its original location.",
+            "Confirm Verified Restore",
+            (
+                f"Restore quarantined file to its original location?\n\n"
+                f"File: {info.get('filename')}\n"
+                f"Original path: {info.get('original_path')}\n"
+                f"SHA-256: {info.get('sha256') or 'Unavailable'}\n"
+                f"Detection: {info.get('detection_source')}\n"
+                f"Integrity: {info.get('integrity_status')}"
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -213,23 +296,31 @@ class QuarantinePage(QWidget):
                 if record:
                     self.main_window.logger.log_threat_restored(record.filename)
                 self._sync_other_views()
-                QMessageBox.information(self, "Success", "File restored successfully.")
+                QMessageBox.information(self, "Success", "File restored after integrity verification.")
             else:
                 QMessageBox.warning(
-                    self, "Error", "Failed to restore the file. It may have been moved or deleted."
+                    self,
+                    "Error",
+                    "Failed to restore the file. Destination may already exist or verification failed.",
                 )
 
     def _delete_item(self, record_id: int):
+        record = self.main_window.db.get_quarantine_by_id(record_id)
+        sha_info = f"\nSHA-256: {record.sha256}" if record and record.sha256 else ""
+        path_info = f"\nOriginal path: {record.original_path}" if record else ""
+        name_info = record.filename if record else f"entry #{record_id}"
         reply = QMessageBox.question(
             self,
             "Delete Permanently",
-            "Are you sure you want to delete this file permanently? This action cannot be undone.",
+            (
+                f"Permanently delete quarantined file '{name_info}'? This action cannot be undone."
+                f"{path_info}{sha_info}"
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
 
         if reply == QMessageBox.StandardButton.Yes:
-            record = self.main_window.db.get_quarantine_by_id(record_id)
             success = self.main_window.quarantine.delete_permanently(record_id)
             if success:
                 if record:
@@ -238,6 +329,72 @@ class QuarantinePage(QWidget):
                 QMessageBox.information(self, "Success", "File deleted permanently.")
             else:
                 QMessageBox.warning(self, "Error", "Failed to delete the file.")
+
+    def _cure_file_dialog(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select File for Backup-First Cure",
+            "",
+            "All Files (*)",
+        )
+        if not file_path:
+            return
+        from sentinel.engine.api import SentinelEngine
+
+        engine = SentinelEngine.default()
+        try:
+            preview = engine.preview_cure(Path(file_path))
+            if preview is None:
+                QMessageBox.information(
+                    self,
+                    "No Safe Cure Available",
+                    "Sentinel could not verify a clean-room PE, script, or archive cure transform for this file. "
+                    "Use standard Quarantine if the file is malicious.",
+                )
+                return
+
+            reply = QMessageBox.question(
+                self,
+                "Confirm Backup-First Cure",
+                (
+                    f"Create an encrypted AEAD vault backup before applying clean-room cure?\n\n"
+                    f"Target: {preview.target_path}\n"
+                    f"Plugin: {preview.plugin_id}\n"
+                    f"Action: {preview.description}"
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+            result = engine.cure_file(
+                Path(file_path),
+                reason="QuarantinePage backup-first cure",
+                rescan=True,
+            )
+            self._sync_other_views()
+            if result.success:
+                QMessageBox.information(
+                    self,
+                    "Cure Completed",
+                    (
+                        f"{result.message}\n\n"
+                        f"Pre-cure backup ID: {result.pre_cure_entry_id}\n"
+                        f"Removed: {result.bytes_removed} bytes"
+                    ),
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Cure Rejected — Original Preserved",
+                    (
+                        f"{result.message}\n\n"
+                        f"Pre-cure backup ID: {result.pre_cure_entry_id or 'N/A'}"
+                    ),
+                )
+        finally:
+            engine.shutdown()
 
     def refresh_data(self):
         """Refresh quarantine list and counters when navigating to this page."""

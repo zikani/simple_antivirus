@@ -6,9 +6,15 @@ from sentinel.engine.response.quarantine import (
     QuarantineState,
     RecoverableQuarantineService,
 )
+from sentinel.engine.response.disinfection import (
+    CurePreview,
+    CureResult,
+    DisinfectionEngine,
+)
 from sentinel.engine.response.recovery import RecoveryReport, reconcile_incomplete
 from sentinel.engine.response.remediation import (
     AutomaticDisinfectionRemediation,
+    BackupFirstDisinfectionRemediation,
     PermanentDeleteRemediation,
     QuarantineRemediation,
     RemediationAction,
@@ -24,7 +30,11 @@ from sentinel.engine.response.tamper import ComponentIntegrity, IntegrityReport,
 __all__ = [
     "AuditRecord",
     "AutomaticDisinfectionRemediation",
+    "BackupFirstDisinfectionRemediation",
     "ComponentIntegrity",
+    "CurePreview",
+    "CureResult",
+    "DisinfectionEngine",
     "IntegrityReport",
     "PermanentDeleteRemediation",
     "QuarantineEntry",

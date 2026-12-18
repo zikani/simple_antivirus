@@ -323,6 +323,33 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 )
                 return
 
+            if path == "/api/v1/diagnostics":
+                qs = parse_qs(urlparse(self.path).query)
+                timeline_limit = 25
+                if "timeline_limit" in qs and qs["timeline_limit"]:
+                    raw_lim = qs["timeline_limit"][0].strip()
+                    if not raw_lim.isdigit():
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query 'timeline_limit' must be an integer"})
+                        return
+                    timeline_limit = int(raw_lim)
+                    if timeline_limit < 1 or timeline_limit > 200:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "Query 'timeline_limit' must be between 1 and 200"},
+                        )
+                        return
+                items = service.list_quarantine()
+                self._send_json(
+                    HTTPStatus.OK,
+                    service.engine.get_support_diagnostics(
+                        quarantine_summary={"count": len(items)},
+                        timeline_limit=timeline_limit,
+                        include_windows_diagnostics=False,
+                        redact=True,
+                    ),
+                )
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:
@@ -474,6 +501,76 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     self._send_json(
                         HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Quarantine delete failed"}
                     )
+                return
+
+            if path == "/api/v1/quarantine/cure":
+                body = self._read_json_body()
+                if body is None:
+                    return
+                rollback_entry_id = body.get("rollback_entry_id")
+                if rollback_entry_id is not None:
+                    try:
+                        entry_id = _validate_text_field(
+                            rollback_entry_id, field="rollback_entry_id", max_len=128
+                        )
+                        overwrite = _validate_optional_bool(body, "overwrite", True)
+                    except ValueError as exc:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                        return
+                    if not _is_valid_resource_id(entry_id):
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST, {"error": "Invalid rollback_entry_id format"}
+                        )
+                        return
+                    try:
+                        restored = service.rollback_cure(entry_id, overwrite=overwrite)
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "success": True,
+                                "rolled_back": True,
+                                "entry_id": entry_id,
+                                "restored_path": str(restored),
+                            },
+                        )
+                    except QuarantineError as exc:
+                        self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                    except Exception as exc:
+                        self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                    return
+
+                try:
+                    raw_target = _validate_text_field(
+                        body.get("target"), field="target", max_len=MAX_PATH_CHARS
+                    )
+                    target_member = body.get("target_member")
+                    if target_member is not None:
+                        target_member = _validate_text_field(
+                            target_member, field="target_member", max_len=512
+                        )
+                    reason = body.get("reason", "Backup-first disinfection (REST API)")
+                    reason_str = _validate_text_field(reason, field="reason", max_len=256)
+                    rescan = _validate_optional_bool(body, "rescan", True)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+
+                target_path = Path(raw_target)
+                if target_path.is_symlink() or not target_path.exists() or not target_path.is_file():
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": f"Cure target must be an existing regular non-symlink file: {target_path}"},
+                    )
+                    return
+
+                res = service.cure_file(
+                    target_path,
+                    reason=reason_str,
+                    target_member=target_member,
+                    rescan=rescan,
+                )
+                status_code = HTTPStatus.OK if res.success else HTTPStatus.UNPROCESSABLE_ENTITY
+                self._send_json(status_code, res.to_dict())
                 return
 
             if path == "/api/v1/usb/scan":
@@ -667,6 +764,7 @@ class SentinelLocalService:
         auth_token: Optional[str] = None,
         allow_remote: bool = False,
         max_queued_jobs: int = 8,
+        clamd_port: Optional[int] = None,
     ) -> None:
         if host not in _LOOPBACK_HOSTS and not allow_remote:
             raise ValueError(
@@ -690,6 +788,8 @@ class SentinelLocalService:
                 poll_interval_seconds=2.0,
             ),
         )
+        self._clamd_port = int(clamd_port) if clamd_port is not None else None
+        self._clamd: Optional[Any] = None
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -698,6 +798,12 @@ class SentinelLocalService:
         if self._httpd is not None:
             return int(self._httpd.server_address[1])
         return self._requested_port
+
+    @property
+    def clamd_bound_port(self) -> Optional[int]:
+        if self._clamd is not None:
+            return int(self._clamd.bound_port)
+        return self._clamd_port
 
     def start(self) -> None:
         if self._httpd is not None:
@@ -711,6 +817,15 @@ class SentinelLocalService:
             daemon=True,
         )
         self._thread.start()
+        if self._clamd_port is not None and self._clamd is None:
+            from sentinel.service.clamd_compat import ClamdCompatServer
+
+            self._clamd = ClamdCompatServer(
+                self.engine,
+                host="127.0.0.1",
+                port=self._clamd_port,
+            )
+            self._clamd.start()
         try:
             self.usb_monitor.start()
         except Exception:
@@ -722,6 +837,11 @@ class SentinelLocalService:
                 pass  # Native service/minifilter absent is non-fatal; user-mode bridges remain active.
 
     def stop(self) -> None:
+        if self._clamd is not None:
+            try:
+                self._clamd.stop()
+            finally:
+                self._clamd = None
         if self._httpd is not None:
             try:
                 self._httpd.shutdown()
@@ -762,6 +882,10 @@ class SentinelLocalService:
             "cache": self.engine.get_cache_stats(),
             "queue_depth": self.jobs.queue_depth(),
             "usb": self.usb_monitor.status(),
+            "clamd": {
+                "enabled": self._clamd is not None,
+                "port": self.clamd_bound_port,
+            },
         }
         if getattr(self.engine, "realtime_protection_active", False):
             try:
@@ -801,6 +925,29 @@ class SentinelLocalService:
     def delete_quarantine_entry(self, entry_id: str, *, confirmed: bool = False) -> bool:
         svc = RecoverableQuarantineService(self.vault_dir)
         return svc.delete(entry_id, confirmed=confirmed)
+
+    def cure_file(
+        self,
+        path: Path | str,
+        *,
+        reason: str = "Backup-first disinfection (REST API)",
+        target_member: Optional[str] = None,
+        rescan: bool = True,
+    ) -> Any:
+        return self.engine.cure_file(
+            Path(path),
+            reason=reason,
+            target_member=target_member,
+            vault_dir=self.vault_dir,
+            rescan=rescan,
+        )
+
+    def rollback_cure(self, entry_id: str, *, overwrite: bool = True) -> Path:
+        return self.engine.rollback_cure(
+            entry_id,
+            overwrite=overwrite,
+            vault_dir=self.vault_dir,
+        )
 
     def apply_definition_update(self, body: dict[str, Any]) -> dict[str, Any]:
         pubkey: Optional[Ed25519PublicKey] = None

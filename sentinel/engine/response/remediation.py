@@ -26,6 +26,7 @@ class RemediationActionType(str, Enum):
     RESTORE = "restore"
     DELETE_PERMANENT = "delete_permanent"
     AUTOMATIC_DISINFECTION = "automatic_disinfection"
+    BACKUP_FIRST_DISINFECTION = "backup_first_disinfection"
     REGISTRY_BACKUP = "registry_backup"
 
 
@@ -334,6 +335,127 @@ class AutomaticDisinfectionRemediation(RemediationAction):
         )
 
 
+class BackupFirstDisinfectionRemediation(RemediationAction):
+    """Vault-backed reversible PE/script/archive disinfection strategy."""
+
+    def __init__(
+        self,
+        quarantine_service: RecoverableQuarantineService,
+        audit_log: Optional[ResponseAuditLog] = None,
+    ) -> None:
+        from sentinel.engine.response.disinfection import DisinfectionEngine
+
+        self.service = quarantine_service
+        self.engine = DisinfectionEngine(quarantine_service, audit_log=audit_log)
+
+    def describe(
+        self,
+        target_path: Path,
+        *,
+        verdict: str = "malicious",
+        reason: str = "Backup-first malware cure",
+        authorized: bool = False,
+        target_member: Optional[str] = None,
+    ) -> RemediationPlan:
+        preview = self.engine.preview_cure(Path(target_path), target_member=target_member)
+        supported = bool(preview and preview.curable)
+        return RemediationPlan(
+            action_id=f"cure-{uuid.uuid4().hex[:12]}",
+            action_type=RemediationActionType.BACKUP_FIRST_DISINFECTION,
+            target_path=Path(target_path),
+            verdict=verdict,
+            reason=reason,
+            prerequisites=RemediationPrerequisites(
+                requires_elevation=False,
+                requires_verified_identity=True,
+                requires_user_confirmation=True,
+                requires_backup_snapshot=True,
+                requires_tamper_authorization=False,
+                notes=(
+                    f"plugin={preview.plugin_id};member={target_member or ''}"
+                    if preview is not None
+                    else "No safe clean-room cure transform matched target."
+                ),
+            ),
+            reversible=True,
+            risk=RemediationRisk.MEDIUM,
+            authorization_required=True,
+            authorized=bool(authorized),
+            rollback_strategy="Restore exact unmodified file bytes from pre-cure AEAD vault backup.",
+            supported=supported,
+            unsupported_reason=None if supported else "Target artifact is not eligible for clean-room cure.",
+        )
+
+    def execute(self, plan: RemediationPlan) -> RemediationOutcome:
+        if plan.action_type != RemediationActionType.BACKUP_FIRST_DISINFECTION:
+            return RemediationOutcome(
+                plan=plan,
+                executed=False,
+                success=False,
+                message="Plan action_type mismatch for BackupFirstDisinfectionRemediation",
+            )
+        if plan.authorization_required and not plan.authorized:
+            return RemediationOutcome(
+                plan=plan,
+                executed=False,
+                success=False,
+                message="Disinfection denied: explicit authorization confirmation required.",
+            )
+        if not plan.supported:
+            return RemediationOutcome(
+                plan=plan,
+                executed=False,
+                success=False,
+                message=plan.unsupported_reason or "Disinfection unsupported for target artifact.",
+            )
+        target_member: Optional[str] = None
+        if "member=" in plan.prerequisites.notes:
+            m = plan.prerequisites.notes.split("member=", 1)[1].split(";", 1)[0].strip()
+            target_member = m or None
+        res = self.engine.cure_file(
+            plan.target_path,
+            reason=plan.reason or "Backup-first cure",
+            target_member=target_member,
+        )
+        return RemediationOutcome(
+            plan=plan,
+            executed=res.cured or bool(res.pre_cure_entry_id),
+            success=res.success,
+            entry_id=res.pre_cure_entry_id,
+            message=res.message,
+        )
+
+    def rollback(self, outcome: RemediationOutcome, *, overwrite: bool = True) -> RemediationOutcome:
+        if not outcome.entry_id:
+            return RemediationOutcome(
+                plan=outcome.plan,
+                executed=False,
+                success=False,
+                rolled_back=False,
+                message="Cannot rollback cure without pre_cure_entry_id.",
+            )
+        try:
+            restored = self.engine.rollback_cure(outcome.entry_id, overwrite=overwrite)
+            return RemediationOutcome(
+                plan=outcome.plan,
+                executed=True,
+                success=True,
+                rolled_back=True,
+                entry_id=outcome.entry_id,
+                restored_path=restored,
+                message=f"Restored pre-cure snapshot {outcome.entry_id} -> {restored}",
+            )
+        except (OSError, QuarantineError) as exc:
+            return RemediationOutcome(
+                plan=outcome.plan,
+                executed=False,
+                success=False,
+                rolled_back=False,
+                entry_id=outcome.entry_id,
+                message=f"Cure rollback failed: {exc}",
+            )
+
+
 class RegistryBackupRemediation(RemediationAction):
     """Reversible registry snapshot & rollback handler linked to RegistryPolicyEngine."""
 
@@ -447,6 +569,9 @@ class RemediationCoordinator:
         self.quarantine_action = QuarantineRemediation(quarantine_service)
         self.delete_action = PermanentDeleteRemediation(quarantine_service)
         self.disinfection_action = AutomaticDisinfectionRemediation()
+        self.backup_cure_action = BackupFirstDisinfectionRemediation(
+            quarantine_service, audit_log=audit_log
+        )
         self.registry_backup_action = RegistryBackupRemediation(registry_policy_engine)
         self.audit_log = audit_log
 
@@ -457,6 +582,8 @@ class RemediationCoordinator:
             return self.delete_action
         if action_type == RemediationActionType.AUTOMATIC_DISINFECTION:
             return self.disinfection_action
+        if action_type == RemediationActionType.BACKUP_FIRST_DISINFECTION:
+            return self.backup_cure_action
         if action_type == RemediationActionType.REGISTRY_BACKUP:
             return self.registry_backup_action
         raise ValueError(f"Unsupported remediation action type: {action_type}")

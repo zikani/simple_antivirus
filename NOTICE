@@ -1,0 +1,55 @@
+Sentinel Security Suite — Third-Party & Clean-Room Provenance Notice
+=====================================================================
+
+Copyright (C) 2024-2026 Sentinel Security Suite Contributors
+Primary License: GNU General Public License, Version 3 (GPL-3.0)
+
+1. Clean-Room Open-Source Boundary
+----------------------------------
+Sentinel Security Suite is strictly open-source software licensed under the
+GNU General Public License v3.0 (see `LICENSE`). All kernel interfaces,
+service hosts, backup-first disinfection plugins, local PE ML feature
+extractors, Authenticode verifiers, and loopback service daemons are authored
+clean-room in Sentinel.
+
+Specifically, proprietary or restrictive source-available third-party codebases
+(such as `87owo/PYAS`) are excluded from this repository. No source code,
+binary artifacts, or non-OSI assets from `87owo/PYAS` are included.
+
+2. MIT-Licensed Pattern Attribution (`hanul93/kicomav`)
+-------------------------------------------------------
+Selected architectural concepts and clean-room plugins—specifically the
+plugin-based backup-first archive unpack/repack disinfection workflow,
+PE CheckSum validation helpers, and loopback `clamd`-style command framing—are
+inspired by documented patterns from KicomAV (`https://github.com/hanul93/kicomav`),
+distributed under the MIT License:
+
+    The MIT License (MIT)
+
+    Copyright (c) 1995-2024 Kei Choi (hanul93)
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+3. Windows Driver & OS Integration Boundaries
+---------------------------------------------
+- Kernel driver packaging defaults to CI test-signed development packages
+  (`signing_mode: "test_signed"`) and `audit_only` enforcement until EV/WHQL
+  attestation and live Driver Verifier VM runs complete.
+- Windows Security Center (WSC) diagnostics remain strictly read-only until
+  external Microsoft Virus Initiative (MVI) onboarding is granted.

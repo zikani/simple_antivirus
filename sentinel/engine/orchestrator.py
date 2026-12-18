@@ -752,6 +752,8 @@ class ScanOrchestrator:
                         if self_health.get("loaded_version") is not None
                         else None
                     ),
+                    api_version=str(self_health.get("api_version") or getattr(det, "api_version", "2.0.0")),
+                    trust_level=str(self_health.get("trust_level") or getattr(det, "trust_level", "builtin")),
                 )
             )
         return snapshots
@@ -860,14 +862,21 @@ class ScanOrchestrator:
                 continue
 
             t_det = time.perf_counter()
+            effective_timeout = float(detector_timeout_seconds)
+            det_budget = getattr(detector, "max_timeout_seconds", None)
+            if isinstance(det_budget, (int, float)) and det_budget > 0:
+                effective_timeout = min(effective_timeout, float(det_budget))
             try:
                 hits = self._timeout_executor.run_detector(
                     detector,
                     context,
-                    timeout=detector_timeout_seconds,
+                    timeout=effective_timeout,
                 )
                 elapsed_ms = (time.perf_counter() - t_det) * 1000.0
                 hit_list = list(hits or [])
+                max_ev = getattr(detector, "max_evidence_count", 64)
+                if isinstance(max_ev, int) and max_ev > 0 and len(hit_list) > max_ev:
+                    hit_list = hit_list[:max_ev]
                 evidence.extend(hit_list)
                 with self._detectors_lock:
                     rec.calls += 1
@@ -886,7 +895,7 @@ class ScanOrchestrator:
                 msg = (
                     f"{detector.name}: hung call in flight ({exc})"
                     if isinstance(exc, DetectorHungError)
-                    else f"{detector.name}: timeout after {detector_timeout_seconds:.2f}s"
+                    else f"{detector.name}: timeout after {effective_timeout:.2f}s"
                 )
                 errors.append(msg)
                 with self._detectors_lock:

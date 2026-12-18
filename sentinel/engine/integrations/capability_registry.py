@@ -10,6 +10,7 @@ Strictly independent of PyQt6 and sentinel.ui.
 
 from __future__ import annotations
 
+import json
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -186,7 +187,7 @@ class CapabilityRegistry:
             scanners_total > 0 and scanners_ready == scanners_total and not unified.failed_detectors
         )
 
-        # Native C sources presence on disk (implementation truth != runtime validation)
+        # Native C sources & staged packaging metadata (implementation truth != runtime validation)
         mf_c = root / "native/sentinel_minifilter/src/minifilter.c"
         svc_c = root / "native/sentinel_service/src/win_service_main.c"
         inf_in = root / "native/sentinel_minifilter/package/sentinel_minifilter.inf.in"
@@ -194,6 +195,25 @@ class CapabilityRegistry:
         has_svc_src = svc_c.is_file()
         has_inf = inf_in.is_file()
         has_elam_contract = has_mf_src and has_inf
+
+        driver_pkg_manifest: dict[str, Any] = {}
+        for manifest_candidate in (
+            root / "native/sentinel_minifilter/package/dist/driver_package_manifest.json",
+            root / "native/sentinel_minifilter/package/driver_package_manifest.json",
+        ):
+            if manifest_candidate.is_file() and not manifest_candidate.is_symlink():
+                try:
+                    loaded_manifest = json.loads(manifest_candidate.read_text(encoding="utf-8"))
+                    if isinstance(loaded_manifest, dict):
+                        driver_pkg_manifest = loaded_manifest
+                        break
+                except (OSError, ValueError):
+                    pass
+
+        onnx_health = det_by_id.get("onnx_pe_classifier")
+        onnx_ready = bool(
+            onnx_health is not None and getattr(onnx_health.state, "value", "") == "ready"
+        )
 
         svc_installed = bool(audit.get("service_installed", False))
         svc_healthy = bool(audit.get("service_healthy", False))
@@ -421,7 +441,7 @@ class CapabilityRegistry:
             ),
             CapabilityRecord(
                 capability_id="automatic_disinfection",
-                title="Automatic In-Place File Disinfection",
+                title="Legacy Blind In-Place File Disinfection",
                 layer="engine",
                 implemented=False,
                 supported=False,
@@ -430,8 +450,48 @@ class CapabilityRegistry:
                 healthy=False,
                 validated=False,
                 mode="deferred",
-                last_error="Intentionally deferred to protect binary/document integrity",
+                last_error="Intentionally deferred; use backup_first_disinfection with AEAD vault snapshot instead",
                 validation_evidence="Fail-closed stub verified",
+            ),
+            CapabilityRecord(
+                capability_id="backup_first_disinfection",
+                title="Backup-First PE / Script / Archive Cure Engine",
+                layer="engine",
+                implemented=True,
+                supported=True,
+                registered=True,
+                running=engine is not None,
+                healthy=bool(unified.remediation_ready),
+                validated=True,
+                mode="on_demand",
+                last_error=unified.remediation_error,
+                validation_evidence="Clean-room PE overlay/checksum, script prepender, ZIP member repack + AEAD vault backup & rollback verified",
+            ),
+            CapabilityRecord(
+                capability_id="onnx_pe_classifier",
+                title="Local ONNX & Calibrated PE Static Classifier",
+                layer="engine",
+                implemented=True,
+                supported=True,
+                registered=onnx_health is not None,
+                running=onnx_ready,
+                healthy=onnx_ready or onnx_health is None,
+                validated=True,
+                mode="active" if onnx_ready else "on_demand",
+                validation_evidence="16-feature PE classifier emitting WEAK_CONTEXT evidence; supports SHA-256 verified ONNX session",
+            ),
+            CapabilityRecord(
+                capability_id="authenticode_verification",
+                title="Authenticode WIN_CERTIFICATE & WinVerifyTrust Check",
+                layer="engine",
+                implemented=True,
+                supported=True,
+                registered=True,
+                running=True,
+                healthy=True,
+                validated=is_win,
+                mode="active" if is_win else "implemented_not_validated",
+                validation_evidence="Bounds-checked WIN_CERTIFICATE + PKCS#7 signer extraction active; native WinVerifyTrust runs on Windows",
             ),
         ]
 
@@ -454,6 +514,7 @@ class CapabilityRegistry:
             "correlator": correlator_metrics,
             "registry": registry_stats,
             "timeline": timeline_stats,
+            "driver_packaging": driver_pkg_manifest,
         }
 
         return CapabilityReport(

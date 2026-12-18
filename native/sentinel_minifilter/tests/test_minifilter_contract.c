@@ -270,12 +270,50 @@ static void test_defender_parity_ob_strip_registry_guard_and_cache_epoch(void) {
     );
 }
 
+static void test_tamper_write_and_emergency_audit_revert(void) {
+    SentinelMfRingBuffer ring;
+    SentinelMfVerdictCache cache;
+    const uint16_t prot_path[] = {
+        'C', ':', '\\', 'P', 'r', 'o', 'g', 'r', 'a', 'm', ' ', 'F', 'i', 'l', 'e', 's',
+        '\\', 'S', 'e', 'n', 't', 'i', 'n', 'e', 'l', ' ', 'S', 'e', 'c', 'u', 'r', 'i', 't', 'y', ' ',
+        'S', 'u', 'i', 't', 'e', '\\', 'S', 'e', 'n', 't', 'i', 'n', 'e', 'l', '.', 'e', 'x', 'e'
+    };
+    const uint16_t other_path[] = {
+        'C', ':', '\\', 'U', 's', 'e', 'r', 's', '\\', 'a', '.', 't', 'x', 't'
+    };
+
+    TEST_CHECK(
+        sentinel_mf_is_protected_sentinel_path(
+            prot_path, (uint16_t)(sizeof(prot_path) / sizeof(prot_path[0]))
+        ) == 1
+    );
+    TEST_CHECK(
+        sentinel_mf_is_protected_sentinel_path(
+            other_path, (uint16_t)(sizeof(other_path) / sizeof(other_path[0]))
+        ) == 0
+    );
+
+    sentinel_mf_ring_init(&ring);
+    sentinel_mf_verdict_cache_init(&cache);
+    ring.metrics.active_mode = SENTINEL_MF_MODE_AUDIT_ONLY;
+    TEST_CHECK(sentinel_mf_evaluate_tamper_write(&ring, 1u, 0u) == SENTINEL_MF_ACTION_AUDIT_LOG);
+
+    ring.metrics.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
+    TEST_CHECK(sentinel_mf_evaluate_tamper_write(&ring, 1u, 0u) == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS);
+    TEST_CHECK(sentinel_mf_evaluate_tamper_write(&ring, 1u, 1u) == SENTINEL_MF_ACTION_ALLOW);
+
+    TEST_CHECK(sentinel_mf_emergency_revert_audit(&ring, &cache) == 2u);
+    TEST_CHECK(ring.metrics.active_mode == SENTINEL_MF_MODE_AUDIT_ONLY);
+    TEST_CHECK(sentinel_mf_evaluate_tamper_write(&ring, 1u, 0u) == SENTINEL_MF_ACTION_AUDIT_LOG);
+}
+
 int main(void) {
     test_ring_buffer_bounds_and_overflow_accounting();
     test_deadline_timeout_and_audit_mode_fallback();
     test_connect_context_validation_and_wraparound_stress();
     test_pre_create_verdict_cache_enforcement_and_fail_open();
     test_defender_parity_ob_strip_registry_guard_and_cache_epoch();
+    test_tamper_write_and_emergency_audit_revert();
     printf("All minifilter contract tests passed.\n");
     return 0;
 }

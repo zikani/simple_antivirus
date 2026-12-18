@@ -160,34 +160,64 @@ class SettingsPage(QWidget):
         content_layout.setSpacing(0)
 
         content_layout.addLayout(self._build_topbar())
-        content_layout.addSpacing(24)
+        content_layout.addSpacing(18)
 
-        content_layout.addLayout(self._section_head("General settings"))
-        content_layout.addSpacing(14)
-        content_layout.addWidget(self._build_general_settings())
-        content_layout.addSpacing(30)
+        self.admin_policy_banner = self._build_admin_policy_banner()
+        content_layout.addWidget(self.admin_policy_banner)
+        content_layout.addSpacing(18)
 
-        content_layout.addLayout(self._section_head("Advanced settings"))
-        content_layout.addSpacing(14)
-        content_layout.addWidget(self._build_advanced_settings())
-        content_layout.addSpacing(30)
+        content_layout.addLayout(self._section_head("Protection"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_protection_settings())
+        content_layout.addSpacing(26)
 
-        content_layout.addLayout(self._section_head("Excluded folders"))
-        content_layout.addSpacing(14)
-        content_layout.addWidget(self._build_exclusions())
-        content_layout.addSpacing(30)
+        content_layout.addLayout(self._section_head("Scanning"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_scanning_settings())
+        content_layout.addSpacing(26)
 
-        content_layout.addLayout(self._section_head("Virus definitions"))
-        content_layout.addSpacing(14)
+        content_layout.addLayout(self._section_head("Threat Intelligence"))
+        content_layout.addSpacing(12)
         content_layout.addWidget(self._build_definitions())
-        content_layout.addSpacing(30)
+        content_layout.addSpacing(26)
+
+        content_layout.addLayout(self._section_head("Quarantine"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_quarantine_settings())
+        content_layout.addSpacing(26)
+
+        content_layout.addLayout(self._section_head("Exclusions"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_exclusions())
+        content_layout.addSpacing(26)
+
+        content_layout.addLayout(self._section_head("Notifications"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_notifications_settings())
+        content_layout.addSpacing(26)
+
+        content_layout.addLayout(self._section_head("Privacy"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_privacy_settings())
+        content_layout.addSpacing(26)
+
+        content_layout.addLayout(self._section_head("Advanced"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_advanced_settings())
+        content_layout.addSpacing(26)
+
+        content_layout.addLayout(self._section_head("Diagnostics"))
+        content_layout.addSpacing(12)
+        content_layout.addWidget(self._build_diagnostics_settings())
+        content_layout.addSpacing(26)
 
         content_layout.addLayout(self._section_head("About"))
-        content_layout.addSpacing(14)
+        content_layout.addSpacing(12)
         content_layout.addWidget(self._build_about())
         content_layout.addStretch()
 
         layout.addWidget(scroll)
+        self._refresh_admin_policy_banner()
 
     def _build_topbar(self):
         row = QHBoxLayout()
@@ -208,13 +238,55 @@ class SettingsPage(QWidget):
         row.addStretch()
         return row
 
+    def _is_setting_locked(self, key: str) -> bool:
+        fn = getattr(self.main_window.settings, "is_locked", None)
+        return bool(fn(key)) if callable(fn) else False
+
+    def _build_admin_policy_banner(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 14, 20, 14)
+        lay.setSpacing(4)
+        self.admin_policy_title = QLabel("Administrator Policy Active")
+        self.admin_policy_title.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {BLUE};")
+        self.admin_policy_detail = QLabel("")
+        self.admin_policy_detail.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
+        self.admin_policy_detail.setWordWrap(True)
+        lay.addWidget(self.admin_policy_title)
+        lay.addWidget(self.admin_policy_detail)
+        card.hide()
+        return card
+
+    def _refresh_admin_policy_banner(self):
+        info_fn = getattr(self.main_window.settings, "policy_lock_info", None)
+        if not callable(info_fn):
+            self.admin_policy_banner.hide()
+            return
+        info = info_fn()
+        if not info.get("has_locks"):
+            self.admin_policy_banner.hide()
+            return
+        keys = ", ".join(info.get("locked_keys", []))
+        self.admin_policy_title.setText(
+            f"Administrator Policy Active ({info.get('administrator', 'Policy')})"
+        )
+        self.admin_policy_detail.setText(
+            f"{info.get('locked_count', 0)} setting(s) locked by policy ({keys}) "
+            "and cannot be modified locally."
+        )
+        self.admin_policy_banner.show()
+
     def _add_toggle_row(self, parent_layout: QVBoxLayout, label: str, key: str, description: str):
+        locked = self._is_setting_locked(key)
         row = QHBoxLayout()
         row.setContentsMargins(0, 6, 0, 6)
 
         col = QVBoxLayout()
         col.setSpacing(2)
-        lbl = QLabel(label)
+        display_label = f"{label}  [Locked by administrator policy]" if locked else label
+        lbl = QLabel(display_label)
         lbl.setStyleSheet(f"font-size: 13.5px; font-weight: 700; color: {TEXT};")
         desc = QLabel(description)
         desc.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
@@ -223,6 +295,9 @@ class SettingsPage(QWidget):
         col.addWidget(desc)
 
         toggle = ToggleSwitch(checked=bool(getattr(self.main_window.settings, key)))
+        toggle.setEnabled(not locked)
+        if locked:
+            toggle.setToolTip("Locked by administrator policy")
         toggle.toggled.connect(lambda c, k=key: self._on_setting_toggle(k, c))
         self.toggles[key] = toggle
 
@@ -230,7 +305,46 @@ class SettingsPage(QWidget):
         row.addWidget(toggle)
         parent_layout.addLayout(row)
 
-    def _build_general_settings(self):
+    def _build_protection_settings(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 22, 24, 22)
+        lay.setSpacing(10)
+
+        self._add_toggle_row(
+            lay,
+            "Enable real-time shield on launch",
+            "realtime_on_startup",
+            "Automatically activate File System Shield background monitoring when Sentinel starts.",
+        )
+        lay.addWidget(hline())
+        self._add_toggle_row(
+            lay,
+            "Opt in to controlled kernel enforcement (when healthy)",
+            "kernel_enforcement_optin",
+            "Allow SentinelService & sentinel_minifilter to transition from audit-only mode to controlled "
+            "enforcement when signed driver health checks pass (defaults to safe audit-only telemetry).",
+        )
+        lay.addWidget(hline())
+        self._add_toggle_row(
+            lay,
+            "Enable loopback clamd-compatible TCP socket",
+            "clamd_compat_enabled",
+            "Expose an optional 127.0.0.1-only clamd PING/VERSION/SCAN/INSTREAM daemon for local toolchains.",
+        )
+        lay.addWidget(hline())
+        note = QLabel(
+            "Self-defense tamper lock and kernel capability telemetry run through the "
+            "authoritative engine and Status page."
+        )
+        note.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        return card
+
+    def _build_quarantine_settings(self):
         card = QFrame()
         card.setObjectName("statsCard")
         card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -242,14 +356,32 @@ class SettingsPage(QWidget):
             lay,
             "Auto-quarantine threats",
             "auto_quarantine",
-            "Automatically isolate detected threats inside Sentinel's quarantine vault.",
+            "Automatically isolate high-confidence verified threats inside Sentinel's encrypted quarantine vault.",
         )
         lay.addWidget(hline())
+        ret_days = getattr(self.main_window.settings, "quarantine_retention_days", 30)
+        ret_lbl = QLabel(
+            f"Vault recovery policy: AEAD + HMAC verified storage (review retention guidance: {ret_days} days; "
+            "weak/contextual detections never auto-quarantine)."
+        )
+        ret_lbl.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
+        ret_lbl.setWordWrap(True)
+        lay.addWidget(ret_lbl)
+        return card
+
+    def _build_notifications_settings(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 22, 24, 22)
+        lay.setSpacing(10)
+
         self._add_toggle_row(
             lay,
-            "Enable real-time shield on launch",
-            "realtime_on_startup",
-            "Automatically activate File System Shield background monitoring when Sentinel starts.",
+            "Desktop threat notifications",
+            "notifications",
+            "Display system tray alerts when real-time monitoring detects suspicious files.",
         )
         lay.addWidget(hline())
         self._add_toggle_row(
@@ -265,17 +397,33 @@ class SettingsPage(QWidget):
             "minimize_to_tray",
             "Keep background shields and scheduled scans running when closing the window.",
         )
-        lay.addWidget(hline())
-        self._add_toggle_row(
-            lay,
-            "Desktop threat notifications",
-            "notifications",
-            "Display system tray alerts when real-time monitoring detects suspicious files.",
-        )
-
         return card
 
-    def _build_advanced_settings(self):
+    def _build_privacy_settings(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 22, 24, 22)
+        lay.setSpacing(10)
+
+        self._add_toggle_row(
+            lay,
+            "Verbose local diagnostics logging",
+            "local_diagnostics",
+            "Record detailed scan roots and file queue counts in Sentinel's local SQLite log only.",
+        )
+        lay.addWidget(hline())
+        priv_note = QLabel(
+            "Local-first privacy: scanning, YARA inspection, and quarantine operate locally without uploading "
+            "user files or telemetry."
+        )
+        priv_note.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
+        priv_note.setWordWrap(True)
+        lay.addWidget(priv_note)
+        return card
+
+    def _build_scanning_settings(self):
         card = QFrame()
         card.setObjectName("statsCard")
         card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -301,6 +449,7 @@ class SettingsPage(QWidget):
         self.max_size_spin.setRange(10, 1024)
         self.max_size_spin.setSuffix(" MB")
         self.max_size_spin.setValue(self.main_window.settings.max_file_size_mb)
+        self.max_size_spin.setEnabled(not self._is_setting_locked("max_file_size_mb"))
         self.max_size_spin.valueChanged.connect(self._on_max_size_changed)
 
         size_row.addLayout(size_col, 1)
@@ -334,6 +483,7 @@ class SettingsPage(QWidget):
         self.sensitivity_combo.addItems(["Low", "Medium", "High"])
         current_sens = self.main_window.settings.heuristic_sensitivity.capitalize()
         self.sensitivity_combo.setCurrentText(current_sens)
+        self.sensitivity_combo.setEnabled(not self._is_setting_locked("heuristic_sensitivity"))
         self.sensitivity_combo.currentTextChanged.connect(self._on_sensitivity_changed)
 
         heur_row.addLayout(heur_col, 1)
@@ -357,6 +507,22 @@ class SettingsPage(QWidget):
         )
         lay.addWidget(hline())
 
+        self._add_toggle_row(
+            lay,
+            "Enable local ONNX PE ML classifier",
+            "onnx_ml_enabled",
+            "Score PE structural features locally via verified ONNX model or calibrated linear baseline.",
+        )
+        lay.addWidget(hline())
+
+        self._add_toggle_row(
+            lay,
+            "Verify Windows Authenticode signatures",
+            "authenticode_strict",
+            "Inspect WIN_CERTIFICATE framing and run WinVerifyTrust chain checks on signed Windows executables.",
+        )
+        lay.addWidget(hline())
+
         # Clean-file scan cache + clear cache action
         cache_row = QHBoxLayout()
         cache_col = QVBoxLayout()
@@ -377,6 +543,7 @@ class SettingsPage(QWidget):
         clear_cache_btn.clicked.connect(self._clear_scan_cache)
 
         cache_toggle = ToggleSwitch(checked=self.main_window.settings.scan_cache_enabled)
+        cache_toggle.setEnabled(not self._is_setting_locked("scan_cache_enabled"))
         cache_toggle.toggled.connect(lambda c: self._on_setting_toggle("scan_cache_enabled", c))
         self.toggles["scan_cache_enabled"] = cache_toggle
 
@@ -385,40 +552,15 @@ class SettingsPage(QWidget):
         cache_row.addSpacing(8)
         cache_row.addWidget(cache_toggle)
         lay.addLayout(cache_row)
-        lay.addWidget(hline())
+        return card
 
-        self._add_toggle_row(
-            lay,
-            "Verbose local diagnostics logging",
-            "local_diagnostics",
-            "Record detailed scan roots and file queue counts in Sentinel's local SQLite log.",
-        )
-        lay.addWidget(hline())
-
-        # Excluded file extensions
-        ext_col = QVBoxLayout()
-        ext_col.setSpacing(6)
-        ext_lbl = QLabel("Excluded file extensions")
-        ext_lbl.setStyleSheet(f"font-size: 13.5px; font-weight: 700; color: {TEXT};")
-        ext_desc = QLabel("Comma-separated extensions skipped by scans and real-time shield (e.g. .iso, .vmdk, .log).")
-        ext_desc.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
-        ext_desc.setWordWrap(True)
-        ext_col.addWidget(ext_lbl)
-        ext_col.addWidget(ext_desc)
-
-        ext_input_row = QHBoxLayout()
-        self.extensions_edit = QLineEdit()
-        self.extensions_edit.setPlaceholderText(".iso, .vmdk, .img")
-        self.extensions_edit.setText(", ".join(self.main_window.settings.excluded_extensions))
-        save_ext_btn = QPushButton("Save Extensions")
-        save_ext_btn.setProperty("class", "secondaryBtn")
-        save_ext_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        save_ext_btn.clicked.connect(self._save_excluded_extensions)
-        ext_input_row.addWidget(self.extensions_edit, 1)
-        ext_input_row.addWidget(save_ext_btn)
-        ext_col.addLayout(ext_input_row)
-        lay.addLayout(ext_col)
-        lay.addWidget(hline())
+    def _build_advanced_settings(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 22, 24, 22)
+        lay.setSpacing(12)
 
         # Configuration management row
         cfg_row = QHBoxLayout()
@@ -451,6 +593,39 @@ class SettingsPage(QWidget):
         self.adv_status_lbl.hide()
         lay.addWidget(self.adv_status_lbl)
 
+        return card
+
+    def _build_diagnostics_settings(self):
+        card = QFrame()
+        card.setObjectName("statsCard")
+        card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 22, 24, 22)
+        lay.setSpacing(10)
+
+        desc = QLabel(
+            "Export a redacted JSON support diagnostics bundle summarizing protection capabilities, "
+            "detector health, definition freshness, and incident timeline with secrets, tokens, and personal "
+            "user directories scrubbed by default."
+        )
+        desc.setStyleSheet(f"font-size: 12px; color: {TEXT_DIM};")
+        desc.setWordWrap(True)
+        lay.addWidget(desc)
+
+        row = QHBoxLayout()
+        export_diag_btn = QPushButton("Export Redacted Support Bundle...")
+        export_diag_btn.setProperty("class", "secondaryBtn")
+        export_diag_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        export_diag_btn.clicked.connect(self._export_support_bundle)
+        row.addWidget(export_diag_btn)
+        row.addStretch()
+        lay.addLayout(row)
+
+        self.diag_status_lbl = QLabel("")
+        self.diag_status_lbl.setStyleSheet(f"color: {MINT}; font-size: 11.5px;")
+        self.diag_status_lbl.setWordWrap(True)
+        self.diag_status_lbl.hide()
+        lay.addWidget(self.diag_status_lbl)
         return card
 
     def _build_exclusions(self):
@@ -486,6 +661,31 @@ class SettingsPage(QWidget):
         self.exclusions_list.setObjectName("excludeList")
         self.exclusions_list.setAlternatingRowColors(True)
         lay.addWidget(self.exclusions_list)
+
+        lay.addWidget(hline())
+
+        ext_col = QVBoxLayout()
+        ext_col.setSpacing(6)
+        ext_lbl = QLabel("Excluded file extensions")
+        ext_lbl.setStyleSheet(f"font-size: 13.5px; font-weight: 700; color: {TEXT};")
+        ext_desc = QLabel("Comma-separated extensions skipped by scans and real-time shield (e.g. .iso, .vmdk, .log).")
+        ext_desc.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
+        ext_desc.setWordWrap(True)
+        ext_col.addWidget(ext_lbl)
+        ext_col.addWidget(ext_desc)
+
+        ext_input_row = QHBoxLayout()
+        self.extensions_edit = QLineEdit()
+        self.extensions_edit.setPlaceholderText(".iso, .vmdk, .img")
+        self.extensions_edit.setText(", ".join(self.main_window.settings.excluded_extensions))
+        save_ext_btn = QPushButton("Save Extensions")
+        save_ext_btn.setProperty("class", "secondaryBtn")
+        save_ext_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        save_ext_btn.clicked.connect(self._save_excluded_extensions)
+        ext_input_row.addWidget(self.extensions_edit, 1)
+        ext_input_row.addWidget(save_ext_btn)
+        ext_col.addLayout(ext_input_row)
+        lay.addLayout(ext_col)
 
         self._refresh_exclusions()
 
@@ -633,21 +833,26 @@ class SettingsPage(QWidget):
         return card
 
     def refresh_data(self):
+        self._refresh_admin_policy_banner()
         self._refresh_exclusions()
         self._refresh_definitions_label()
         for key, toggle in self.toggles.items():
+            locked = self._is_setting_locked(key)
             toggle.blockSignals(True)
             toggle.setChecked(bool(getattr(self.main_window.settings, key)))
+            toggle.setEnabled(not locked)
             toggle.blockSignals(False)
 
         self.max_size_spin.blockSignals(True)
         self.max_size_spin.setValue(self.main_window.settings.max_file_size_mb)
+        self.max_size_spin.setEnabled(not self._is_setting_locked("max_file_size_mb"))
         self.max_size_spin.blockSignals(False)
 
         self.sensitivity_combo.blockSignals(True)
         self.sensitivity_combo.setCurrentText(
             self.main_window.settings.heuristic_sensitivity.capitalize()
         )
+        self.sensitivity_combo.setEnabled(not self._is_setting_locked("heuristic_sensitivity"))
         self.sensitivity_combo.blockSignals(False)
 
         self.extensions_edit.setText(", ".join(self.main_window.settings.excluded_extensions))
@@ -746,6 +951,50 @@ class SettingsPage(QWidget):
             f"Saved excluded extensions ({len(self.main_window.settings.excluded_extensions)} active)."
         )
         self.adv_status_lbl.show()
+
+    def _export_support_bundle(self):
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Redacted Support Diagnostics Bundle",
+            "sentinel_diagnostics.json",
+            "JSON Files (*.json)",
+        )
+        if not file_path:
+            return
+        try:
+            engine = SentinelEngine.default(definitions_db_path=self._core_definition_store().db_path)
+            try:
+                settings_snap = {
+                    "auto_quarantine": self.main_window.settings.auto_quarantine,
+                    "realtime_on_startup": self.main_window.settings.realtime_on_startup,
+                    "heuristic_sensitivity": self.main_window.settings.heuristic_sensitivity,
+                    "yara_enabled": self.main_window.settings.yara_enabled,
+                    "behavioral_enabled": self.main_window.settings.behavioral_enabled,
+                    "scan_cache_enabled": self.main_window.settings.scan_cache_enabled,
+                    "max_file_size_mb": self.main_window.settings.max_file_size_mb,
+                    "excluded_folder_count": len(self.main_window.settings.excluded_folders),
+                    "excluded_extensions": self.main_window.settings.excluded_extensions,
+                }
+                q_count = self.main_window.quarantine.get_count() if hasattr(self.main_window, "quarantine") else 0
+                meta = engine.export_support_diagnostics(
+                    Path(file_path),
+                    settings_snapshot=settings_snap,
+                    quarantine_summary={"count": int(q_count)},
+                    redact=True,
+                )
+            finally:
+                engine.shutdown()
+            self.diag_status_lbl.setText(
+                f"Exported redacted diagnostics bundle ({meta['bytes_written']} bytes)."
+            )
+            self.diag_status_lbl.show()
+            QMessageBox.information(
+                self,
+                "Diagnostics Exported",
+                f"Redacted support diagnostics written to:\n{meta['output_path']}",
+            )
+        except OSError as exc:
+            QMessageBox.warning(self, "Diagnostics Export Failed", str(exc))
 
     def _export_config(self):
         file_path, _ = QFileDialog.getSaveFileName(

@@ -201,6 +201,27 @@ class ScanCache:
                         )
                     );
                     CREATE INDEX IF NOT EXISTS idx_scan_cache_time ON scan_cache (cached_at);
+                    CREATE TABLE IF NOT EXISTS archive_member_cache (
+                        archive_sha256 TEXT NOT NULL,
+                        member_path TEXT NOT NULL,
+                        member_size INTEGER NOT NULL,
+                        member_sha256 TEXT NOT NULL,
+                        engine_version TEXT NOT NULL,
+                        definition_version TEXT NOT NULL,
+                        definition_digest TEXT NOT NULL DEFAULT '',
+                        yara_digest TEXT NOT NULL DEFAULT '',
+                        policy_sig TEXT NOT NULL,
+                        verdict TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        evidence_json TEXT NOT NULL,
+                        cached_at TEXT NOT NULL,
+                        row_hmac TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (
+                            archive_sha256, member_path, member_size, member_sha256,
+                            engine_version, definition_version, policy_sig
+                        )
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_archive_member_time ON archive_member_cache (cached_at);
                     """
                 )
                 cols = {
@@ -560,6 +581,198 @@ class ScanCache:
         if flush_now:
             self.flush()
 
+    def _compute_member_hmac(
+        self,
+        *,
+        archive_sha256: str,
+        member_path: str,
+        member_size: int,
+        member_sha256: str,
+        engine_version: str,
+        definition_version: str,
+        definition_digest: str,
+        yara_digest: str,
+        policy_sig: str,
+        verdict: str,
+        reason: str,
+        evidence_json: str,
+        cached_at: str,
+    ) -> str:
+        payload = "|".join(
+            [
+                "member-v1",
+                archive_sha256.lower(),
+                member_path,
+                str(normalize_sqlite_int64(member_size)),
+                member_sha256.lower(),
+                engine_version,
+                definition_version,
+                definition_digest,
+                yara_digest,
+                policy_sig,
+                verdict,
+                reason,
+                evidence_json,
+                cached_at,
+            ]
+        )
+        return hmac.new(self._hmac_key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def lookup_archive_member(
+        self,
+        *,
+        archive_sha256: str,
+        member_path: str,
+        member_size: int,
+        member_sha256: str,
+        engine_version: str,
+        definition_version: str,
+        policy_sig: str,
+        definition_digest: str = "",
+        yara_digest: str = "",
+    ) -> Optional[dict[str, object]]:
+        if not archive_sha256 or not member_sha256 or len(member_sha256) != 64:
+            self._misses += 1
+            return None
+        norm_size = normalize_sqlite_int64(member_size)
+        params = (
+            archive_sha256.lower(),
+            member_path,
+            norm_size,
+            member_sha256.lower(),
+            engine_version,
+            definition_version,
+            definition_digest,
+            yara_digest,
+            policy_sig,
+        )
+        query = """
+            SELECT verdict, reason, evidence_json, cached_at, row_hmac
+            FROM archive_member_cache
+            WHERE archive_sha256 = ? AND member_path = ? AND member_size = ?
+              AND member_sha256 = ? AND engine_version = ? AND definition_version = ?
+              AND definition_digest = ? AND yara_digest = ? AND policy_sig = ?
+        """
+        row = None
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                row = conn.execute(query, params).fetchone()
+        except sqlite3.DatabaseError as exc:
+            self._recover_corrupt_db(exc)
+            self._misses += 1
+            return None
+        if not row:
+            self._misses += 1
+            return None
+        expected = self._compute_member_hmac(
+            archive_sha256=archive_sha256.lower(),
+            member_path=member_path,
+            member_size=norm_size,
+            member_sha256=member_sha256.lower(),
+            engine_version=engine_version,
+            definition_version=definition_version,
+            definition_digest=definition_digest,
+            yara_digest=yara_digest,
+            policy_sig=policy_sig,
+            verdict=row["verdict"],
+            reason=row["reason"],
+            evidence_json=row["evidence_json"],
+            cached_at=row["cached_at"],
+        )
+        if not row["row_hmac"] or not hmac.compare_digest(str(row["row_hmac"]), expected):
+            self._misses += 1
+            return None
+        try:
+            cached_dt = datetime.fromisoformat(row["cached_at"])
+            if cached_dt.tzinfo is None:
+                cached_dt = cached_dt.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - cached_dt).total_seconds() > self.ttl_seconds:
+                self._misses += 1
+                return None
+        except Exception:
+            self._misses += 1
+            return None
+        self._hits += 1
+        return {
+            "verdict": row["verdict"],
+            "reason": row["reason"],
+            "evidence": json.loads(row["evidence_json"]),
+            "cached": True,
+        }
+
+    def store_archive_member(
+        self,
+        *,
+        archive_sha256: str,
+        member_path: str,
+        member_size: int,
+        member_sha256: str,
+        engine_version: str,
+        definition_version: str,
+        policy_sig: str,
+        verdict: str,
+        reason: str = "",
+        evidence: Optional[list[dict[str, object]]] = None,
+        definition_digest: str = "",
+        yara_digest: str = "",
+    ) -> None:
+        if (
+            not archive_sha256
+            or not member_sha256
+            or len(member_sha256) != 64
+            or verdict not in CACHEABLE_OUTCOMES
+        ):
+            return
+        norm_size = normalize_sqlite_int64(member_size)
+        ev_json = json.dumps(list(evidence or []))
+        now = datetime.now(timezone.utc).isoformat()
+        row_hmac = self._compute_member_hmac(
+            archive_sha256=archive_sha256.lower(),
+            member_path=member_path,
+            member_size=norm_size,
+            member_sha256=member_sha256.lower(),
+            engine_version=engine_version,
+            definition_version=definition_version,
+            definition_digest=definition_digest,
+            yara_digest=yara_digest,
+            policy_sig=policy_sig,
+            verdict=verdict,
+            reason=reason,
+            evidence_json=ev_json,
+            cached_at=now,
+        )
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO archive_member_cache (
+                        archive_sha256, member_path, member_size, member_sha256,
+                        engine_version, definition_version, definition_digest, yara_digest,
+                        policy_sig, verdict, reason, evidence_json, cached_at, row_hmac
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        archive_sha256.lower(),
+                        member_path,
+                        norm_size,
+                        member_sha256.lower(),
+                        engine_version,
+                        definition_version,
+                        definition_digest,
+                        yara_digest,
+                        policy_sig,
+                        verdict,
+                        reason,
+                        ev_json,
+                        now,
+                        row_hmac,
+                    ),
+                )
+                conn.commit()
+                self._stores += 1
+        except sqlite3.DatabaseError as exc:
+            self._recover_corrupt_db(exc)
+
     def clear(self) -> int:
         with self._lock:
             pending_count = len(self._pending_writes)
@@ -567,8 +780,14 @@ class ScanCache:
             try:
                 with closing(self._connect()) as conn:
                     row = conn.execute("SELECT COUNT(*) FROM scan_cache").fetchone()
-                    count = (int(row[0]) if row else 0) + pending_count
+                    row_m = conn.execute("SELECT COUNT(*) FROM archive_member_cache").fetchone()
+                    count = (
+                        (int(row[0]) if row else 0)
+                        + (int(row_m[0]) if row_m else 0)
+                        + pending_count
+                    )
                     conn.execute("DELETE FROM scan_cache")
+                    conn.execute("DELETE FROM archive_member_cache")
                     conn.commit()
                     return count
             except sqlite3.DatabaseError as exc:
@@ -584,11 +803,21 @@ class ScanCache:
             self._recover_corrupt_db(exc)
             return 0
 
+    def member_count(self) -> int:
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                row = conn.execute("SELECT COUNT(*) FROM archive_member_cache").fetchone()
+                return int(row[0]) if row else 0
+        except sqlite3.DatabaseError as exc:
+            self._recover_corrupt_db(exc)
+            return 0
+
     def stats(self) -> dict[str, int]:
-        """Return cache operational statistics including corruption recoveries."""
+        """Return dual-cache operational statistics including corruption recoveries."""
         with self._lock:
             return {
                 "entries": self.count(),
+                "archive_member_entries": self.member_count(),
                 "hits": self._hits,
                 "misses": self._misses,
                 "stores": self._stores,

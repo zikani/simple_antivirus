@@ -355,13 +355,12 @@ static NTSTATUS SentinelRegistryCallback(
     PVOID keyObject = NULL;
     PCUNICODE_STRING keyName = NULL;
     NTSTATUS status;
+    uint32_t callerPid = (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
+    uint32_t protectedPid = 0u;
+    uint32_t activeMode = SENTINEL_MF_MODE_TELEMETRY_ONLY;
+    int releaseKeyId = 0;
     UNREFERENCED_PARAMETER(CallbackContext);
 
-    /*
-     * Each registry notification has its own information structure. Reading
-     * every operation as REG_SET_VALUE_KEY_INFORMATION can fetch the Object
-     * member from the wrong offset and corrupt the callback's decision.
-     */
     if (Argument2 == NULL || ExGetPreviousMode() == KernelMode) {
         return STATUS_SUCCESS;
     }
@@ -369,6 +368,9 @@ static NTSTATUS SentinelRegistryCallback(
     switch (notifyClass) {
     case RegNtPreSetValueKey:
         keyObject = ((PREG_SET_VALUE_KEY_INFORMATION)Argument2)->Object;
+        break;
+    case RegNtPreDeleteValueKey:
+        keyObject = ((PREG_DELETE_VALUE_KEY_INFORMATION)Argument2)->Object;
         break;
     case RegNtPreDeleteKey:
         keyObject = ((PREG_DELETE_KEY_INFORMATION)Argument2)->Object;
@@ -379,23 +381,28 @@ static NTSTATUS SentinelRegistryCallback(
     case RegNtPreSetKeySecurity:
         keyObject = ((PREG_SET_KEY_SECURITY_INFORMATION)Argument2)->Object;
         break;
+    case RegNtPreCreateKeyEx:
+        keyName = ((PREG_CREATE_KEY_INFORMATION_V1)Argument2)->CompleteName;
+        break;
     default:
         return STATUS_SUCCESS;
     }
 
-    if (keyObject == NULL) {
-        return STATUS_SUCCESS;
-    }
-
-    status = CmCallbackGetKeyObjectIDEx(
-        &g_SentinelGlobals.CmCookie,
-        keyObject,
-        NULL,
-        &keyName,
-        0
-    );
-    if (!NT_SUCCESS(status) || keyName == NULL) {
-        return STATUS_SUCCESS;
+    if (keyName == NULL) {
+        if (keyObject == NULL) {
+            return STATUS_SUCCESS;
+        }
+        status = CmCallbackGetKeyObjectIDEx(
+            &g_SentinelGlobals.CmCookie,
+            keyObject,
+            NULL,
+            &keyName,
+            0
+        );
+        if (!NT_SUCCESS(status) || keyName == NULL) {
+            return STATUS_SUCCESS;
+        }
+        releaseKeyId = 1;
     }
 
     {
@@ -403,12 +410,36 @@ static NTSTATUS SentinelRegistryCallback(
             (const uint16_t*)keyName->Buffer,
             (uint16_t)(keyName->Length / sizeof(WCHAR))
         );
-        CmCallbackReleaseKeyObjectIDEx(keyName);
+        if (isProtected) {
+            PEPROCESS curProc = PsGetCurrentProcess();
+            uint64_t createTime = (curProc != NULL) ? (uint64_t)PsGetProcessCreateTimeQuadPart(curProc) : 0u;
+            SentinelEnqueueUnicodePathEvent(
+                keyName,
+                SENTINEL_MF_OP_REGISTRY_PROTECT,
+                (ULONG)SENTINEL_MF_FLAG_PROCESS_PROTECT,
+                callerPid,
+                createTime,
+                0u
+            );
+        }
+        if (releaseKeyId) {
+            CmCallbackReleaseKeyObjectIDEx(keyName);
+        }
         if (isProtected) {
             ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
-            g_SentinelGlobals.DefenderStats.cm_registry_blocks += 1u;
+            activeMode = g_SentinelGlobals.Ring.metrics.active_mode;
+            protectedPid = g_SentinelGlobals.DefenderStats.protected_service_pid;
             ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
-            return STATUS_ACCESS_DENIED;
+
+            if (callerPid <= 4u || (protectedPid != 0u && callerPid == protectedPid)) {
+                return STATUS_SUCCESS;
+            }
+            if (activeMode == SENTINEL_MF_MODE_CONTROLLED_ENFORCE) {
+                ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+                g_SentinelGlobals.DefenderStats.cm_registry_blocks += 1u;
+                ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+                return STATUS_ACCESS_DENIED;
+            }
         }
     }
     return STATUS_SUCCESS;
@@ -678,6 +709,92 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
     return FLT_POSTOP_FINISHED_PROCESSING;
 }
 
+static FLT_PREOP_CALLBACK_STATUS SentinelEvaluateProtectedFilePreOp(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_ BOOLEAN AllowPostCallback
+) {
+    PFLT_FILE_NAME_INFORMATION nameInfo = NULL;
+    NTSTATUS status;
+    PEPROCESS requestor = NULL;
+    uint32_t callerPid = 0u;
+    uint32_t protectedPid = 0u;
+    int isProtected = 0;
+    SentinelMfVerdictAction action = SENTINEL_MF_ACTION_ALLOW;
+
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0 ||
+        Data->RequestorMode == KernelMode ||
+        KeGetCurrentIrql() > APC_LEVEL ||
+        FltObjects == NULL ||
+        FltObjects->FileObject == NULL ||
+        FsRtlIsPagingFile(FltObjects->FileObject)) {
+        return AllowPostCallback ? FLT_PREOP_SUCCESS_WITH_CALLBACK : FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
+
+    status = FltGetFileNameInformation(
+        Data,
+        FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_DEFAULT,
+        &nameInfo
+    );
+    if (!NT_SUCCESS(status) || nameInfo == NULL) {
+        return AllowPostCallback ? FLT_PREOP_SUCCESS_WITH_CALLBACK : FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
+
+    isProtected = sentinel_mf_is_protected_sentinel_path(
+        (const uint16_t*)nameInfo->Name.Buffer,
+        (uint16_t)(nameInfo->Name.Length / sizeof(WCHAR))
+    );
+    FltReleaseFileNameInformation(nameInfo);
+    if (!isProtected) {
+        return AllowPostCallback ? FLT_PREOP_SUCCESS_WITH_CALLBACK : FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
+
+    requestor = FltGetRequestorProcess(Data);
+    callerPid = (requestor != NULL)
+        ? (uint32_t)(ULONG_PTR)PsGetProcessId(requestor)
+        : (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
+
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    protectedPid = g_SentinelGlobals.DefenderStats.protected_service_pid;
+    {
+        uint32_t isSelf = (callerPid <= 4u || (protectedPid != 0u && callerPid == protectedPid)) ? 1u : 0u;
+        action = sentinel_mf_evaluate_tamper_write(&g_SentinelGlobals.Ring, 1u, isSelf);
+    }
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+
+    if (action == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
+        Data->IoStatus.Status = STATUS_ACCESS_DENIED;
+        Data->IoStatus.Information = 0;
+        return FLT_PREOP_COMPLETE;
+    }
+    return AllowPostCallback ? FLT_PREOP_SUCCESS_WITH_CALLBACK : FLT_PREOP_SUCCESS_NO_CALLBACK;
+}
+
+FLT_PREOP_CALLBACK_STATUS SentinelPreWrite(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
+) {
+    *CompletionContext = NULL;
+    return SentinelEvaluateProtectedFilePreOp(Data, FltObjects, FALSE);
+}
+
+FLT_PREOP_CALLBACK_STATUS SentinelPreSetInformation(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
+) {
+    FILE_INFORMATION_CLASS infoClass = Data->Iopb->Parameters.SetFileInformation.FileInformationClass;
+    *CompletionContext = NULL;
+    if (infoClass == FileRenameInformation ||
+        infoClass == FileRenameInformationEx ||
+        infoClass == FileDispositionInformation ||
+        infoClass == FileDispositionInformationEx) {
+        return SentinelEvaluateProtectedFilePreOp(Data, FltObjects, TRUE);
+    }
+    return FLT_PREOP_SUCCESS_WITH_CALLBACK;
+}
+
 FLT_POSTOP_CALLBACK_STATUS SentinelPostSetInformation(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
@@ -801,6 +918,10 @@ VOID SentinelPortDisconnect(_In_opt_ PVOID ConnectionCookie) {
     g_SentinelGlobals.ClientPort = NULL;
     ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
 
+    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+    g_SentinelGlobals.DefenderStats.protected_service_pid = 0u;
+    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+
     waitSlice.QuadPart = -10000LL; /* 1ms */
     while (InterlockedCompareExchange(&g_SentinelGlobals.ActiveSends, 0, 0) > 0) {
         KeDelayExecutionThread(KernelMode, FALSE, &waitSlice);
@@ -821,8 +942,6 @@ NTSTATUS SentinelPortMessageNotify(
 ) {
     int applied = 0;
     UNREFERENCED_PARAMETER(PortCookie);
-    UNREFERENCED_PARAMETER(OutputBuffer);
-    UNREFERENCED_PARAMETER(OutputBufferLength);
 
     if (ReturnOutputBufferLength != NULL) {
         *ReturnOutputBufferLength = 0;
@@ -851,6 +970,63 @@ NTSTATUS SentinelPortMessageNotify(
         applied = sentinel_mf_verdict_cache_upsert(&g_SentinelGlobals.VerdictCache, &upd);
         ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
         return applied ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    }
+
+    if (InputBufferLength == sizeof(SentinelMfProtectedPidUpdate)) {
+        SentinelMfProtectedPidUpdate pidUpd;
+        RtlCopyMemory(&pidUpd, InputBuffer, sizeof(pidUpd));
+        if (pidUpd.magic == SENTINEL_MF_PROTECTED_PID_MAGIC &&
+            pidUpd.protocol_version == SENTINEL_MF_PROTO_VERSION) {
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            g_SentinelGlobals.DefenderStats.protected_service_pid = pidUpd.protected_service_pid;
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+            return STATUS_SUCCESS;
+        }
+    }
+
+    if (InputBufferLength == sizeof(SentinelMfStatusQuery)) {
+        SentinelMfStatusQuery qry;
+        RtlCopyMemory(&qry, InputBuffer, sizeof(qry));
+        if (qry.magic == SENTINEL_MF_EMERGENCY_AUDIT_MAGIC &&
+            qry.protocol_version == SENTINEL_MF_PROTO_VERSION) {
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            sentinel_mf_emergency_revert_audit(&g_SentinelGlobals.Ring, &g_SentinelGlobals.VerdictCache);
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+            return STATUS_SUCCESS;
+        }
+        if (qry.magic == SENTINEL_MF_STATUS_QUERY_MAGIC &&
+            qry.protocol_version == SENTINEL_MF_PROTO_VERSION) {
+            SentinelMfStatusSnapshot snap;
+            if (OutputBuffer == NULL || OutputBufferLength < sizeof(snap)) {
+                return STATUS_BUFFER_TOO_SMALL;
+            }
+            RtlZeroMemory(&snap, sizeof(snap));
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            snap.protocol_version = SENTINEL_MF_PROTO_VERSION;
+            snap.active_policy_version = g_SentinelGlobals.VerdictCache.active_policy_version;
+            snap.active_mode = g_SentinelGlobals.Ring.metrics.active_mode;
+            snap.decision_deadline_ms = g_SentinelGlobals.Ring.metrics.decision_deadline_ms;
+            snap.cb_process = g_SentinelGlobals.ProcessNotifyRegistered ? 1u : 0u;
+            snap.cb_image = g_SentinelGlobals.ImageNotifyRegistered ? 1u : 0u;
+            snap.cb_ob = (g_SentinelGlobals.ObRegistrationHandle != NULL) ? 1u : 0u;
+            snap.cb_cm = g_SentinelGlobals.CmRegistered ? 1u : 0u;
+            snap.ring_count = g_SentinelGlobals.Ring.count;
+            snap.protected_service_pid = g_SentinelGlobals.DefenderStats.protected_service_pid;
+            snap.enqueued = g_SentinelGlobals.Ring.metrics.enqueued;
+            snap.overflow_drops = g_SentinelGlobals.Ring.metrics.overflow_drops;
+            snap.port_send_failures = g_SentinelGlobals.Ring.metrics.port_send_failures;
+            snap.timeout_fallbacks = g_SentinelGlobals.Ring.metrics.timeout_fallbacks;
+            snap.pre_create_checks = g_SentinelGlobals.VerdictCache.pre_create_checks;
+            snap.pre_create_denies = g_SentinelGlobals.VerdictCache.pre_create_denies;
+            snap.cm_registry_blocks = g_SentinelGlobals.DefenderStats.cm_registry_blocks;
+            snap.ob_stripped_attempts = g_SentinelGlobals.DefenderStats.ob_stripped_attempts;
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+            RtlCopyMemory(OutputBuffer, &snap, sizeof(snap));
+            if (ReturnOutputBufferLength != NULL) {
+                *ReturnOutputBufferLength = sizeof(snap);
+            }
+            return STATUS_SUCCESS;
+        }
     }
 
     return STATUS_INVALID_PARAMETER;
@@ -910,7 +1086,8 @@ NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
 
 static const FLT_OPERATION_REGISTRATION g_Callbacks[] = {
     { IRP_MJ_CREATE, 0, SentinelPreCreate, SentinelPostCreate },
-    { IRP_MJ_SET_INFORMATION, 0, NULL, SentinelPostSetInformation },
+    { IRP_MJ_WRITE, 0, SentinelPreWrite, NULL },
+    { IRP_MJ_SET_INFORMATION, 0, SentinelPreSetInformation, SentinelPostSetInformation },
     { IRP_MJ_CLEANUP, 0, NULL, SentinelPostCleanup },
     { IRP_MJ_OPERATION_END }
 };

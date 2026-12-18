@@ -284,6 +284,114 @@ class QuarantineManager:
             return False, "Legacy record lacks trusted SHA-256; requires explicit unverified recovery."
         return True, "Legacy record carries trusted SHA-256."
 
+    def get_record_inspection(self, record_id: int) -> dict[str, str | bool]:
+        """Return enriched integrity, detection source, hash, and restore-eligibility metadata."""
+        if self.db is None:
+            return {
+                "filename": "",
+                "original_path": "",
+                "sha256": "",
+                "detection_source": "unknown",
+                "integrity_status": "Quarantine database unavailable",
+                "restore_eligible": False,
+                "eligibility_reason": "Quarantine database unavailable.",
+            }
+        record = self.db.get_quarantine_by_id(record_id)
+        if not record:
+            return {
+                "filename": "",
+                "original_path": "",
+                "sha256": "",
+                "detection_source": "unknown",
+                "integrity_status": "Record not found",
+                "restore_eligible": False,
+                "eligibility_reason": f"Quarantine record not found: {record_id}",
+            }
+
+        entry = self._find_entry_for_record(record)
+        eligible, reason = self.is_restore_eligible(record_id)
+        sha_hex = (entry.sha256 if entry and entry.sha256 else record.sha256 or "").strip().lower()
+        source_label = record.threat_type or "Detected Threat"
+        if entry is not None and entry.evidence:
+            ev0 = entry.evidence[0]
+            eng = str(ev0.get("engine") or ev0.get("source") or "").strip()
+            ident = str(ev0.get("identifier") or "").strip()
+            if eng and ident:
+                source_label = f"{record.threat_type} ({eng}: {ident})"
+            elif eng:
+                source_label = f"{record.threat_type} ({eng})"
+
+        if entry is not None:
+            integrity = "Verified (AEAD + HMAC + SHA-256)" if eligible else f"Ineligible ({entry.state.value})"
+        elif len(sha_hex) == 64:
+            integrity = "Legacy SHA-256 verified" if eligible else "Legacy mismatch"
+        else:
+            integrity = "Unverified legacy"
+
+        return {
+            "filename": record.filename,
+            "original_path": record.original_path,
+            "sha256": sha_hex,
+            "detection_source": source_label,
+            "integrity_status": integrity,
+            "restore_eligible": bool(eligible),
+            "eligibility_reason": str(reason),
+        }
+
+    def get_record_inspection(self, record_id: int) -> dict[str, str | bool]:
+        """Return enriched integrity, detection source, hash, and restore-eligibility metadata."""
+        if self.db is None:
+            return {
+                "filename": "",
+                "original_path": "",
+                "sha256": "",
+                "detection_source": "unknown",
+                "integrity_status": "Quarantine database unavailable",
+                "restore_eligible": False,
+                "eligibility_reason": "Quarantine database unavailable.",
+            }
+        record = self.db.get_quarantine_by_id(record_id)
+        if not record:
+            return {
+                "filename": "",
+                "original_path": "",
+                "sha256": "",
+                "detection_source": "unknown",
+                "integrity_status": "Record not found",
+                "restore_eligible": False,
+                "eligibility_reason": f"Quarantine record not found: {record_id}",
+            }
+
+        entry = self._find_entry_for_record(record)
+        eligible, reason = self.is_restore_eligible(record_id)
+        sha_hex = (entry.sha256 if entry and entry.sha256 else record.sha256 or "").strip().lower()
+        source_label = record.threat_type or "Detected Threat"
+        if entry is not None and entry.evidence:
+            ev0 = entry.evidence[0]
+            eng = str(ev0.get("engine") or ev0.get("source") or "").strip()
+            ident = str(ev0.get("identifier") or "").strip()
+            if eng and ident:
+                source_label = f"{record.threat_type} ({eng}: {ident})"
+            elif eng:
+                source_label = f"{record.threat_type} ({eng})"
+
+        if entry is not None:
+            integrity = "Verified (AEAD + HMAC + SHA-256)" if eligible else f"Ineligible ({entry.state.value})"
+        elif len(sha_hex) == 64:
+            integrity = "Legacy SHA-256 verified" if eligible else "Legacy mismatch"
+        else:
+            integrity = "Unverified legacy"
+
+        return {
+            "filename": record.filename,
+            "original_path": record.original_path,
+            "sha256": sha_hex,
+            "detection_source": source_label,
+            "integrity_status": integrity,
+            "restore_eligible": bool(eligible),
+            "eligibility_reason": str(reason),
+        }
+
     def get_all_records(self) -> list[QuarantineRecord]:
         if not self.db:
             return []
