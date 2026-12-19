@@ -499,7 +499,7 @@ class ProcessGraph:
         }
         temp_origin = any(
             marker in image_lower
-            for marker in ("\\temp\\", "\\appdata\\local\\temp\\", "\\users\\public\\", "/tmp/")
+            for marker in ("\\temp\\", "\\appdata\\local\\temp\\", "\\users\\public\\", "/tmp/"):  # nosec B108 - path indicators only
         )
         parent_script = any(
             anc.image_path.replace("/", "\\").lower().rsplit("\\", 1)[-1]
