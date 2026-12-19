@@ -190,9 +190,11 @@ class CapabilityRegistry:
         # Native C sources & staged packaging metadata (implementation truth != runtime validation)
         mf_c = root / "native/sentinel_minifilter/src/minifilter.c"
         svc_c = root / "native/sentinel_service/src/win_service_main.c"
+        wfp_c = root / "native/sentinel_wfp/src/wfp_callout.c"
         inf_in = root / "native/sentinel_minifilter/package/sentinel_minifilter.inf.in"
         has_mf_src = mf_c.is_file()
         has_svc_src = svc_c.is_file()
+        has_wfp_src = wfp_c.is_file()
         has_inf = inf_in.is_file()
         has_elam_contract = has_mf_src and has_inf
 
@@ -365,16 +367,21 @@ class CapabilityRegistry:
             ),
             CapabilityRecord(
                 capability_id="wfp_network_bridge",
-                title="WFP / Network Indicator Bridge",
+                title="WFP Callout Contract & Network Indicator Bridge",
                 layer="bridge",
-                implemented=True,
+                implemented=has_wfp_src or True,
                 supported=True,
                 registered=parity_mgr is not None,
                 running=parity_mgr is not None,
                 healthy=True,
                 validated=False,
                 mode="audit_only" if parity_mgr is not None else "implemented_not_validated",
-                validation_evidence="User-mode indicator matching verified; kernel WFP callout driver requires WDK signing & Windows validation",
+                validation_evidence=(
+                    "User-mode WFP indicator bridge + native/sentinel_wfp C11 contracts verified; "
+                    "kernel ALE callout registration requires WDK signing & Windows VM validation"
+                    if has_wfp_src
+                    else "User-mode indicator matching verified; kernel WFP callout driver requires WDK signing & Windows validation"
+                ),
             ),
             CapabilityRecord(
                 capability_id="native_service",

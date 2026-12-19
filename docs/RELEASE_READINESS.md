@@ -32,10 +32,10 @@ These items have user-mode/C contract bridges implemented in the codebase, **but
 
 | Capability | Current Status | External Blocker / Required Evidence |
 |---|---|---|
-| **Kernel Minifilter (`native/`) Test-Signed CI Packaging & Enforcement** | **Implemented not validated** | Repeatable WDK CI INF stamping + `Inf2Cat` + lab self-signed `.sys`/`.cat` script (`sign_and_stage_test_driver.ps1`) and Driver Verifier acceptance script (`lab_vm_verify.ps1`), plus tamper write/delete/rename protections compiled & tested in `gcc`; HLK/WHQL attestation and 72-hour Windows VM stress runs remain pending on Windows runners. |
+| **Kernel Minifilter (`native/`) Test-Signed CI Packaging & Enforcement** | **Implemented not validated** | Repeatable WDK CI INF stamping + `Inf2Cat` + lab self-signed `.sys`/`.cat` script (`sign_and_stage_test_driver.ps1`) and Driver Verifier acceptance script (`lab_vm_verify.ps1`), plus tamper write/delete/rename protections compiled & tested in `gcc` (optional `SentinelService.exe`/`driver_lab` + `LICENSE`/`NOTICE` installer staging wired); HLK/WHQL attestation and 72-hour Windows VM stress runs remain pending on Windows runners. |
 | **Windows Security Center (WSC/WESP) Registration** | **Blocked** (external program) | Microsoft Virus Initiative (MVI) enrollment, NDA WSC/WESP API access, Artifact Signing/WESP baseline, and independent AV lab certification. Sentinel currently remains read-only side-by-side (`Not registered`). |
-| **ELAM Boot Driver, PPL Service Launch, COM AMSI, WFP Callout Registration** | **Implemented not validated** | Live Windows 10/11 clean-install, upgrade, uninstall, and Windows protection handover VM test matrices with signed binaries. |
-| **Clean Install / Upgrade / Rollback / Uninstall Matrix** | **In progress** | Automated CI/packaging tests verify Inno Setup script + Nuitka layout; interactive Windows VM upgrade/downgrade and uninstaller recovery tests remain required pre-release. |
+| **ELAM Boot Driver, PPL Service Launch, COM AMSI, WFP Callout Registration** | **Implemented not validated** | `native/sentinel_wfp` C11 ALE connect callout contracts (`SENTINEL_WFP_MODE_AUDIT` default) and `ProcessGraph`/`WFPNetworkMonitorBridge` live correlator routing compiled & tested; live Windows 10/11 clean-install, upgrade, uninstall, WDK `.sys` signing, and protection handover VM test matrices remain required pre-release. |
+| **Clean Install / Upgrade / Rollback / Uninstall Matrix** | **In progress** | Automated CI/packaging tests verify Inno Setup script + Nuitka layout + `LICENSE`/`NOTICE`/optional native staging; interactive Windows VM upgrade/downgrade and uninstaller recovery tests remain required pre-release. |
 
 ---
 

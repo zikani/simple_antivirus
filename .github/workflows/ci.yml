@@ -90,7 +90,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build & test native service and minifilter contracts (CMake)
+      - name: Build & test native service, minifilter, and WFP contracts (CMake)
         run: |
           cmake -S native/sentinel_service -B build_svc
           cmake --build build_svc --config Release
@@ -98,6 +98,9 @@ jobs:
           cmake -S native/sentinel_minifilter -B build_mf
           cmake --build build_mf --config Release
           ctest --test-dir build_mf --output-on-failure -C Release
+          cmake -S native/sentinel_wfp -B build_wfp
+          cmake --build build_wfp --config Release
+          ctest --test-dir build_wfp --output-on-failure -C Release
 
       - name: Verify SentinelService binary built on Windows
         if: matrix.os == 'windows-latest'

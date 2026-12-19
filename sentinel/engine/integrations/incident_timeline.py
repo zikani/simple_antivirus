@@ -354,6 +354,7 @@ class UnifiedResponseCoordinator:
         reason_code = str(getattr(reg_decision, "reason_code", "") or "registry_audit")
         pol_ver = str(getattr(reg_decision, "policy_version", "2.0.0"))
 
+        snap_id = str(getattr(reg_decision, "snapshot_id", "") or "") or None
         self.timeline.append(
             event_id=ev_id,
             event_type="registry_op",
@@ -367,11 +368,13 @@ class UnifiedResponseCoordinator:
             reason_code=reason_code,
             explanation=reason,
             policy_version=pol_ver,
+            remediation_id=snap_id,
             metadata={
                 "rule_id": getattr(reg_decision, "rule_id", ""),
                 "audit_would_block": getattr(reg_decision, "audit_would_block", False),
                 "conflict_explanation": getattr(reg_decision, "conflict_explanation", ""),
                 "mitre_technique": getattr(reg_decision, "mitre_technique", ""),
+                "snapshot_id": snap_id,
             },
         )
         return StagedResponseDecision(
@@ -389,7 +392,8 @@ class UnifiedResponseCoordinator:
             strong_evidence_present=False,
             target=target,
             process_generation=process_generation,
-            rollback_available=bool(getattr(reg_decision, "reversible_backup", False)),
+            remediation_entry_id=snap_id,
+            rollback_available=bool(snap_id or getattr(reg_decision, "reversible_backup", False)),
             deduplicated=deduplicated,
         )
 
@@ -454,6 +458,134 @@ class UnifiedResponseCoordinator:
             target=f"pid:{pid}",
             process_generation=process_generation,
             rollback_available=False,
+        )
+
+    def handle_network_event(
+        self,
+        wfp_decision: Any,
+        *,
+        event_id: str = "",
+        process_generation: Optional[tuple[int, int]] = None,
+        process_image: str = "unknown",
+        enforce: bool = False,
+    ) -> StagedResponseDecision:
+        remote_addr = str(getattr(wfp_decision, "remote_addr", "") or "unknown")
+        remote_port = int(getattr(wfp_decision, "remote_port", 0) or 0)
+        remote_host = str(getattr(wfp_decision, "remote_host", "") or "")
+        allowed = bool(getattr(wfp_decision, "allowed", True))
+        reason = str(getattr(wfp_decision, "reason", "") or "Connection permitted")
+        flagged = (not allowed) or (reason != "Connection permitted")
+        target = f"{remote_host or remote_addr}:{remote_port}"
+        ev_id = event_id or f"net-{uuid.uuid4().hex[:12]}"
+        dedupe_key = f"net:{remote_addr}:{remote_port}:{allowed}"
+        deduplicated = self._is_rate_limited(dedupe_key)
+
+        if not flagged:
+            stage = ResponseStage.OBSERVE
+            verdict = "clean"
+            sev = "info"
+            reason_code = "wfp_connection_permitted"
+        elif not allowed and enforce:
+            stage = ResponseStage.BLOCK
+            verdict = "suspicious"
+            sev = "high"
+            reason_code = "wfp_indicator_blocked"
+        else:
+            stage = ResponseStage.ALERT
+            verdict = "suspicious"
+            sev = "high"
+            reason_code = "wfp_indicator_audit_alert"
+
+        self.timeline.append(
+            event_id=ev_id,
+            event_type="network_connect",
+            severity=sev,
+            verdict=verdict,
+            stage=stage.value,
+            target=target,
+            process_pid=process_generation[0] if process_generation else getattr(wfp_decision, "process_id", None),
+            process_create_time_100ns=process_generation[1] if process_generation else None,
+            process_image=process_image,
+            reason_code=reason_code,
+            explanation=reason,
+            policy_version="2.0.0",
+            metadata={
+                "remote_addr": remote_addr,
+                "remote_port": remote_port,
+                "remote_host": remote_host,
+                "outbound": bool(getattr(wfp_decision, "outbound", True)),
+                "deduplicated": deduplicated,
+            },
+        )
+        return StagedResponseDecision(
+            decision_id=f"resp-{uuid.uuid4().hex[:12]}",
+            event_id=ev_id,
+            stage=stage,
+            verdict=verdict,
+            policy_version="2.0.0",
+            reason_code=reason_code,
+            reason=reason,
+            confidence="medium" if flagged else "none",
+            action_executed=bool(stage == ResponseStage.BLOCK and enforce),
+            enforce_mode=bool(enforce),
+            identity_revalidated=bool(process_generation is not None),
+            strong_evidence_present=False,
+            target=target,
+            process_generation=process_generation,
+            rollback_available=False,
+            deduplicated=deduplicated,
+        )
+
+    def handle_behavior_chain(
+        self,
+        chain: dict[str, Any],
+        *,
+        event_id: str = "",
+        process_generation: Optional[tuple[int, int]] = None,
+        process_image: str = "unknown",
+    ) -> StagedResponseDecision:
+        chain_id = str(chain.get("chain_id") or "BEHAVIOR_CHAIN")
+        severity = str(chain.get("severity") or "high")
+        summary = str(chain.get("summary") or "Correlated multi-stage process activity")
+        ev_id = event_id or f"beh-{uuid.uuid4().hex[:12]}"
+        pid_part = f"{process_generation[0]}:{process_generation[1]}" if process_generation else "0:0"
+        dedupe_key = f"chain:{chain_id}:{pid_part}"
+        deduplicated = self._is_rate_limited(dedupe_key)
+        stage = ResponseStage.RECOMMEND if severity in ("high", "critical") else ResponseStage.ALERT
+
+        if not deduplicated:
+            self.timeline.append(
+                event_id=ev_id,
+                event_type="behavior_chain",
+                severity=severity,
+                verdict="suspicious",
+                stage=stage.value,
+                target=process_image or f"pid:{pid_part}",
+                process_pid=process_generation[0] if process_generation else None,
+                process_create_time_100ns=process_generation[1] if process_generation else None,
+                process_image=process_image,
+                reason_code=chain_id.lower(),
+                explanation=summary,
+                policy_version="2.0.0",
+                metadata=dict(chain),
+            )
+        return StagedResponseDecision(
+            decision_id=f"resp-{uuid.uuid4().hex[:12]}",
+            event_id=ev_id,
+            stage=stage,
+            verdict="suspicious",
+            policy_version="2.0.0",
+            reason_code=chain_id.lower(),
+            reason=summary,
+            confidence="medium",
+            action_executed=False,
+            enforce_mode=self.enforce_mode,
+            identity_revalidated=bool(process_generation is not None),
+            strong_evidence_present=False,
+            target=process_image or f"pid:{pid_part}",
+            process_generation=process_generation,
+            rollback_available=False,
+            deduplicated=deduplicated,
         )
 
 

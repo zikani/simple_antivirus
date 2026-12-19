@@ -216,6 +216,7 @@ class RegistryEvaluationDecision:
     reversible_backup: bool = True
     policy_version: str = REGISTRY_POLICY_VERSION
     normalized_event_id: str = ""
+    snapshot_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -500,6 +501,30 @@ class RegistryPolicyEngine:
         with self._lock:
             return list(self._snapshots)
 
+    def mark_snapshot_restored(self, snapshot_id: str) -> Optional[RegistryRollbackSnapshot]:
+        with self._lock:
+            updated_snap: Optional[RegistryRollbackSnapshot] = None
+            rebuilt: deque[RegistryRollbackSnapshot] = deque(maxlen=self._snapshots.maxlen)
+            for item in self._snapshots:
+                if item.snapshot_id == snapshot_id:
+                    updated_snap = RegistryRollbackSnapshot(
+                        snapshot_id=item.snapshot_id,
+                        hive=item.hive,
+                        key_path=item.key_path,
+                        value_name=item.value_name,
+                        operation=item.operation,
+                        prior_value_data=item.prior_value_data,
+                        new_value_data=item.new_value_data,
+                        captured_at_utc=item.captured_at_utc,
+                        rule_id=item.rule_id,
+                        restored=True,
+                    )
+                    rebuilt.append(updated_snap)
+                else:
+                    rebuilt.append(item)
+            self._snapshots = rebuilt
+            return updated_snap
+
     def evaluate(
         self,
         *,
@@ -629,12 +654,13 @@ class RegistryPolicyEngine:
                     self._would_block_hits += 1
             self._audit_hits += 1
 
+            captured_snapshot_id = ""
             if selected.reversible_backup and op in (
                 RegistryOperation.SET_VALUE,
                 RegistryOperation.DELETE_VALUE,
                 RegistryOperation.CREATE_KEY,
             ):
-                self.capture_rollback_snapshot(
+                snap = self.capture_rollback_snapshot(
                     hive=resolved_hive.value,
                     key_path=key_path,
                     value_name=value_name,
@@ -643,6 +669,7 @@ class RegistryPolicyEngine:
                     new_value_data=value_data,
                     rule_id=selected.rule_id,
                 )
+                captured_snapshot_id = snap.snapshot_id
 
             return RegistryEvaluationDecision(
                 matched=True,
@@ -670,6 +697,7 @@ class RegistryPolicyEngine:
                 reversible_backup=selected.reversible_backup,
                 policy_version=self.policy_version,
                 normalized_event_id=normalized_event_id,
+                snapshot_id=captured_snapshot_id,
             )
 
     def stats(self) -> dict[str, Any]:

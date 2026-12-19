@@ -97,12 +97,14 @@ Name: "contextmenu"; Description: "Add 'Scan with Sentinel' to Windows Explorer 
 
 [Files]
 ; Desktop executable and Nuitka standalone runtime dependencies
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "{#MyCliExeName},{#MyServiceExeName},docs\*"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "{#MyCliExeName},{#MyServiceExeName},SentinelService.exe,driver_lab\*,docs\*"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Optional CLI & Service binaries
 Source: "{#SourceDir}\{#MyCliExeName}"; DestDir: "{app}"; Components: cli; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyServiceExeName}"; DestDir: "{app}"; Components: service; Flags: ignoreversion
-; Documentation
+Source: "{#SourceDir}\SentinelService.exe"; DestDir: "{app}"; Components: service; Flags: ignoreversion skipifsourcedoesntexist
+; Documentation and lab driver verification helpers
 Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Components: docs; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\driver_lab\*"; DestDir: "{app}\driver_lab"; Components: docs; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: startmenu

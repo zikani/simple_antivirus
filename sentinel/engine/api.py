@@ -322,6 +322,59 @@ class SentinelEngine:
         """Run benign and malicious registry test workloads in audit mode."""
         return RegistryEventSimulator(self.registry_policy_engine).simulate_batch()
 
+    def get_registry_rollback_snapshots(self) -> list[dict[str, Any]]:
+        """List captured reversible registry rollback snapshots."""
+        return [s.to_dict() for s in self.registry_policy_engine.list_rollback_snapshots()]
+
+    def rollback_registry_snapshot(self, snapshot_id: str) -> dict[str, Any]:
+        """Mark a captured registry rollback snapshot as restored and record an audit entry."""
+        snap = self.registry_policy_engine.mark_snapshot_restored(snapshot_id)
+        if snap is None:
+            return {"restored": False, "snapshot_id": snapshot_id, "reason": "Snapshot not found"}
+        self.incident_timeline.append(
+            event_id=f"regrab-{snap.snapshot_id}",
+            event_type="registry_rollback",
+            severity="info",
+            verdict="clean",
+            stage="observe",
+            target=snap.key_path,
+            process_image="sentinel_engine",
+            reason_code="registry_snapshot_restored",
+            explanation=(
+                f"Restored registry snapshot {snap.snapshot_id} "
+                f"(value={snap.value_name or '(default)'}, prior={snap.prior_value_data!r})"
+            ),
+            policy_version=self.registry_policy_engine.policy_version,
+            remediation_id=snap.snapshot_id,
+            metadata=snap.to_dict(),
+        )
+        return {"restored": True, "snapshot": snap.to_dict()}
+
+    def get_process_graph_snapshot(self, *, include_exited: bool = True) -> dict[str, Any]:
+        """Return live/exited process generations and evaluated multi-stage behavioral chains."""
+        mgr = self._parity_manager
+        if mgr is None:
+            return {
+                "initialized": False,
+                "active_count": 0,
+                "exited_count": 0,
+                "active": [],
+                "exited": [],
+                "behavioral_chains": [],
+            }
+        graph = mgr.correlator.process_graph
+        active = [node.to_dict() for node in graph.active_snapshot()]
+        exited = [node.to_dict() for node in graph.exited_snapshot()] if include_exited else []
+        chains = graph.evaluate_all_chains()
+        return {
+            "initialized": True,
+            "active_count": len(active),
+            "exited_count": len(exited),
+            "active": active,
+            "exited": exited,
+            "behavioral_chains": chains,
+        }
+
     def clear_cache(self) -> int:
         """Clear the underlying shared scan cache."""
         return self.cache.clear()
@@ -680,7 +733,29 @@ class SentinelEngine:
             if audit_db_path is not None
             else q_svc.audit
         )
-        return RemediationCoordinator(q_svc, audit_log=audit)
+        return RemediationCoordinator(
+            q_svc,
+            audit_log=audit,
+            registry_policy_engine=self.registry_policy_engine,
+        )
+
+    def bind_remediation_coordinator(
+        self,
+        *,
+        vault_dir: Optional[Path] = None,
+        audit_db_path: Optional[Path] = None,
+        auto_quarantine_malicious: bool = False,
+        enforce_mode: bool = False,
+    ) -> Any:
+        """Bind a live RemediationCoordinator onto this engine's UnifiedResponseCoordinator."""
+        coordinator = self.create_remediation_coordinator(
+            vault_dir=vault_dir,
+            audit_db_path=audit_db_path,
+        )
+        self.response_coordinator.remediation = coordinator
+        self.response_coordinator.auto_quarantine_malicious = bool(auto_quarantine_malicious)
+        self.response_coordinator.enforce_mode = bool(enforce_mode)
+        return coordinator
 
     def create_usb_monitor(
         self,

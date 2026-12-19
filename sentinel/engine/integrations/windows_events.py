@@ -88,6 +88,7 @@ class CorrelatorMetrics:
     replay_rejections: int = 0
     reconciliations_triggered: int = 0
     cache_epochs_bumped: int = 0
+    behavior_chains_detected: int = 0
     outcomes_by_status: dict[str, int] = field(default_factory=dict)
 
     def record_outcome(self, outcome: FileOutcome) -> None:
@@ -399,6 +400,7 @@ class WindowsEventCorrelator:
         queue_maxsize: int = 256,
         coalesce_window_seconds: float = 0.75,
         scan_timeout_seconds: Optional[float] = None,
+        wfp_bridge: Optional[WFPNetworkMonitorBridge] = None,
     ) -> None:
         self.bridge = bridge
         self.engine = engine
@@ -419,6 +421,7 @@ class WindowsEventCorrelator:
             )
         )
         self.timeline = self.response_coordinator.timeline
+        self.wfp = wfp_bridge or WFPNetworkMonitorBridge(getattr(engine, "definition_store", None))
         self.coalesce_window_seconds = max(0.0, float(coalesce_window_seconds))
         self.scan_timeout_seconds = scan_timeout_seconds
 
@@ -432,6 +435,28 @@ class WindowsEventCorrelator:
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sentinel-win-evt")
         self._worker_stop = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
+
+    def _emit_behavior_chains(
+        self,
+        proc_gen: Optional[tuple[int, int]],
+        proc_img: str,
+    ) -> int:
+        if proc_gen is None:
+            return 0
+        chains = self.process_graph.evaluate_behavioral_chains(proc_gen[0], proc_gen[1])
+        emitted = 0
+        for chain in chains:
+            decision = self.response_coordinator.handle_behavior_chain(
+                chain,
+                process_generation=proc_gen,
+                process_image=proc_img,
+            )
+            if not decision.deduplicated:
+                emitted += 1
+        if emitted:
+            with self._lock:
+                self._metrics.behavior_chains_detected += emitted
+        return emitted
 
     def close(self) -> None:
         self.stop_background_worker()
@@ -499,6 +524,7 @@ class WindowsEventCorrelator:
                     transport_stats.get("reconciliations_triggered", self._metrics.reconciliations_triggered) or 0
                 ),
                 cache_epochs_bumped=self._metrics.cache_epochs_bumped,
+                behavior_chains_detected=self._metrics.behavior_chains_detected,
                 outcomes_by_status=dict(self._metrics.outcomes_by_status),
             )
 
@@ -697,6 +723,7 @@ class WindowsEventCorrelator:
                 process_generation=proc_gen,
                 process_image=proc_img,
             )
+            self._emit_behavior_chains(proc_gen, proc_img)
             if reg_decision.effective_action == RegistryRuleAction.BLOCK:
                 pol_action = EventAction.DENY
                 outcome = FileOutcome.SUSPICIOUS
@@ -732,14 +759,72 @@ class WindowsEventCorrelator:
                 status_code=StatusCode.OK,
             )
 
-        if identity is None:
-            if normalized.event_type == NormalizedEventType.NETWORK_CONNECT and proc_gen is not None:
+        if normalized.event_type == NormalizedEventType.NETWORK_CONNECT:
+            remote_addr = normalized.target.remote_addr or ""
+            remote_host = normalized.target.remote_host or ""
+            remote_port = int(normalized.target.remote_port or 0)
+            outbound = True if normalized.target.outbound is None else bool(normalized.target.outbound)
+            endpoint_label = f"{remote_host or remote_addr or normalized.target.path_or_key}:{remote_port}"
+            if proc_gen is not None:
                 self.process_graph.attach_network_event(
                     process_id=proc_gen[0],
                     create_time_100ns=proc_gen[1],
-                    endpoint=normalized.target.path_or_key,
+                    endpoint=endpoint_label,
                     timestamp_utc_ns=msg.timestamp_utc_ns,
                 )
+            enforce_net = mode == PolicyMode.CONTROLLED_ENFORCE
+            wfp_dec = self.wfp.evaluate_connection(
+                process_id=(proc_gen[0] if proc_gen is not None else int(normalized.process.process_id or 0)),
+                remote_addr=remote_addr,
+                remote_port=remote_port,
+                remote_host=remote_host,
+                outbound=outbound,
+                enforce=enforce_net,
+            )
+            net_resp = self.response_coordinator.handle_network_event(
+                wfp_dec,
+                event_id=normalized.event_id,
+                process_generation=proc_gen,
+                process_image=proc_img,
+                enforce=enforce_net,
+            )
+            flagged = net_resp.verdict != "clean"
+            if not wfp_dec.allowed:
+                pol_action = EventAction.DENY
+                outcome = FileOutcome.SUSPICIOUS
+                verdict = Verdict.SUSPICIOUS
+            elif flagged:
+                pol_action = EventAction.AUDIT_LOG
+                outcome = FileOutcome.SUSPICIOUS
+                verdict = Verdict.SUSPICIOUS
+            else:
+                pol_action = EventAction.ALLOW
+                outcome = FileOutcome.CLEAN
+                verdict = Verdict.CLEAN
+            self._emit_behavior_chains(proc_gen, proc_img)
+            with self._lock:
+                self._metrics.processed_events += 1
+                if flagged and wfp_dec.allowed and mode == PolicyMode.AUDIT_ONLY:
+                    self._metrics.audit_would_block += 1
+                if pol_action == EventAction.DENY:
+                    self._metrics.enforced_denies += 1
+                self._metrics.record_outcome(outcome)
+            return EventProcessingRecord(
+                request_id=msg.request_id,
+                correlation_id=msg.correlation_id,
+                path=endpoint_label,
+                outcome=outcome,
+                verdict=verdict,
+                policy_action=pol_action,
+                policy_mode=mode,
+                timed_out=False,
+                toctou_revalidated=False,
+                identity_changed=False,
+                reason=wfp_dec.reason,
+                status_code=StatusCode.OK,
+            )
+
+        if identity is None:
             with self._lock:
                 self._metrics.processed_events += 1
                 self._metrics.record_outcome(FileOutcome.SKIPPED)
@@ -917,6 +1002,7 @@ class WindowsEventCorrelator:
             process_image=proc_img,
             identity_revalidated=True,
         )
+        self._emit_behavior_chains(proc_gen, proc_img)
 
         with self._lock:
             self._metrics.processed_events += 1
@@ -1046,7 +1132,9 @@ class WindowsDefenderParityManager:
             self.bridge, self.engine, coalesce_window_seconds=0.0
         )
         self.amsi = AMSIScanBridge(self.engine)
-        self.wfp = WFPNetworkMonitorBridge(self.engine.definition_store)
+        self.wfp = getattr(self.correlator, "wfp", None) or WFPNetworkMonitorBridge(
+            self.engine.definition_store
+        )
         self.ob_guard = ProcessObProtectionGuard()
 
     def inspect_amsi_buffer(
@@ -1112,6 +1200,7 @@ class WindowsDefenderParityManager:
                 "replay_rejections": metrics.replay_rejections,
                 "reconciliations_triggered": metrics.reconciliations_triggered,
                 "tracked_process_instances": len(self.correlator.process_tracker.snapshot()),
+                "behavior_chains_detected": metrics.behavior_chains_detected,
                 "enforced_denies": metrics.enforced_denies,
             },
         }

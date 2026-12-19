@@ -159,6 +159,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print planned Nuitka and ISCC commands without executing them.",
     )
+    parser.add_argument(
+        "--native-service-bin",
+        default=None,
+        help="Optional prebuilt native SentinelService.exe path to stage.",
+    )
+    parser.add_argument(
+        "--driver-package-dir",
+        default=None,
+        help="Optional prebuilt WDK driver package folder to stage under driver_lab/package.",
+    )
     return parser.parse_args(argv)
 
 
@@ -181,6 +191,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             subprocess.run(asset_cmd, cwd=REPO_ROOT, env=env, check=True, shell=False)  # nosec B603
 
     if not args.skip_nuitka:
+        native_service_bin = Path(args.native_service_bin) if args.native_service_bin else None
+        driver_package_dir = Path(args.driver_package_dir) if args.driver_package_dir else None
         run_build(
             targets=resolve_targets(args.targets),
             platform_name=platform_name,
@@ -191,6 +203,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             jobs=args.jobs,
             compiler=args.compiler,
             skip_assets_check=args.dry_run,
+            native_service_bin=native_service_bin,
+            driver_package_dir=driver_package_dir,
             repo_root=REPO_ROOT,
         )
 

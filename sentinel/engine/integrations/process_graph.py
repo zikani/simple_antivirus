@@ -474,6 +474,85 @@ class ProcessGraph:
         with self._lock:
             return tuple(self._exited_order.values())
 
+    def evaluate_behavioral_chains(
+        self, process_id: int, create_time_100ns: int
+    ) -> list[dict[str, Any]]:
+        """Detect correlated multi-stage behavioral patterns on a verified process generation."""
+        node = self.get_by_generation(process_id, create_time_100ns, include_exited=True)
+        if node is None:
+            return []
+
+        lineage_nodes = self.lineage(process_id, create_time_100ns, max_depth=8)
+        image_lower = node.image_path.replace("/", "\\").lower()
+        base_name = image_lower.rsplit("\\", 1)[-1]
+        script_or_lolbin = base_name in {
+            "powershell.exe",
+            "pwsh.exe",
+            "wscript.exe",
+            "cscript.exe",
+            "mshta.exe",
+            "rundll32.exe",
+            "regsvr32.exe",
+            "cmd.exe",
+            "sh",
+            "bash",
+        }
+        temp_origin = any(
+            marker in image_lower
+            for marker in ("\\temp\\", "\\appdata\\local\\temp\\", "\\users\\public\\", "/tmp/")
+        )
+        parent_script = any(
+            anc.image_path.replace("/", "\\").lower().rsplit("\\", 1)[-1]
+            in {"powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "cmd.exe"}
+            for anc in lineage_nodes[1:]
+        )
+
+        chains: list[dict[str, Any]] = []
+        if (script_or_lolbin or temp_origin or parent_script) and node.registry_events and (
+            node.file_events or node.network_events
+        ):
+            chains.append(
+                {
+                    "chain_id": "CHAIN_PERSISTENCE_FROM_TEMP_OR_SCRIPT",
+                    "severity": "high",
+                    "process_id": node.process_id,
+                    "create_time_100ns": node.create_time_100ns,
+                    "image_path": node.image_path,
+                    "registry_count": len(node.registry_events),
+                    "file_count": len(node.file_events),
+                    "network_count": len(node.network_events),
+                    "summary": (
+                        f"Generation ({node.process_id}, {node.create_time_100ns}) {node.image_path} "
+                        "combined script/temp execution context with registry modification and file/network activity."
+                    ),
+                }
+            )
+
+        if node.file_events and node.registry_events and node.network_events:
+            chains.append(
+                {
+                    "chain_id": "CHAIN_MULTI_VECTOR_STAGING",
+                    "severity": "high" if not (node.signer_status == "signed_verified") else "medium",
+                    "process_id": node.process_id,
+                    "create_time_100ns": node.create_time_100ns,
+                    "image_path": node.image_path,
+                    "registry_count": len(node.registry_events),
+                    "file_count": len(node.file_events),
+                    "network_count": len(node.network_events),
+                    "summary": (
+                        f"Generation ({node.process_id}, {node.create_time_100ns}) {node.image_path} "
+                        "exhibited file, registry, and outbound network telemetry within one generation."
+                    ),
+                }
+            )
+        return chains
+
+    def evaluate_all_chains(self) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for node in self.active_snapshot():
+            results.extend(self.evaluate_behavioral_chains(node.process_id, node.create_time_100ns))
+        return results
+
 
 __all__ = [
     "ImageIdentityMetadata",

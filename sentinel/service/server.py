@@ -398,6 +398,24 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 )
                 return
 
+            if path == "/api/v1/process-graph":
+                qs = parse_qs(urlparse(self.path).query)
+                raw_flag = (qs.get("include_exited", ["true"])[0] or "true").strip().lower()
+                include_exited = raw_flag not in ("0", "false", "no")
+                self._send_json(
+                    HTTPStatus.OK,
+                    service.engine.get_process_graph_snapshot(include_exited=include_exited),
+                )
+                return
+
+            if path == "/api/v1/registry/snapshots":
+                snapshots = service.engine.get_registry_rollback_snapshots()
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"count": len(snapshots), "snapshots": snapshots},
+                )
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:

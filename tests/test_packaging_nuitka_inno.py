@@ -153,6 +153,35 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
     assert (result_dir / "LICENSE.txt").is_file()
     assert (result_dir / "docs" / "INSTALLATION.md").is_file()
 
+    # Verify LICENSE, NOTICE, optional SentinelService.exe, and driver_lab staging
+    (fake_repo / "LICENSE").write_text("GNU GPL v3", encoding="utf-8")
+    (fake_repo / "NOTICE").write_text("MIT KicomAV attribution", encoding="utf-8")
+    fake_native_svc = tmp_path / "SentinelService.exe"
+    fake_native_svc.write_bytes(b"MZ_NATIVE_SVC")
+    pkg_dir = fake_repo / "native" / "sentinel_minifilter" / "package"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "sentinel_minifilter.inf.in").write_text("[Version]\n", encoding="utf-8")
+    (pkg_dir / "sign_and_stage_test_driver.ps1").write_text("# sign\n", encoding="utf-8")
+    (pkg_dir / "lab_vm_verify.ps1").write_text("# verify\n", encoding="utf-8")
+    dist_pkg = tmp_path / "drv_dist"
+    dist_pkg.mkdir(parents=True, exist_ok=True)
+    (dist_pkg / "sentinel_minifilter.sys").write_bytes(b"MZ_SYS")
+
+    result_full = build_nuitka.stage_installer_payload(
+        [gui_cfg, cli_cfg, svc_cfg],
+        stage_dir=tmp_path / "staging_full",
+        repo_root=fake_repo,
+        native_service_bin=fake_native_svc,
+        driver_package_dir=dist_pkg,
+    )
+    assert (result_full / "LICENSE").is_file()
+    assert (result_full / "NOTICE").is_file()
+    assert (result_full / "SentinelService.exe").read_bytes() == b"MZ_NATIVE_SVC"
+    assert (result_full / "driver_lab" / "sign_and_stage_test_driver.ps1").is_file()
+    assert (result_full / "driver_lab" / "lab_vm_verify.ps1").is_file()
+    assert (result_full / "driver_lab" / "sentinel_minifilter.inf.in").is_file()
+    assert (result_full / "driver_lab" / "package" / "sentinel_minifilter.sys").read_bytes() == b"MZ_SYS"
+
 
 def test_compiled_ui_icons_load_without_external_icons_loader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qapp: Any
@@ -227,6 +256,9 @@ def test_inno_setup_script_and_uninstall_wizard_contracts() -> None:
     assert "avregistration" not in iss_text
     assert "windows register" not in iss_text
     assert "windows unregister" not in iss_text
+    assert 'Source: "{#SourceDir}\\SentinelService.exe"' in iss_text
+    assert 'Source: "{#SourceDir}\\driver_lab\\*"' in iss_text
+    assert "skipifsourcedoesntexist" in iss_text
 
     # Dedicated Uninstall Wizard & quarantine preservation safety
     for symbol in (
@@ -340,6 +372,7 @@ def test_readme_and_workflows_consistency() -> None:
     assert "scripts/build_installer.py" in ci_text
     assert "scripts/build_nuitka.py" in ci_text
     assert "scripts/generate_sbom.py" in ci_text
+    assert "native/sentinel_wfp" in ci_text
     assert "ilammy/msvc-dev-cmd@v1" in ci_text
     assert "SentinelAV-Setup-*.exe" in ci_text
 

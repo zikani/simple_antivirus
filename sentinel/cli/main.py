@@ -651,6 +651,22 @@ def _cmd_protection(args: argparse.Namespace) -> int:
                     )
             return EXIT_CLEAN if payload["mismatches"] == 0 else EXIT_ERROR
 
+        if sub == "process-graph":
+            payload = engine.get_process_graph_snapshot(include_exited=True)
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(
+                    f"Process graph: active={payload['active_count']}, "
+                    f"exited={payload['exited_count']}, "
+                    f"chains={len(payload['behavioral_chains'])}"
+                )
+                for chain in payload["behavioral_chains"]:
+                    print(
+                        f"  [{chain['severity'].upper()}] {chain['chain_id']}: {chain['summary']}"
+                    )
+            return EXIT_CLEAN
+
         health = engine.get_protection_health().to_dict()
         unified = engine.get_unified_protection_status().to_dict()
         self_defense = engine.get_self_defense_status()
@@ -936,6 +952,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run audit-only benign/malicious Windows registry policy simulation.",
     )
     p_prot_reg.set_defaults(func=_cmd_protection)
+
+    p_prot_pg = prot_sub.add_parser(
+        "process-graph",
+        parents=[common],
+        help="Inspect generation-keyed process graph and correlated behavioral chains.",
+    )
+    p_prot_pg.set_defaults(func=_cmd_protection)
 
     p_ker = sub.add_parser(
         "kernel",
