@@ -259,6 +259,7 @@ SentinelWfpAction sentinel_wfp_classify_connect(
 #ifndef NDIS630
 #define NDIS630
 #endif
+#include <initguid.h>
 #include <fwpsk.h>
 #include <fwpmk.h>
 
