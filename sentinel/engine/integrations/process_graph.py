@@ -499,7 +499,7 @@ class ProcessGraph:
         }
         temp_origin = any(
             marker in image_lower
-            for marker in ("\\temp\\", "\\appdata\\local\\temp\\", "\\users\\public\\", "/tmp/"):  # nosec B108 - path indicators only
+            for marker in ("\\temp\\", "\\appdata\\local\\temp\\", "\\users\\public\\", "/tmp/"):
         )
         parent_script = any(
             anc.image_path.replace("/", "\\").lower().rsplit("\\", 1)[-1]
@@ -616,7 +616,7 @@ _UNTRUSTED_REPUTATION_MARKERS = (
     "\\appdata\\local\\temp\\",
     "\\users\\public\\",
     "\\downloads\\",
-    "/tmp/",
+    "/tmp/",  # nosec B108 - reputation indicator, not a temp-file destination
 )
 
 _RISKY_PARENT_BASENAMES = frozenset(
