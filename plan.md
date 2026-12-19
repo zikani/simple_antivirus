@@ -414,3 +414,8 @@ Once native runtime reliability is established, close remaining product gaps in 
 - **Commercial readiness:** GPL-3.0 compliance, third-party notices, vulnerability disclosure, release signing, support policy and optional fleet-management trust boundary.
 
 Parity estimates in discussion are directional only; do not encode them as release metrics. Use reproducible functional tests and independent detection/compatibility benchmarks instead.
+
+
+## 7. File-by-File Competitive Review and Integration Plan — 2026-12-19
+
+The detailed source mapping and phased implementation gates are maintained in [docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md](docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md). This review compares Sentinel's current source tree with PYAS and KicomAV, separates source-level capability from runtime proof, and prioritizes Windows event-pipeline validation before widening enforcement. The required sequence is: evidence baseline; native event pipeline; registry; file-system enforcement; process/memory; WFP network; detection parity; commercial readiness. Do not infer protection from a driver, service, bridge, rule count, or UI control existing in source. All enforcement remains gated on isolated Windows VM evidence.
