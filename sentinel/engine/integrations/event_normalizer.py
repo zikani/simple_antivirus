@@ -11,6 +11,7 @@ Strictly independent of PyQt6 and sentinel.ui.
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -21,9 +22,11 @@ NORMALIZED_EVENT_SCHEMA_VERSION = "2.0.0"
 
 class NormalizedEventType(str, Enum):
     FILE_ACCESS = "file_access"
+    FILE_CREATE = "file_create"
     FILE_MODIFIED = "file_modified"
     FILE_RENAME = "file_rename"
     FILE_DELETE = "file_delete"
+    FILE_CLEANUP = "file_cleanup"
     PROCESS_CREATE = "process_create"
     PROCESS_EXIT = "process_exit"
     IMAGE_LOAD = "image_load"
@@ -91,6 +94,9 @@ class NormalizedObjectIdentity:
     registry_operation: str = ""
     value_name: str = ""
     value_data: str = ""
+    registry_value_type: str = ""
+    registry_security_descriptor: str = ""
+    registry_new_key_path: str = ""
     remote_addr: str = ""
     remote_port: Optional[int] = None
     remote_host: str = ""
@@ -254,6 +260,9 @@ class EventNormalizer:
                 registry_operation=str(reg_raw.get("operation") or payload.get("operation") or "set_value"),
                 value_name=str(reg_raw.get("value_name") or ""),
                 value_data=str(reg_raw.get("value_data") or ""),
+                registry_value_type=str(reg_raw.get("value_type") or ""),
+                registry_security_descriptor=str(reg_raw.get("security_descriptor") or ""),
+                registry_new_key_path=str(reg_raw.get("new_key_path") or ""),
             )
         elif flags & int(EventFlag.IMAGE_LOAD):
             ev_type = NormalizedEventType.IMAGE_LOAD
@@ -290,10 +299,15 @@ class EventNormalizer:
                 path_or_key=path_str or str(payload.get("target_process") or "unknown"),
             )
         elif file_identity is not None:
+            op_low = str(payload.get("operation", "")).strip().lower()
             if flags & int(EventFlag.RENAME):
                 ev_type = NormalizedEventType.FILE_RENAME
-            elif str(payload.get("operation", "")).lower() == "delete":
+            elif op_low == "delete":
                 ev_type = NormalizedEventType.FILE_DELETE
+            elif op_low == "cleanup":
+                ev_type = NormalizedEventType.FILE_CLEANUP
+            elif op_low == "create":
+                ev_type = NormalizedEventType.FILE_CREATE
             elif flags & int(EventFlag.MODIFIED):
                 ev_type = NormalizedEventType.FILE_MODIFIED
             else:
@@ -342,11 +356,15 @@ class EventNormalizer:
         *,
         create_time_100ns: Optional[int] = None,
         source: str = "registry_monitor",
+        sequence: Optional[int] = None,
     ) -> NormalizedEvent:
         ts = time.time_ns()
         key_path = str(getattr(event, "key_path", "unknown") or "unknown")
         val_name = str(getattr(event, "value_name", "") or "")
         val_data = str(getattr(event, "value_data", "") or "")
+        val_type = str(getattr(event, "value_type", "") or "")
+        sec_desc = str(getattr(event, "security_descriptor", "") or "")
+        new_key_path = str(getattr(event, "new_key_path", "") or "")
         op = str(getattr(event, "operation", "set_value") or "set_value")
         pid = getattr(event, "pid", None)
         pname = str(getattr(event, "process_name", "") or "").strip() or "unknown"
@@ -363,14 +381,14 @@ class EventNormalizer:
         )
         return NormalizedEvent(
             schema_version=NORMALIZED_EVENT_SCHEMA_VERSION,
-            event_id=cls._stable_id(f"reg|{key_path}|{val_name}|{op}|{pid}|{ts}"),
+            event_id=cls._stable_id(f"reg|{key_path}|{val_name}|{op}|{pid}|{ts}|{sequence}"),
             event_type=NormalizedEventType.REGISTRY_OP,
             source=source,
             source_layer="user_mode_bridge",
             timestamp_utc_ns=ts,
             correlation_id=f"reg-{pid or 0}",
             request_id=f"reg-{ts}",
-            sequence=None,
+            sequence=sequence,
             process=NormalizedProcessIdentity(
                 process_id=int(pid) if isinstance(pid, int) and pid > 0 else None,
                 create_time_100ns=create_time_100ns,
@@ -385,6 +403,9 @@ class EventNormalizer:
                 registry_operation=op,
                 value_name=val_name,
                 value_data=val_data,
+                registry_value_type=val_type,
+                registry_security_descriptor=sec_desc,
+                registry_new_key_path=new_key_path,
             ),
             provenance=source,
             incomplete=bool(reasons),
@@ -392,7 +413,12 @@ class EventNormalizer:
         )
 
     @classmethod
-    def from_memory_scan(cls, result: Any) -> NormalizedEvent:
+    def from_memory_scan(
+        cls,
+        result: Any,
+        *,
+        sequence: Optional[int] = None,
+    ) -> NormalizedEvent:
         ts = time.time_ns()
         pid = int(getattr(result, "pid", 0) or 0)
         ct = getattr(result, "create_time_100ns", None)
@@ -400,14 +426,14 @@ class EventNormalizer:
         reasons = list(getattr(result, "incomplete_reasons", []) or [])
         return NormalizedEvent(
             schema_version=NORMALIZED_EVENT_SCHEMA_VERSION,
-            event_id=cls._stable_id(f"mem|{pid}|{ct}|{ts}"),
+            event_id=cls._stable_id(f"mem|{pid}|{ct}|{ts}|{sequence}"),
             event_type=NormalizedEventType.MEMORY_SCAN,
             source="memory_scanner",
             source_layer="engine",
             timestamp_utc_ns=ts,
             correlation_id=f"mem-{pid}",
             request_id=f"mem-{ts}",
-            sequence=None,
+            sequence=sequence,
             process=NormalizedProcessIdentity(
                 process_id=pid if pid > 0 else None,
                 create_time_100ns=ct if isinstance(ct, int) and ct > 0 else None,
@@ -435,6 +461,81 @@ class EventNormalizer:
         )
 
 
+class SequenceTracker:
+    """Thread-safe monotonic sequence tracker for gap, replay, and reconnect loss accounting."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._last_sequence: Optional[int] = None
+        self._accepted = 0
+        self._gaps = 0
+        self._missing_events_estimated = 0
+        self._replays = 0
+        self._dropped = 0
+        self._reconciliations = 0
+
+    def record(self, sequence: Optional[int]) -> str:
+        """Record an event sequence ID. Returns ``'ok'``, ``'gap'``, ``'replay'``, or ``'unsequenced'``."""
+        if sequence is None or isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
+            return "unsequenced"
+        with self._lock:
+            if self._last_sequence is None:
+                self._last_sequence = sequence
+                self._accepted += 1
+                return "ok"
+            if sequence <= self._last_sequence:
+                self._replays += 1
+                return "replay"
+            delta = sequence - self._last_sequence
+            if delta > 1:
+                self._gaps += 1
+                self._missing_events_estimated += delta - 1
+                self._last_sequence = sequence
+                self._accepted += 1
+                return "gap"
+            self._last_sequence = sequence
+            self._accepted += 1
+            return "ok"
+
+    def record_drop(self, count: int = 1) -> None:
+        if count <= 0:
+            return
+        with self._lock:
+            self._dropped += int(count)
+
+    def reconcile(self, expected_next_sequence: Optional[int] = None) -> dict[str, Any]:
+        """Mark a stream reconciliation point (e.g., after service reconnect or drop burst)."""
+        with self._lock:
+            self._reconciliations += 1
+            if (
+                expected_next_sequence is not None
+                and not isinstance(expected_next_sequence, bool)
+                and isinstance(expected_next_sequence, int)
+                and expected_next_sequence >= 0
+            ):
+                if self._last_sequence is not None and expected_next_sequence > self._last_sequence + 1:
+                    missing = expected_next_sequence - (self._last_sequence + 1)
+                    self._gaps += 1
+                    self._missing_events_estimated += missing
+                self._last_sequence = max(self._last_sequence or 0, expected_next_sequence - 1) if expected_next_sequence > 0 else None
+            return self._stats_unlocked()
+
+    def _stats_unlocked(self) -> dict[str, Any]:
+        return {
+            "last_sequence": self._last_sequence,
+            "accepted": self._accepted,
+            "gaps": self._gaps,
+            "missing_events_estimated": self._missing_events_estimated,
+            "replays": self._replays,
+            "dropped": self._dropped,
+            "reconciliations": self._reconciliations,
+        }
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            return self._stats_unlocked()
+
+
 __all__ = [
     "EventNormalizer",
     "IdentityConfidence",
@@ -443,4 +544,5 @@ __all__ = [
     "NormalizedEventType",
     "NormalizedObjectIdentity",
     "NormalizedProcessIdentity",
+    "SequenceTracker",
 ]

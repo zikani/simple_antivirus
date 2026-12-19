@@ -22,6 +22,7 @@ from sentinel.engine.integrations.event_normalizer import (
     EventNormalizer,
     IdentityConfidence,
     NormalizedEventType,
+    SequenceTracker,
 )
 from sentinel.engine.integrations.incident_timeline import (
     IncidentTimeline,
@@ -434,6 +435,7 @@ class WindowsEventCorrelator:
         self._recent_events: dict[tuple[str, str, int, int], float] = {}
         self._correlation_history: dict[str, list[str]] = {}
         self._metrics = CorrelatorMetrics()
+        self.sequence_tracker = SequenceTracker()
         self.process_tracker = ProcessIdentityTracker()
         self.process_graph = self.process_tracker.graph
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="sentinel-win-evt")
@@ -522,15 +524,31 @@ class WindowsEventCorrelator:
                 process_image_correlations=self._metrics.process_image_correlations,
                 process_file_correlations=self._metrics.process_file_correlations,
                 registry_events=self._metrics.registry_events,
-                sequence_gaps=int(transport_stats.get("sequence_gaps", self._metrics.sequence_gaps) or 0),
-                replay_rejections=int(transport_stats.get("replay_rejections", self._metrics.replay_rejections) or 0),
-                reconciliations_triggered=int(
-                    transport_stats.get("reconciliations_triggered", self._metrics.reconciliations_triggered) or 0
+                sequence_gaps=max(
+                    int(transport_stats.get("sequence_gaps", 0) or 0),
+                    int(self._metrics.sequence_gaps),
+                ),
+                replay_rejections=max(
+                    int(transport_stats.get("replay_rejections", 0) or 0),
+                    int(self._metrics.replay_rejections),
+                ),
+                reconciliations_triggered=max(
+                    int(transport_stats.get("reconciliations_triggered", 0) or 0),
+                    int(self._metrics.reconciliations_triggered),
                 ),
                 cache_epochs_bumped=self._metrics.cache_epochs_bumped,
                 behavior_chains_detected=self._metrics.behavior_chains_detected,
                 outcomes_by_status=dict(self._metrics.outcomes_by_status),
             )
+
+    def reconcile_event_stream(self, expected_next_sequence: Optional[int] = None) -> dict[str, int | None]:
+        """Record a stream reconciliation point after reconnect or event loss."""
+        stats = self.sequence_tracker.reconcile(expected_next_sequence)
+        with self._lock:
+            self._metrics.reconciliations_triggered = int(stats["reconciliations"])
+            self._metrics.sequence_gaps = max(self._metrics.sequence_gaps, int(stats["gaps"]))
+            self._metrics.replay_rejections = max(self._metrics.replay_rejections, int(stats["replays"]))
+        return stats
 
     def get_correlated_paths(self, correlation_id: str) -> list[str]:
         with self._lock:
@@ -547,6 +565,7 @@ class WindowsEventCorrelator:
                 self._local_queue.put_nowait(msg)
                 pulled += 1
             except queue.Full:
+                self.sequence_tracker.record_drop(1)
                 with self._lock:
                     self._metrics.dropped_events += 1
         return pulled
@@ -680,6 +699,13 @@ class WindowsEventCorrelator:
         identity = msg.file_identity
         mode = self.policy_engine.snapshot.mode
         normalized = EventNormalizer.from_driver_message(msg)
+        seq_status = self.sequence_tracker.record(normalized.sequence)
+        if seq_status == "gap":
+            with self._lock:
+                self._metrics.sequence_gaps += 1
+        elif seq_status == "replay":
+            with self._lock:
+                self._metrics.replay_rejections += 1
         proc_gen = normalized.process.generation_key()
         proc_img = normalized.process.image_path
 
@@ -729,6 +755,9 @@ class WindowsEventCorrelator:
             )
             effective_signer_status = proc_node.signer_status if proc_node is not None else "unknown"
             effective_signer_name = proc_node.signer_name if proc_node is not None else ""
+            prior_val = normalized.attributes.get("prior_value_data")
+            if prior_val is None and isinstance(normalized.attributes.get("registry_event"), dict):
+                prior_val = normalized.attributes["registry_event"].get("prior_value_data")
             reg_decision = self.registry_engine.evaluate(
                 key_path=reg_key,
                 operation=normalized.target.registry_operation or "set_value",
@@ -738,6 +767,10 @@ class WindowsEventCorrelator:
                 signer_status=effective_signer_status,
                 signer_name=effective_signer_name,
                 hive=normalized.target.registry_hive,
+                prior_value_data=(str(prior_val) if prior_val is not None else None),
+                value_type=normalized.target.registry_value_type,
+                security_descriptor=normalized.target.registry_security_descriptor,
+                new_key_path=normalized.target.registry_new_key_path,
                 normalized_event_id=normalized.event_id,
             )
             self.response_coordinator.handle_registry_decision(

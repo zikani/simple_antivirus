@@ -371,6 +371,12 @@ class SentinelEngine:
         """List captured reversible registry rollback snapshots."""
         return [s.to_dict() for s in self.registry_policy_engine.list_rollback_snapshots()]
 
+    def get_registry_operation_contracts(self) -> list[dict[str, Any]]:
+        """Return the machine-readable CmRegisterCallbackEx operation contract table."""
+        from sentinel.engine.integrations.registry_policy import get_registry_operation_contracts
+
+        return get_registry_operation_contracts()
+
     def rollback_registry_snapshot(self, snapshot_id: str) -> dict[str, Any]:
         """Mark a captured registry rollback snapshot as restored and record an audit entry."""
         snap = self.registry_policy_engine.mark_snapshot_restored(snapshot_id)

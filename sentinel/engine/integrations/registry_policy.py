@@ -98,6 +98,107 @@ class RegistryOperation(str, Enum):
     DELETE_KEY = "delete_key"
     RENAME_KEY = "rename_key"
     SET_SECURITY = "set_security"
+    RESTORE_KEY = "restore_key"
+
+
+@dataclass(frozen=True)
+class RegistryOperationContract:
+    """Explicit Windows CmRegisterCallbackEx contract row for one registry operation."""
+
+    operation: str
+    pre_notify_class: str
+    post_notify_class: str
+    metadata_fields: tuple[str, ...]
+    default_mode: str
+    block_capable: bool
+    rollback_supported: bool
+    callback_validation_status: str = "implemented_not_validated"
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["metadata_fields"] = list(self.metadata_fields)
+        return data
+
+
+REGISTRY_OPERATION_CONTRACTS: tuple[RegistryOperationContract, ...] = (
+    RegistryOperationContract(
+        operation=RegistryOperation.CREATE_KEY.value,
+        pre_notify_class="RegNtPreCreateKeyEx",
+        post_notify_class="RegNtPostCreateKeyEx",
+        metadata_fields=("hive", "key_path", "process_generation", "signer_status"),
+        default_mode="audit_only",
+        block_capable=True,
+        rollback_supported=True,
+    ),
+    RegistryOperationContract(
+        operation=RegistryOperation.OPEN_KEY.value,
+        pre_notify_class="RegNtPreOpenKeyEx",
+        post_notify_class="RegNtPostOpenKeyEx",
+        metadata_fields=("hive", "key_path", "process_generation", "signer_status"),
+        default_mode="audit_only",
+        block_capable=False,
+        rollback_supported=False,
+    ),
+    RegistryOperationContract(
+        operation=RegistryOperation.SET_VALUE.value,
+        pre_notify_class="RegNtPreSetValueKey",
+        post_notify_class="RegNtPostSetValueKey",
+        metadata_fields=("hive", "key_path", "value_name", "value_type", "value_data", "prior_value_data", "process_generation"),
+        default_mode="audit_only",
+        block_capable=True,
+        rollback_supported=True,
+    ),
+    RegistryOperationContract(
+        operation=RegistryOperation.DELETE_VALUE.value,
+        pre_notify_class="RegNtPreDeleteValueKey",
+        post_notify_class="RegNtPostDeleteValueKey",
+        metadata_fields=("hive", "key_path", "value_name", "value_type", "prior_value_data", "process_generation"),
+        default_mode="audit_only",
+        block_capable=True,
+        rollback_supported=True,
+    ),
+    RegistryOperationContract(
+        operation=RegistryOperation.DELETE_KEY.value,
+        pre_notify_class="RegNtPreDeleteKey",
+        post_notify_class="RegNtPostDeleteKey",
+        metadata_fields=("hive", "key_path", "security_descriptor", "process_generation"),
+        default_mode="audit_only",
+        block_capable=True,
+        rollback_supported=True,
+    ),
+    RegistryOperationContract(
+        operation=RegistryOperation.RENAME_KEY.value,
+        pre_notify_class="RegNtPreRenameKey",
+        post_notify_class="RegNtPostRenameKey",
+        metadata_fields=("hive", "key_path", "new_key_path", "process_generation"),
+        default_mode="audit_only",
+        block_capable=True,
+        rollback_supported=True,
+    ),
+    RegistryOperationContract(
+        operation=RegistryOperation.SET_SECURITY.value,
+        pre_notify_class="RegNtPreSetKeySecurity",
+        post_notify_class="RegNtPostSetKeySecurity",
+        metadata_fields=("hive", "key_path", "security_descriptor", "process_generation"),
+        default_mode="audit_only",
+        block_capable=True,
+        rollback_supported=True,
+    ),
+    RegistryOperationContract(
+        operation=RegistryOperation.RESTORE_KEY.value,
+        pre_notify_class="RegNtPreRestoreKey",
+        post_notify_class="RegNtPostRestoreKey",
+        metadata_fields=("hive", "key_path", "process_generation", "signer_status"),
+        default_mode="audit_only",
+        block_capable=True,
+        rollback_supported=True,
+    ),
+)
+
+
+def get_registry_operation_contracts() -> list[dict[str, Any]]:
+    """Return the machine-readable registry operation contract table."""
+    return [c.to_dict() for c in REGISTRY_OPERATION_CONTRACTS]
 
 
 class RegistryHive(str, Enum):
@@ -298,6 +399,10 @@ class RegistryRollbackSnapshot:
     captured_at_utc: str
     rule_id: str
     restored: bool = False
+    value_type: str = ""
+    security_descriptor: str = ""
+    new_key_path: str = ""
+    restored_at_utc: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -312,6 +417,7 @@ def default_registry_rules() -> list[RegistryRule]:
         RegistryOperation.DELETE_KEY,
         RegistryOperation.RENAME_KEY,
         RegistryOperation.SET_SECURITY,
+        RegistryOperation.RESTORE_KEY,
     )
     return [
         RegistryRule(
@@ -540,6 +646,9 @@ class RegistryPolicyEngine:
         new_value_data: Optional[str],
         rule_id: str,
         hive: Optional[str] = None,
+        value_type: str = "",
+        security_descriptor: str = "",
+        new_key_path: str = "",
     ) -> RegistryRollbackSnapshot:
         snap = RegistryRollbackSnapshot(
             snapshot_id=f"regsnap-{uuid.uuid4().hex[:12]}",
@@ -552,6 +661,10 @@ class RegistryPolicyEngine:
             captured_at_utc=datetime.now(timezone.utc).isoformat(),
             rule_id=rule_id,
             restored=False,
+            value_type=value_type,
+            security_descriptor=security_descriptor,
+            new_key_path=new_key_path,
+            restored_at_utc="",
         )
         with self._lock:
             self._snapshots.append(snap)
@@ -578,6 +691,10 @@ class RegistryPolicyEngine:
                         captured_at_utc=item.captured_at_utc,
                         rule_id=item.rule_id,
                         restored=True,
+                        value_type=item.value_type,
+                        security_descriptor=item.security_descriptor,
+                        new_key_path=item.new_key_path,
+                        restored_at_utc=item.restored_at_utc or datetime.now(timezone.utc).isoformat(),
                     )
                     rebuilt.append(updated_snap)
                 else:
@@ -597,6 +714,9 @@ class RegistryPolicyEngine:
         signer_name: str = "",
         hive: str = "",
         prior_value_data: Optional[str] = None,
+        value_type: str = "",
+        security_descriptor: str = "",
+        new_key_path: str = "",
         normalized_event_id: str = "",
         now: Optional[datetime] = None,
     ) -> RegistryEvaluationDecision:
@@ -728,6 +848,10 @@ class RegistryPolicyEngine:
                 RegistryOperation.SET_VALUE,
                 RegistryOperation.DELETE_VALUE,
                 RegistryOperation.CREATE_KEY,
+                RegistryOperation.DELETE_KEY,
+                RegistryOperation.RENAME_KEY,
+                RegistryOperation.SET_SECURITY,
+                RegistryOperation.RESTORE_KEY,
             ):
                 snap = self.capture_rollback_snapshot(
                     hive=resolved_hive.value,
@@ -737,6 +861,9 @@ class RegistryPolicyEngine:
                     prior_value_data=prior_value_data,
                     new_value_data=value_data,
                     rule_id=selected.rule_id,
+                    value_type=value_type,
+                    security_descriptor=security_descriptor,
+                    new_key_path=new_key_path,
                 )
                 captured_snapshot_id = snap.snapshot_id
 
@@ -936,15 +1063,18 @@ class RegistryEventSimulator:
 
 
 __all__ = [
+    "REGISTRY_OPERATION_CONTRACTS",
     "REGISTRY_POLICY_VERSION",
     "RegistryEvaluationDecision",
     "RegistryEventSimulator",
     "RegistryHive",
     "RegistryOperation",
+    "RegistryOperationContract",
     "RegistryPolicyEngine",
     "RegistryRollbackSnapshot",
     "RegistryRule",
     "RegistryRuleAction",
     "default_registry_rules",
+    "get_registry_operation_contracts",
     "normalize_registry_hive",
 ]

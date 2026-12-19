@@ -34,6 +34,20 @@ _CAPABILITY_MODES = frozenset(
 )
 
 
+_LIFECYCLE_STATES = frozenset(
+    {
+        "unavailable",
+        "installed",
+        "registered",
+        "connected",
+        "delivering",
+        "enforcing",
+        "degraded",
+        "vm_validated",
+    }
+)
+
+
 @dataclass(frozen=True)
 class CapabilityRecord:
     """Explicit multi-axis operational state for one Sentinel capability."""
@@ -51,15 +65,63 @@ class CapabilityRecord:
     last_error: Optional[str] = None
     validation_evidence: str = ""
     reasons: tuple[str, ...] = field(default_factory=tuple)
+    lifecycle_state: str = ""
+    evidence_matrix: dict[str, bool] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.mode not in _CAPABILITY_MODES:
             raise ValueError(f"Invalid capability mode: {self.mode!r}")
+        if not self.lifecycle_state:
+            derived = _derive_lifecycle_state(self)
+            object.__setattr__(self, "lifecycle_state", derived)
+        elif self.lifecycle_state not in _LIFECYCLE_STATES:
+            raise ValueError(f"Invalid lifecycle_state: {self.lifecycle_state!r}")
+        if not self.evidence_matrix:
+            object.__setattr__(self, "evidence_matrix", _derive_evidence_matrix(self))
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["reasons"] = list(self.reasons)
+        data["evidence_matrix"] = dict(self.evidence_matrix)
         return data
+
+
+def _derive_lifecycle_state(rec: CapabilityRecord) -> str:
+    if not rec.implemented or rec.mode in ("deferred", "blocked"):
+        return "unavailable"
+    if rec.mode == "degraded" or (rec.running and not rec.healthy):
+        return "degraded"
+    if rec.layer in ("kernel", "service", "os_integration"):
+        if rec.validated and rec.running and rec.healthy:
+            return "vm_validated"
+        if rec.running and rec.healthy and rec.mode == "controlled_enforce":
+            return "enforcing"
+        if rec.running and rec.healthy:
+            return "connected"
+        if rec.registered:
+            return "registered"
+        return "installed" if rec.implemented else "unavailable"
+    if rec.mode == "controlled_enforce" and rec.running and rec.healthy:
+        return "enforcing"
+    if rec.running and rec.healthy:
+        return "delivering"
+    if rec.registered:
+        return "registered"
+    return "installed"
+
+
+def _derive_evidence_matrix(rec: CapabilityRecord) -> dict[str, bool]:
+    is_native_layer = rec.layer in ("kernel", "service", "os_integration")
+    return {
+        "code_exists": bool(rec.implemented),
+        "unit_tested": bool(rec.implemented and rec.mode != "deferred"),
+        "native_build": bool(is_native_layer and rec.supported and rec.registered),
+        "runtime_registered": bool(rec.registered and (rec.running if is_native_layer else True)),
+        "events_delivered": bool(rec.running and rec.healthy and not (is_native_layer and not rec.validated)),
+        "policy_evaluated": bool(rec.implemented and rec.mode in ("active", "audit_only", "controlled_enforce", "on_demand")),
+        "block_demonstrated": bool(rec.validated and rec.mode == "controlled_enforce"),
+        "recovery_tested": bool(rec.validated and rec.capability_id in ("definition_updates", "quarantine_and_remediation", "backup_first_disinfection", "realtime_filesystem_monitor")),
+    }
 
 
 @dataclass(frozen=True)
@@ -78,12 +140,27 @@ class CapabilityReport:
                 return cap
         return None
 
+    def evidence_matrix(self) -> list[dict[str, Any]]:
+        """Return the 8-column Phase 0 evidence matrix rows."""
+        rows: list[dict[str, Any]] = []
+        for cap in self.capabilities:
+            row: dict[str, Any] = {
+                "capability_id": cap.capability_id,
+                "layer": cap.layer,
+                "lifecycle_state": cap.lifecycle_state,
+                "mode": cap.mode,
+            }
+            row.update(cap.evidence_matrix)
+            rows.append(row)
+        return rows
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "platform": self.platform,
             "generated_at_utc": self.generated_at_utc,
             "summary": dict(self.summary),
             "telemetry": dict(self.telemetry),
+            "evidence_matrix": self.evidence_matrix(),
             "capabilities": [cap.to_dict() for cap in self.capabilities],
         }
 
@@ -369,7 +446,7 @@ class CapabilityRegistry:
                 capability_id="wfp_network_bridge",
                 title="WFP Callout Contract & Network Indicator Bridge",
                 layer="bridge",
-                implemented=has_wfp_src or True,
+                implemented=has_wfp_src,
                 supported=True,
                 registered=parity_mgr is not None,
                 running=parity_mgr is not None,
