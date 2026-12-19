@@ -58,7 +58,7 @@ _UNTRUSTED_PATH_MARKERS = (
     "\\users\\public\\",
     "\\downloads\\",
     "\\appdata\\local\\temp\\",
-    "/tmp/",
+    "/tmp/",  # nosec B108 - detection marker, not a filesystem destination
 )
 
 
