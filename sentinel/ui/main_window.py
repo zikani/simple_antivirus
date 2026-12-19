@@ -452,31 +452,32 @@ class MainWindow(QMainWindow):
         )
 
         if self._sidebar_anim is not None:
-            self._sidebar_anim.stop()
+            previous = self._sidebar_anim
+            previous.stop()
             try:
-                self._sidebar_anim.finished.disconnect()
-            except TypeError:
+                previous.finished.disconnect()
+            except (TypeError, RuntimeError):
                 pass
+            previous.deleteLater()
+            self._sidebar_anim = None
 
         self._apply_sidebar_collapsed_visuals(self.sidebar_collapsed)
 
-        # Animate one geometry constraint only. Running minimumWidth and maximumWidth
-        # animations in parallel can trigger a Qt layout crash on Linux/offscreen platforms.
+        # Keep one animation object and animate only maximumWidth. The previous
+        # parallel min/max animation group was unstable with Qt's native layout
+        # engine on both Windows and Linux CI runners.
         self.sidebar.setMinimumWidth(min(start_width, target_width))
-        group = QParallelAnimationGroup(self)
-        anim = QPropertyAnimation(self.sidebar, b"maximumWidth")
-        anim.setDuration(220)
-        anim.setStartValue(start_width)
-        anim.setEndValue(target_width)
-        anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        group.addAnimation(anim)
-        group.finished.connect(lambda width=target_width: self.sidebar.setMinimumWidth(width))
-
+        animation = QPropertyAnimation(self.sidebar, b"maximumWidth", self)
+        animation.setDuration(220)
+        animation.setStartValue(start_width)
+        animation.setEndValue(target_width)
+        animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        animation.finished.connect(lambda width=target_width: self.sidebar.setMinimumWidth(width))
         if not self.sidebar_collapsed:
-            group.finished.connect(self._restore_sidebar_expanded_labels)
+            animation.finished.connect(self._restore_sidebar_expanded_labels)
 
-        self._sidebar_anim = group
-        group.start()
+        self._sidebar_anim = animation
+        animation.start()
 
     def update_quarantine_badge(self):
         count = self.quarantine.get_count()
