@@ -475,3 +475,10 @@ Remaining verification:
 - Re-run both Python versions on Linux and Windows; the initial Linux runs terminated in a Qt-related native segmentation fault after the signature database tests, so this remains an open failure until reproduced and resolved.
 - Re-run the WDK build and full Bandit scan to confirm the source-level fixes.
 - Keep the PR open and do not claim CI green until every required job completes successfully.
+
+
+### CI follow-up — Linux/Windows matrix
+
+- Corrected the process-reputation temporary-path indicator expression so the Bandit suppression is a trailing comment on the generator clause, not a colon/statement terminator.
+- The prior CI attempt was cancelled while the Windows WDK dependency restore was running; that cancellation is not a build result.
+- Revalidation must cover Linux and Windows Python 3.11/3.12, native service/minifilter contracts on both operating systems, the WDK driver build, Ruff, and Bandit. No platform is considered green until its current-head job completes successfully.
