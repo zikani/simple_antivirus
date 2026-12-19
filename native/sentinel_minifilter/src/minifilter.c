@@ -41,6 +41,13 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
 
 static SENTINEL_FILTER_GLOBALS g_SentinelGlobals;
 
+static VOID SentinelRecordMetadataEvent(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_ SentinelMfOperation Operation,
+    _In_ ULONG ExtraFlags
+);
+
 DRIVER_INITIALIZE DriverEntry;
 KSTART_ROUTINE SentinelTelemetryWorkerThread;
 NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags);
