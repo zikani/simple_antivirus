@@ -418,4 +418,20 @@ Parity estimates in discussion are directional only; do not encode them as relea
 
 ## 7. File-by-File Competitive Review and Integration Plan — 2026-12-19
 
-The detailed source mapping and phased implementation gates are maintained in [docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md](docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md). This review compares Sentinel's current source tree with PYAS and KicomAV, separates source-level capability from runtime proof, and prioritizes Windows event-pipeline validation before widening enforcement. The required sequence is: evidence baseline; native event pipeline; registry; file-system enforcement; process/memory; WFP network; detection parity; commercial readiness. Do not infer protection from a driver, service, bridge, rule count, or UI control existing in source. All enforcement remains gated on isolated Windows VM evidence.
+The detailed source mapping and phased implementation gates are maintained in [docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md](docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md). This review compares Sentinel's current source tree with independently reviewed reference architectures, separates source-level capability from runtime proof, and prioritizes Windows event-pipeline validation before widening enforcement. The required sequence is: evidence baseline; native event pipeline; registry; file-system enforcement; process/memory; WFP network; detection parity; commercial readiness. Do not infer protection from a driver, service, bridge, rule count, or UI control existing in source. All enforcement remains gated on isolated Windows VM evidence.
+
+
+## 8. Commit `7697abf` — Filesystem Contracts and YARA Reliability Update
+
+The 2026-12-19 update adds seven filesystem operation contracts (create, write, set-information, rename, delete, cleanup and image-execution intent), namespaced YARA rule loading with per-rule failure accounting, stronger process reputation inputs, safer WFP attribution, and additional incident correlation. Treat filesystem contracts as **implemented, not runtime validated**: they describe policy/operation expectations but do not prove that the minifilter callbacks deliver every event or enforce a decision.
+
+### Required follow-up gates
+
+1. Restore green CI on the exact head: fix lint failures, investigate pytest failures across supported Python/OS jobs, and repair the WFP WDK build.
+2. Map every filesystem contract to a real minifilter pre/post callback and document unsupported operations explicitly.
+3. Prove native event delivery from callback to service to engine, including process-generation and file identity, queue-loss accounting, backpressure and reconnect recovery.
+4. Keep filesystem policy audit-only until Windows VM tests cover create/write/rename/delete/image execution, paging I/O, reparse points, alternate streams, service outage and timeout behaviour.
+5. Validate YARA source/compiled rule loading, namespace isolation, failed-rule reporting, update provenance and process-memory coverage.
+6. Run Driver Verifier, stress, reboot, upgrade and uninstall tests in disposable Windows VMs before enabling blocking.
+
+**Next implementation target:** fix CI first, then connect the filesystem operation contracts to actual minifilter callbacks and the native service event pipeline. Do not widen kernel enforcement until the end-to-end path is demonstrated and recoverable.
