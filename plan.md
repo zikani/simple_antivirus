@@ -435,3 +435,29 @@ The 2026-12-19 update adds seven filesystem operation contracts (create, write, 
 6. Run Driver Verifier, stress, reboot, upgrade and uninstall tests in disposable Windows VMs before enabling blocking.
 
 **Next implementation target:** fix CI first, then connect the filesystem operation contracts to actual minifilter callbacks and the native service event pipeline. Do not widen kernel enforcement until the end-to-end path is demonstrated and recoverable.
+
+
+## 9. Implementation Update — Native Integration P0/P1
+
+**Working branch:** `feat/native-integration-p0-ci-and-fs-pipeline`  
+**Base:** commit `7697abf`  
+**Status:** implementation in progress; CI/runtime validation pending.
+
+### Completed in this implementation branch
+
+- Fixed `ProcessReputation.to_dict()` by importing `dataclasses.asdict`; added a regression assertion covering serialized process identity and reasons.
+- Fixed the WFP driver's callout GUID definitions by including `initguid.h` before the WFP kernel headers. The prior CI link failure reported unresolved V4/V6 callout GUID symbols.
+- Added a distinct minifilter write operation identifier without renumbering existing protocol values.
+- Added a post-write callback that emits bounded write telemetry only after successful writes with non-zero byte counts; existing pre-write self-protection remains in place.
+- Updated the minifilter operation registration to pair the write pre/post callbacks.
+- Updated event normalization to classify native `write` operations as file modifications.
+
+### Remaining gates before merge
+
+1. Run Ruff and the targeted process-reputation tests.
+2. Run native minifilter contract tests and WDK builds; confirm WFP GUID link fix on the Windows runner.
+3. Run the full Python matrix. The previous run also crashed in the Qt sidebar animation test on Linux and failed during the corresponding UI test path on Windows; investigate separately rather than masking it.
+4. Verify native event mapping for operation value 11 from driver protocol through service IPC to `NormalizedEventType.FILE_MODIFIED`.
+5. In a disposable Windows VM, verify write events for ordinary files, paging I/O exclusion, service disconnect, ring overflow and teardown. Keep enforcement audit-only.
+
+**Do not claim production write enforcement.** This change adds write telemetry, not a new block decision path. No kernel runtime test has yet been performed by this branch.
