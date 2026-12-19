@@ -482,3 +482,12 @@ Remaining verification:
 - Corrected the process-reputation temporary-path indicator expression so the Bandit suppression is a trailing comment on the generator clause, not a colon/statement terminator.
 - The prior CI attempt was cancelled while the Windows WDK dependency restore was running; that cancellation is not a build result.
 - Revalidation must cover Linux and Windows Python 3.11/3.12, native service/minifilter contracts on both operating systems, the WDK driver build, Ruff, and Bandit. No platform is considered green until its current-head job completes successfully.
+
+
+## 11. CI Remediation — Sidebar Qt crash
+
+- Removed the QPropertyAnimation-based sidebar width transition after the latest Linux and Windows Python 3.11/3.12 jobs all reproduced a native Qt segmentation fault while processing sidebar resize events.
+- Sidebar collapse/expand now applies the target width synchronously and restores labels in the same transition. This deliberately trades the cosmetic 220 ms animation for deterministic cross-platform behavior; no animation is reported as active.
+- Updated the sidebar regression test to assert immediate collapsed/expanded widths and navigation-label state instead of pumping Qt's animation event loop.
+- Latest validation before this change: Linux Python 3.12 passed; Linux Python 3.11 and both Windows Python versions failed in the sidebar animation test. Native service/minifilter contracts, both WDK driver builds/packages, Ruff, Bandit, definitions validation, and SBOM generation passed.
+- **Pending:** rerun the complete Linux/Windows matrix against this fix. Do not mark PR #13 CI-green until all required jobs pass.
