@@ -40,7 +40,8 @@ typedef enum SentinelMfOperation {
     SENTINEL_MF_OP_OB_HANDLE_STRIP = 7,
     SENTINEL_MF_OP_REGISTRY_PROTECT = 8,
     SENTINEL_MF_OP_WFP_NETWORK = 9,
-    SENTINEL_MF_OP_PROCESS_EXIT = 10
+    SENTINEL_MF_OP_PROCESS_EXIT = 10,
+    SENTINEL_MF_OP_WRITE = 11
 } SentinelMfOperation;
 
 typedef enum SentinelMfEventFlags {

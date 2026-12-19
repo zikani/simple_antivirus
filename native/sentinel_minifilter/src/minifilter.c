@@ -41,6 +41,13 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
 
 static SENTINEL_FILTER_GLOBALS g_SentinelGlobals;
 
+static VOID SentinelRecordMetadataEvent(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_ SentinelMfOperation Operation,
+    _In_ ULONG ExtraFlags
+);
+
 DRIVER_INITIALIZE DriverEntry;
 KSTART_ROUTINE SentinelTelemetryWorkerThread;
 NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags);
@@ -86,6 +93,28 @@ FLT_PREOP_CALLBACK_STATUS SentinelPreWrite(
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
 );
+
+FLT_POSTOP_CALLBACK_STATUS SentinelPostWrite(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_opt_ PVOID CompletionContext,
+    _In_ FLT_POST_OPERATION_FLAGS Flags
+);
+FLT_POSTOP_CALLBACK_STATUS SentinelPostWrite(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_opt_ PVOID CompletionContext,
+    _In_ FLT_POST_OPERATION_FLAGS Flags
+) {
+    UNREFERENCED_PARAMETER(CompletionContext);
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (NT_SUCCESS(Data->IoStatus.Status) && Data->IoStatus.Information > 0u) {
+        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_WRITE, 0u);
+    }
+    return FLT_POSTOP_FINISHED_PROCESSING;
+}
+
 FLT_PREOP_CALLBACK_STATUS SentinelPreSetInformation(
     _Inout_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
@@ -786,7 +815,7 @@ FLT_PREOP_CALLBACK_STATUS SentinelPreWrite(
     _Flt_CompletionContext_Outptr_ PVOID* CompletionContext
 ) {
     *CompletionContext = NULL;
-    return SentinelEvaluateProtectedFilePreOp(Data, FltObjects, FALSE);
+    return SentinelEvaluateProtectedFilePreOp(Data, FltObjects, TRUE);
 }
 
 FLT_PREOP_CALLBACK_STATUS SentinelPreSetInformation(
@@ -1096,7 +1125,7 @@ NTSTATUS SentinelUnload(_In_ FLT_FILTER_UNLOAD_FLAGS Flags) {
 
 static const FLT_OPERATION_REGISTRATION g_Callbacks[] = {
     { IRP_MJ_CREATE, 0, SentinelPreCreate, SentinelPostCreate },
-    { IRP_MJ_WRITE, 0, SentinelPreWrite, NULL },
+    { IRP_MJ_WRITE, 0, SentinelPreWrite, SentinelPostWrite },
     { IRP_MJ_SET_INFORMATION, 0, SentinelPreSetInformation, SentinelPostSetInformation },
     { IRP_MJ_CLEANUP, 0, NULL, SentinelPostCleanup },
     { IRP_MJ_OPERATION_END }

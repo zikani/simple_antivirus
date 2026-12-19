@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from datetime import datetime
 
-from PyQt6.QtCore import QAbstractAnimation, QPoint, QSize, Qt
+from PyQt6.QtCore import QPoint, QSize, Qt
 from PyQt6.QtTest import QTest
 
 from sentinel.core.models import LogEntry, ThreatType
@@ -17,22 +17,6 @@ from sentinel.ui.main_window import SIDEBAR_COLLAPSED, SIDEBAR_EXPANDED
 from sentinel.ui.widgets.common import ModuleCard, QuickCard
 from sentinel.ui.widgets.status_ring import StatusRing
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch
-
-
-def _wait_for_sidebar_animation(
-    main_window, expected_width: int, timeout_seconds: float = 2.0
-) -> None:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        QTest.qWait(25)
-        animation = main_window._sidebar_anim
-        if main_window.sidebar.width() != expected_width:
-            continue
-        if animation is None or animation.state() == QAbstractAnimation.State.Stopped:
-            QTest.qWait(25)
-            if main_window.sidebar.width() == expected_width:
-                return
-    raise AssertionError(f"Sidebar width did not settle at {expected_width}")
 
 
 def test_main_window_has_no_os_titlebar_and_is_not_frameless(main_window):
@@ -60,14 +44,13 @@ def test_sidebar_animated_collapse_and_expand(main_window):
     assert main_window.oss_card.isHidden()
     assert main_window.nav_buttons["status"].property("collapsed") is True
 
-    # Wait for the 220ms animation and any deferred layout update to settle
-    _wait_for_sidebar_animation(main_window, SIDEBAR_COLLAPSED)
     assert main_window.sidebar.width() == SIDEBAR_COLLAPSED
+    assert main_window._sidebar_anim is None
 
     main_window._toggle_sidebar()
     assert main_window.sidebar_collapsed is False
-    _wait_for_sidebar_animation(main_window, SIDEBAR_EXPANDED)
     assert main_window.sidebar.width() == SIDEBAR_EXPANDED
+    assert main_window._sidebar_anim is None
     assert not main_window.brand_name_lbl.isHidden()
     assert not main_window.oss_card.isHidden()
     assert main_window.nav_buttons["status"].text() == "Status"

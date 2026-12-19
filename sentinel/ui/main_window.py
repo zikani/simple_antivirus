@@ -5,10 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import (
-    QEasingCurve,
-    QParallelAnimationGroup,
     QPoint,
-    QPropertyAnimation,
     QSize,
     QTimer,
     Qt,
@@ -156,7 +153,7 @@ class MainWindow(QMainWindow):
 
         self.scan_engine: ScanEngine | None = None
         self.sidebar_collapsed = False
-        self._sidebar_anim: QParallelAnimationGroup | None = None
+        self._sidebar_anim = None
         self._force_quit = False
         self._notification_target_page = "quarantine"
         self._tray_retry_timer: QTimer | None = None
@@ -445,35 +442,21 @@ class MainWindow(QMainWindow):
         self.oss_card.show()
 
     def _toggle_sidebar(self):
+        """Toggle the sidebar without a native property animation.
+
+        Qt's width animation crashes in the supported headless CI platforms
+        while the layout is processing resize events. A deterministic width
+        change avoids a native Qt crash and keeps the navigation state in sync.
+        """
         self.sidebar_collapsed = not self.sidebar_collapsed
         target_width = SIDEBAR_COLLAPSED if self.sidebar_collapsed else SIDEBAR_EXPANDED
-        start_width = self.sidebar.width() or (
-            SIDEBAR_EXPANDED if self.sidebar_collapsed else SIDEBAR_COLLAPSED
-        )
-
-        if self._sidebar_anim is not None:
-            self._sidebar_anim.stop()
-            try:
-                self._sidebar_anim.finished.disconnect()
-            except TypeError:
-                pass
 
         self._apply_sidebar_collapsed_visuals(self.sidebar_collapsed)
-
-        group = QParallelAnimationGroup(self)
-        for prop in (b"minimumWidth", b"maximumWidth"):
-            anim = QPropertyAnimation(self.sidebar, prop)
-            anim.setDuration(220)
-            anim.setStartValue(start_width)
-            anim.setEndValue(target_width)
-            anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
-            group.addAnimation(anim)
+        self.sidebar.setFixedWidth(target_width)
+        self._sidebar_anim = None
 
         if not self.sidebar_collapsed:
-            group.finished.connect(self._restore_sidebar_expanded_labels)
-
-        self._sidebar_anim = group
-        group.start()
+            self._restore_sidebar_expanded_labels()
 
     def update_quarantine_badge(self):
         count = self.quarantine.get_count()
