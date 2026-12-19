@@ -460,14 +460,17 @@ class MainWindow(QMainWindow):
 
         self._apply_sidebar_collapsed_visuals(self.sidebar_collapsed)
 
+        # Animate one geometry constraint only. Running minimumWidth and maximumWidth
+        # animations in parallel can trigger a Qt layout crash on Linux/offscreen platforms.
+        self.sidebar.setMinimumWidth(min(start_width, target_width))
         group = QParallelAnimationGroup(self)
-        for prop in (b"minimumWidth", b"maximumWidth"):
-            anim = QPropertyAnimation(self.sidebar, prop)
-            anim.setDuration(220)
-            anim.setStartValue(start_width)
-            anim.setEndValue(target_width)
-            anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
-            group.addAnimation(anim)
+        anim = QPropertyAnimation(self.sidebar, b"maximumWidth")
+        anim.setDuration(220)
+        anim.setStartValue(start_width)
+        anim.setEndValue(target_width)
+        anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        group.addAnimation(anim)
+        group.finished.connect(lambda width=target_width: self.sidebar.setMinimumWidth(width))
 
         if not self.sidebar_collapsed:
             group.finished.connect(self._restore_sidebar_expanded_labels)
