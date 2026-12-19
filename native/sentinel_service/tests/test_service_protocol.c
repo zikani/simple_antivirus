@@ -519,7 +519,6 @@ static void test_wfp_ioctl_client_builders_and_guards(void) {
     SentinelWfpClient client;
     SentinelWfpPolicyConfig cfg;
     SentinelWfpIndicatorRule rule;
-    SentinelWfpMetrics metrics;
     uint8_t ipv6[16];
     uint8_t zero_ipv6[16];
 
@@ -570,6 +569,7 @@ static void test_wfp_ioctl_client_builders_and_guards(void) {
     TEST_CHECK(sentinel_wfp_build_ipv6_rule(&rule, 12u, NULL, 1u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
 
 #ifndef _WIN32
+    SentinelWfpMetrics metrics;
     TEST_CHECK(sentinel_wfp_client_open(&client) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
     TEST_CHECK(sentinel_wfp_client_set_policy(&client, &cfg) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
     TEST_CHECK(sentinel_wfp_client_upsert_rule(&client, &rule) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
