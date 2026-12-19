@@ -273,7 +273,7 @@ These are packaging hypotheses, not current capability claims. Do not expose a p
 
 **Tracking branch:** `feat/aggressive-native-integration-phase0`  
 **Pull request:** [#12 — Harden native callbacks and connect process lifecycle telemetry](https://github.com/zikani/simple_antivirus/pull/12)  
-**Snapshot:** 2026-12-17; PR is still a draft and is not part of `main` until reviewed and merged.
+**Historical snapshot:** 2026-12-17. PR #12 was subsequently merged; see the 2026-12-19 integration update below. Do not use this historical section as the current branch/PR state.
 
 The current PR implements the following integration groundwork:
 
@@ -327,7 +327,7 @@ Each backlog item should be delivered as a small reviewable change with tests an
 - No kernel enforcement, PPL, ELAM, AMSI, WFP, or WHQL capability may be advertised as production-ready without its own platform validation evidence.
 - Release gates: required tests pass; no unresolved critical/high security issue; upgrade and recovery tests pass; signed artifacts and SBOM are published; docs and known limitations match the shipped build.
 
-## 5. Immediate Next Sprint — Native Integration Continuation
+## 5. Immediate Next Sprint — Native Integration Continuation (superseded by the 2026-12-19 update below)
 
 Execute these in order; do not skip Windows runtime validation to add more features.
 
@@ -343,3 +343,74 @@ Execute these in order; do not skip Windows runtime validation to add more featu
 **Sprint exit criteria:** latest-head CI is green or every blocker is documented; native runtime scenarios pass in isolated VMs; no unresolved critical driver defect; process/file events are correlated only on matching process generations; registry policy remains audit-only until its false-positive, rollback, and performance gates pass.
 
 **Legacy implementation notes:** The previous expansion roadmap's detailed K1–K5, USB, imported signature formats, and performance work remains useful as a backlog/reference, but its items must be re-evaluated against the current repository before being treated as unfinished work. The completed-baseline section above is the release snapshot; do not infer that every historical roadmap item is complete merely because a related bridge, importer, or contract exists.
+
+---
+
+## 6. Integration Update — 2026-12-19 (Current Planning Snapshot)
+
+This section supersedes older snapshot statements and sprint ordering above where they conflict. It records repository integration progress, not proof of production runtime protection.
+
+### 6.1 Recently integrated work
+
+The following changes are present in the recent repository history and should be treated as implemented integration work, subject to the validation gates below:
+
+- **PR #12:** merged native callback/process lifecycle telemetry work. Its historical description above is retained for context only; it is no longer an outstanding draft.
+- **Commit `693c08c`:** CI, security-policy, test-signing and documentation updates.
+- **Commit `d5b9020`:** WFP support in CI and installer packaging.
+- **Commit `98113c8`:** registry snapshots, rollback commands and process-trust hardening.
+- **Commit `20b6c25`:** WFP IOCTL client integration into the Windows service, with corresponding engine/API/CLI/UI management path.
+
+These changes materially advance the native control plane. They do **not**, by themselves, establish that registry callbacks block operations correctly, that the WFP callout enforces packets on supported Windows builds, or that the minifilter is production-safe.
+
+### 6.2 Current readiness ledger
+
+| Capability | Repository status | Required evidence before marking validated |
+|---|---|---|
+| Process lifecycle and image-load telemetry | Implemented integration | Windows VM event ordering, attribution, PID reuse, loss/reconnect and teardown tests |
+| Registry snapshots and rollback | Implemented integration | Exact operation semantics, callback runtime tests, restore correctness and benign workload tests |
+| WFP service/IOCTL management path | Implemented integration | Driver/callout runtime tests, IPv4/IPv6 filtering, restart/recovery and connectivity tests |
+| WFP network enforcement | Not yet proven | Demonstrate actual classify/block behavior and performance in disposable Windows VMs |
+| Minifilter enforcement | Not yet proven | Verify operation coverage, identity checks, callback safety, rollback and Driver Verifier |
+| Process trust hardening | Implemented integration | Validate signer/file identity, stale identity handling and adversarial cases |
+| Driver signing / HLK / attestation | Pending | Reproducible signed build and required Microsoft validation evidence |
+
+Use the roadmap status vocabulary consistently: **Not started**, **In progress**, **Implemented not validated**, **Validated**, **Blocked**, or **Deferred**. Do not upgrade an item to Validated from source presence, mocks, protocol tests, or a successful compile alone.
+
+### 6.3 Immediate priority order
+
+1. **Restore a green, reproducible CI baseline.** Inspect the latest commit checks and fix genuine failures. Separate infrastructure failures from code failures and record the exact commit, job, and result. No new enforcement scope should be layered onto a failing baseline.
+2. **Validate the WFP path end-to-end.** Confirm the packaged driver and service communicate using the intended IOCTL contract; verify driver load/unload, authorization, malformed requests, policy lifecycle, restart behavior and clean uninstall. In an isolated Windows VM, demonstrate actual IPv4/IPv6 classify and block outcomes, then measure throughput, latency, packet loss and recovery. Keep enforcement disabled by default until these gates pass.
+3. **Validate registry callbacks and rollback.** Exercise registration and deregistration, supported pre-operation classes, operation-specific matching, value/type/security metadata preservation, rollback across reboot, and service-unavailable behavior. Keep rules audit-only until false-positive and compatibility tests pass.
+4. **Validate minifilter behavior.** Test create/write/rename/delete and relevant metadata operations, requestor identity, reparse points, paging I/O, cancellation, teardown and service outage. Run Driver Verifier in disposable VMs; never use a primary workstation for experimental drivers.
+5. **Unify native events and policy.** Normalize process, image, file, registry and network events with stable event IDs, monotonic sequence numbers, process generation identity, bounded queues, backpressure, loss counters and reconnect reconciliation. Feed events into the authoritative engine policy/response coordinator.
+6. **Complete containment safely.** Implement observe → alert → recommend → opt-in containment. Require fresh process/file identity, authorized policy, durable audit records, explicit action states and tested rollback. Do not add broad process termination or default-deny behavior.
+7. **Measure detection quality and compatibility.** Establish labeled benign and malicious corpora; measure false positives, false negatives, scan overhead, event loss, CPU/memory, boot impact and application compatibility. Add PE ML only after a reproducible dataset, feature pipeline, model provenance and evaluation protocol are available.
+8. **Release and distribution gates.** Complete clean install/upgrade/rollback/uninstall tests, driver signing and applicable Microsoft attestation/HLK work, SBOM and provenance publication, and clear documentation of supported Windows builds and limitations.
+
+### 6.4 Definition of the next milestone
+
+**Milestone N1 — Validated Windows Native Control Plane**
+
+N1 is complete only when:
+
+- CI is green on the exact release candidate commit, with failures triaged and recorded.
+- WFP, registry and minifilter components build reproducibly and their runtime scenarios pass in disposable Windows VMs.
+- Driver Verifier and relevant stress/reboot/uninstall scenarios produce no unresolved critical driver defects, reproducible bugchecks, deadlocks or resource leaks.
+- WFP enforcement is demonstrated with controlled IPv4/IPv6 test traffic and documented recovery behavior.
+- Registry and file enforcement tests demonstrate deterministic allow/block decisions, audit reason codes and rollback.
+- Native event delivery, identity correlation, queue-loss reporting and service/driver restart recovery are measured.
+- Performance and benign compatibility results are documented; enforcement remains opt-in until each capability independently passes its release gate.
+
+**Explicit non-goals for N1:** adding more signature feeds, expanding archive formats, shipping broad default-deny rules, claiming ELAM/PPL/AMSI production integration, or treating a bridge/IOCTL/API/UI control as proof of active protection.
+
+### 6.5 Competitive parity work after N1
+
+Once native runtime reliability is established, close remaining product gaps in this order:
+
+- **Detection depth:** reproducible PE feature extraction and optional ONNX inference, with model provenance and measured false-positive/false-negative rates.
+- **Behavioral prevention:** ransomware-like file activity, persistence changes, suspicious process chains and network correlation, with explainable evidence and conservative response.
+- **Threat intelligence operations:** signed source provenance, deduplication, expiry/revocation, license review, update freshness and cache invalidation.
+- **Engine maturity:** detector isolation/resource budgets, complete scan accounting, archive/parser fuzzing and robust recovery.
+- **Commercial readiness:** GPL-3.0 compliance, third-party notices, vulnerability disclosure, release signing, support policy and optional fleet-management trust boundary.
+
+Parity estimates in discussion are directional only; do not encode them as release metrics. Use reproducible functional tests and independent detection/compatibility benchmarks instead.
