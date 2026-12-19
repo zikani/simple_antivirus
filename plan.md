@@ -461,3 +461,17 @@ The 2026-12-19 update adds seven filesystem operation contracts (create, write, 
 5. In a disposable Windows VM, verify write events for ordinary files, paging I/O exclusion, service disconnect, ring overflow and teardown. Keep enforcement audit-only.
 
 **Do not claim production write enforcement.** This change adds write telemetry, not a new block decision path. No kernel runtime test has yet been performed by this branch.
+
+
+## 10. CI Remediation — PR #13
+
+The first CI run for the native write-telemetry integration exposed the following defects, now addressed in the branch:
+
+- Added a forward declaration for the minifilter metadata recorder so the write post-operation callback compiles with the WDK's strict C diagnostics.
+- Scoped the WFP metrics test variable to the non-Windows branch where it is exercised, avoiding MSVC C4101 under warnings-as-errors.
+- Marked temporary-directory path strings as security-analysis indicators (not filesystem destinations) for Bandit's B108 rule; no temporary file creation behavior was changed.
+
+Remaining verification:
+- Re-run both Python versions on Linux and Windows; the initial Linux runs terminated in a Qt-related native segmentation fault after the signature database tests, so this remains an open failure until reproduced and resolved.
+- Re-run the WDK build and full Bandit scan to confirm the source-level fixes.
+- Keep the PR open and do not claim CI green until every required job completes successfully.
