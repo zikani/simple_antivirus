@@ -308,6 +308,8 @@ class EventNormalizer:
                 ev_type = NormalizedEventType.FILE_CLEANUP
             elif op_low == "create":
                 ev_type = NormalizedEventType.FILE_CREATE
+            elif op_low == "write":
+                ev_type = NormalizedEventType.FILE_MODIFIED
             elif flags & int(EventFlag.MODIFIED):
                 ev_type = NormalizedEventType.FILE_MODIFIED
             else:
