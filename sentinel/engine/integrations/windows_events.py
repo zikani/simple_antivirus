@@ -151,6 +151,8 @@ class ProcessIdentityTracker:
         self, *, process_id: int, create_time_100ns: int, image_path: str,
         parent_process_id: int = 0, timestamp_utc_ns: Optional[int] = None,
         parent_create_time_100ns: Optional[int] = None,
+        signer_status: str = "unknown",
+        signer_name: str = "",
     ) -> ProcessInstance:
         with self._lock:
             node = self.graph.record_create(
@@ -160,6 +162,8 @@ class ProcessIdentityTracker:
                 parent_process_id=parent_process_id,
                 parent_create_time_100ns=parent_create_time_100ns,
                 timestamp_utc_ns=timestamp_utc_ns,
+                signer_status=signer_status,
+                signer_name=signer_name,
                 identity_confidence=IdentityConfidence.KERNEL_VERIFIED,
             )
             return self._to_instance(node)
@@ -627,12 +631,18 @@ class WindowsEventCorrelator:
             ):
                 return None
             try:
+                raw_signer_status = event.get("signer_status")
+                signer_status = raw_signer_status if isinstance(raw_signer_status, str) else "unknown"
+                raw_signer_name = event.get("signer_name")
+                signer_name = raw_signer_name if isinstance(raw_signer_name, str) else ""
                 instance = self.process_tracker.process_create(
                     process_id=process_id,  # type: ignore[arg-type]
                     create_time_100ns=create_time,
                     image_path=event["image_path"],  # type: ignore[arg-type]
                     parent_process_id=event.get("parent_process_id", 0),  # type: ignore[arg-type]
                     timestamp_utc_ns=timestamp if isinstance(timestamp, int) else None,
+                    signer_status=signer_status,
+                    signer_name=signer_name,
                 )
             except (TypeError, ValueError):
                 return None
@@ -701,19 +711,32 @@ class WindowsEventCorrelator:
 
         if normalized.event_type == NormalizedEventType.REGISTRY_OP:
             reg_key = normalized.target.path_or_key
+            proc_node: Optional[ProcessNode] = None
             if proc_gen is not None:
+                proc_node = self.process_graph.get_by_generation(
+                    proc_gen[0], proc_gen[1], include_exited=False
+                )
                 self.process_graph.attach_registry_event(
                     process_id=proc_gen[0],
                     create_time_100ns=proc_gen[1],
                     key_path=reg_key,
                     timestamp_utc_ns=msg.timestamp_utc_ns,
                 )
+            effective_proc_name = (
+                proc_node.image_path
+                if (proc_node is not None and proc_node.image_path and proc_node.image_path != "unknown")
+                else (proc_img if proc_img != "unknown" else "")
+            )
+            effective_signer_status = proc_node.signer_status if proc_node is not None else "unknown"
+            effective_signer_name = proc_node.signer_name if proc_node is not None else ""
             reg_decision = self.registry_engine.evaluate(
                 key_path=reg_key,
                 operation=normalized.target.registry_operation or "set_value",
                 value_name=normalized.target.value_name,
                 value_data=normalized.target.value_data,
-                process_name=proc_img if proc_img != "unknown" else "",
+                process_name=effective_proc_name,
+                signer_status=effective_signer_status,
+                signer_name=effective_signer_name,
                 hive=normalized.target.registry_hive,
                 normalized_event_id=normalized.event_id,
             )

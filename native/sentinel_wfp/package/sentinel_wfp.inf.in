@@ -1,0 +1,54 @@
+; Sentinel Security Suite — WFP ALE Callout Driver Template (.inf.in)
+; Defaults strictly to audit_only runtime mode and demand-start loading.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = "WFPCALLOUTS"
+ClassGuid   = {57465043-616C-6C6F-7574-5F636C617373}
+Provider    = %ProviderString%
+DriverVer   = 11/29/2026,1.0.0.0
+CatalogFile = sentinel_wfp.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir  = 12
+Wfp.DriverFiles = 12
+
+[DefaultInstall.NTamd64]
+OptionDesc = %ServiceDescription%
+CopyFiles  = Wfp.DriverFiles
+
+[DefaultInstall.NTamd64.Services]
+AddService = %ServiceName%,,Wfp.Service
+
+[DefaultUninstall.NTamd64]
+LegacyUninstall = 1
+DelFiles        = Wfp.DriverFiles
+
+[DefaultUninstall.NTamd64.Services]
+DelService = %ServiceName%,0x200
+
+[Wfp.Service]
+DisplayName      = %ServiceName%
+Description      = %ServiceDescription%
+ServiceBinary    = %12%\%DriverName%.sys
+ServiceType      = 1    ; SERVICE_KERNEL_DRIVER
+StartType        = 3    ; SERVICE_DEMAND_START
+ErrorControl     = 1    ; SERVICE_ERROR_NORMAL
+LoadOrderGroup   = "NDIS"
+
+[Wfp.DriverFiles]
+%DriverName%.sys
+
+[SourceDisksFiles]
+sentinel_wfp.sys = 1,,
+
+[SourceDisksNames]
+1 = %DiskId1%,,,
+
+[Strings]
+ProviderString     = "Sentinel Open-Source Contributors"
+ServiceDescription = "Sentinel Audit-First WFP Callout Driver"
+ServiceName        = "sentinel_wfp"
+DriverName         = "sentinel_wfp"
+DiskId1            = "Sentinel WFP Callout Installation Media"

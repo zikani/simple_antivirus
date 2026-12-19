@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -759,13 +760,109 @@ class StatusPage(QWidget):
 
         cap_list = QListWidget()
         cap_list.setObjectName("capabilityList")
-        cap_list.setMaximumHeight(150)
+        cap_list.setMaximumHeight(130)
         for cap in cap_report.capabilities:
             cap_list.addItem(
                 f"[{cap.mode}] {cap.title} — "
                 f"impl={cap.implemented} sup={cap.supported} run={cap.running} val={cap.validated}"
             )
         lay.addWidget(cap_list)
+
+        wfp_summary = "WFP Callout Bridge: idle (audit_only, implemented_not_validated)"
+        parity_mgr = getattr(engine, "_parity_manager", None) if engine is not None else None
+        if parity_mgr is not None and hasattr(parity_mgr, "parity_status"):
+            try:
+                p_stat = parity_mgr.parity_status()
+                wfp_summary = (
+                    "WFP Callout Bridge (native/sentinel_wfp): "
+                    f"mode={p_stat.get('policy_mode', 'audit_only')} | "
+                    f"inspected={p_stat.get('wfp_events_inspected', 0)} | "
+                    f"blocked={p_stat.get('wfp_connections_blocked', 0)} | "
+                    "status=implemented_not_validated"
+                )
+            except Exception:
+                pass
+        wfp_label = QLabel(wfp_summary)
+        wfp_label.setObjectName("wfpTelemetryLabel")
+        wfp_label.setStyleSheet(f"color: {TEXT_DIM}; font-family: '{FONT_MONO}'; font-size: 11px;")
+        wfp_label.setWordWrap(True)
+        lay.addWidget(wfp_label)
+
+        pg_head = QLabel("Process Graph & Correlated Behavioral Chains")
+        pg_head.setObjectName("sectionHead")
+        lay.addWidget(pg_head)
+        pg_list = QListWidget()
+        pg_list.setObjectName("processGraphList")
+        pg_list.setMaximumHeight(120)
+        if engine is not None and hasattr(engine, "get_process_graph_snapshot"):
+            pg = engine.get_process_graph_snapshot(include_exited=True)
+            pg_list.addItem(
+                f"Generations: active={pg.get('active_count', 0)}, "
+                f"exited={pg.get('exited_count', 0)}, "
+                f"chains={len(pg.get('behavioral_chains', []))}"
+            )
+            for chain in pg.get("behavioral_chains", []):
+                pg_list.addItem(
+                    f"[CHAIN:{str(chain.get('severity', 'info')).upper()}] "
+                    f"{chain.get('chain_id', '')}: {chain.get('summary', '')}"
+                )
+        else:
+            pg_list.addItem("Process graph not initialized yet.")
+        lay.addWidget(pg_list)
+
+        reg_head = QLabel("Reversible Registry Rollback Snapshots")
+        reg_head.setObjectName("sectionHead")
+        lay.addWidget(reg_head)
+        reg_list = QListWidget()
+        reg_list.setObjectName("registrySnapshotsList")
+        reg_list.setMaximumHeight(110)
+
+        def _populate_registry_snapshots() -> None:
+            reg_list.clear()
+            if engine is None or not hasattr(engine, "get_registry_rollback_snapshots"):
+                reg_list.addItem("Registry snapshot store unavailable.")
+                return
+            snaps = engine.get_registry_rollback_snapshots()
+            if not snaps:
+                reg_list.addItem("No registry rollback snapshots captured yet.")
+                return
+            for snap in snaps:
+                state = "RESTORED" if snap.get("restored") else "PENDING"
+                val_suffix = f"\\{snap['value_name']}" if snap.get("value_name") else ""
+                item = QListWidgetItem(
+                    f"[{state}] {snap.get('snapshot_id', '')} — "
+                    f"{snap.get('key_path', '')}{val_suffix} (rule={snap.get('rule_id', '')})"
+                )
+                item.setData(Qt.ItemDataRole.UserRole, snap.get("snapshot_id", ""))
+                reg_list.addItem(item)
+
+        _populate_registry_snapshots()
+        lay.addWidget(reg_list)
+
+        rollback_btn = QPushButton("Rollback Selected Snapshot")
+        rollback_btn.setObjectName("rollbackSnapshotBtn")
+        rollback_btn.setProperty("class", "secondaryBtn")
+        rollback_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+
+        def _rollback_selected_snapshot() -> None:
+            current = reg_list.currentItem()
+            snap_id = current.data(Qt.ItemDataRole.UserRole) if current is not None else ""
+            if not snap_id or engine is None or not hasattr(engine, "rollback_registry_snapshot"):
+                return
+            ans = QMessageBox.question(
+                dlg,
+                "Confirm Registry Rollback",
+                f"Restore captured registry snapshot '{snap_id}'?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+            engine.rollback_registry_snapshot(str(snap_id))
+            _populate_registry_snapshots()
+
+        rollback_btn.clicked.connect(_rollback_selected_snapshot)
+        lay.addWidget(rollback_btn)
 
         head = QLabel("Recent Security Events & Incident Timeline")
         head.setObjectName("sectionHead")

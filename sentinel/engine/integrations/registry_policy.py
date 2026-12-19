@@ -33,8 +33,61 @@ _DEFAULT_TRUSTED_PROCESSES = frozenset(
         "tiworker.exe",
         "msiexec.exe",
         "sentinelservice.exe",
+        "sentinel.exe",
     }
 )
+
+_TRUSTED_SYSTEM_PATH_PREFIXES = (
+    "c:\\windows\\system32\\",
+    "c:\\windows\\syswow64\\",
+    "c:\\windows\\servicing\\",
+    "\\windows\\system32\\",
+    "\\windows\\syswow64\\",
+    "\\windows\\servicing\\",
+    "c:\\program files\\sentinel\\",
+    "c:\\program files (x86)\\sentinel\\",
+    "\\program files\\sentinel\\",
+    "\\program files (x86)\\sentinel\\",
+    "/opt/sentinel/",
+    "/usr/libexec/sentinel/",
+)
+
+_UNTRUSTED_PATH_MARKERS = (
+    "\\temp\\",
+    "\\tmp\\",
+    "\\users\\public\\",
+    "\\downloads\\",
+    "\\appdata\\local\\temp\\",
+    "/tmp/",
+)
+
+
+def _normalize_image_path(image_path: str) -> str:
+    norm = (image_path or "").replace("/", "\\").strip().lower()
+    for prefix in ("\\\\?\\", "\\??\\"):
+        if norm.startswith(prefix):
+            norm = norm[len(prefix) :]
+    return norm
+
+
+def _is_verified_trusted_process(
+    process_name: str,
+    signer_status: str,
+    allowed_basenames: frozenset[str] | set[str],
+) -> bool:
+    """Require basename match, verified signature, and trusted system install path."""
+    proc_base = _proc_basename(process_name)
+    if not proc_base or proc_base not in {p.lower() for p in allowed_basenames}:
+        return False
+    if (signer_status or "").strip().lower() != "signed_verified":
+        return False
+    norm = _normalize_image_path(process_name)
+    if not norm or any(marker in norm for marker in _UNTRUSTED_PATH_MARKERS):
+        return False
+    if norm.startswith(("c:\\", "\\windows\\", "\\program files\\")):
+        return any(norm.startswith(prefix) for prefix in _TRUSTED_SYSTEM_PATH_PREFIXES)
+    unix_norm = (process_name or "").replace("\\", "/").strip().lower()
+    return any(unix_norm.startswith(prefix) for prefix in ("/opt/sentinel/", "/usr/libexec/sentinel/"))
 
 
 class RegistryOperation(str, Enum):
@@ -149,9 +202,12 @@ class RegistryRule:
         value_name: str,
         value_data: str,
         process_name: str,
+        signer_status: str = "unknown",
+        signer_name: str = "",
         now: Optional[datetime] = None,
     ) -> tuple[bool, bool]:
         """Return ``(matched, skipped_due_to_expiry)``."""
+        del signer_name  # Reserved for future publisher pinning rules.
         if not self.enabled:
             return False, False
         if self.expires_at and _is_expired_iso(self.expires_at, now=now):
@@ -178,15 +234,18 @@ class RegistryRule:
         proc_base = _proc_basename(process_name)
         if self.process_denylist and proc_base not in {p.lower() for p in self.process_denylist}:
             return False, False
-        if self.process_allowlist and proc_base in {p.lower() for p in self.process_allowlist}:
-            # When this is an explicit allow rule, returning True matches the allow rule.
-            # For non-allow rules, skip firing if caller is explicitly allowlisted.
-            if self.recommended_action != RegistryRuleAction.ALLOW:
-                return False, False
+        if self.process_allowlist:
+            allow_set = {p.lower() for p in self.process_allowlist}
+            if proc_base in allow_set:
+                if self.recommended_action != RegistryRuleAction.ALLOW:
+                    if _is_verified_trusted_process(process_name, signer_status, allow_set):
+                        return False, False
+                else:
+                    return True, False
         if (
             self.trusted_process_bypass
             and self.recommended_action != RegistryRuleAction.ALLOW
-            and proc_base in _DEFAULT_TRUSTED_PROCESSES
+            and _is_verified_trusted_process(process_name, signer_status, _DEFAULT_TRUSTED_PROCESSES)
         ):
             return False, False
 
@@ -217,6 +276,7 @@ class RegistryEvaluationDecision:
     policy_version: str = REGISTRY_POLICY_VERSION
     normalized_event_id: str = ""
     snapshot_id: str = ""
+    process_identity_trusted: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -533,6 +593,8 @@ class RegistryPolicyEngine:
         value_name: str = "",
         value_data: str = "",
         process_name: str = "",
+        signer_status: str = "unknown",
+        signer_name: str = "",
         hive: str = "",
         prior_value_data: Optional[str] = None,
         normalized_event_id: str = "",
@@ -549,6 +611,9 @@ class RegistryPolicyEngine:
 
         resolved_hive = normalize_registry_hive(key_path, hive)
         ref_now = now or datetime.now(timezone.utc)
+        proc_trusted = _is_verified_trusted_process(
+            process_name, signer_status, _DEFAULT_TRUSTED_PROCESSES
+        )
 
         with self._lock:
             self._events_evaluated += 1
@@ -563,6 +628,8 @@ class RegistryPolicyEngine:
                     value_name=value_name,
                     value_data=value_data,
                     process_name=process_name,
+                    signer_status=signer_status,
+                    signer_name=signer_name,
                     now=ref_now,
                 )
                 if skipped_exp:
@@ -592,6 +659,7 @@ class RegistryPolicyEngine:
                     value_name=value_name,
                     policy_version=self.policy_version,
                     normalized_event_id=normalized_event_id,
+                    process_identity_trusted=proc_trusted,
                 )
 
             # Precedence: explicit ALLOW overrides non-allow matches when higher/equal priority;
@@ -634,6 +702,7 @@ class RegistryPolicyEngine:
                     reversible_backup=False,
                     policy_version=self.policy_version,
                     normalized_event_id=normalized_event_id,
+                    process_identity_trusted=proc_trusted,
                 )
 
             would_block = bool(
@@ -698,6 +767,7 @@ class RegistryPolicyEngine:
                 policy_version=self.policy_version,
                 normalized_event_id=normalized_event_id,
                 snapshot_id=captured_snapshot_id,
+                process_identity_trusted=proc_trusted,
             )
 
     def stats(self) -> dict[str, Any]:
@@ -725,6 +795,8 @@ class SimulatedRegistryCase:
     value_name: str = ""
     value_data: str = ""
     process_name: str = ""
+    signer_status: str = "unknown"
+    signer_name: str = ""
     hive: str = ""
     expected_matched: Optional[bool] = None
     description: str = ""
@@ -766,8 +838,32 @@ class RegistryEventSimulator:
                 value_name="ImagePath",
                 value_data=r"C:\Windows\System32\svchost.exe -k netsvcs",
                 process_name=r"C:\Windows\servicing\TrustedInstaller.exe",
+                signer_status="signed_verified",
+                signer_name="Microsoft Windows",
                 expected_matched=False,
-                description="Legitimate Windows Update service maintenance by TrustedInstaller",
+                description="Legitimate Windows Update service maintenance by verified TrustedInstaller",
+            ),
+            SimulatedRegistryCase(
+                case_id="malicious_spoofed_svchost_temp",
+                key_path=r"HKLM\System\CurrentControlSet\Services\EvilSvc",
+                operation="set_value",
+                value_name="ImagePath",
+                value_data=r"C:\Temp\evil.exe",
+                process_name=r"C:\Temp\svchost.exe",
+                signer_status="unsigned",
+                expected_matched=True,
+                description="Masquerading unsigned svchost.exe in Temp must not bypass policy",
+            ),
+            SimulatedRegistryCase(
+                case_id="malicious_unsigned_trustedinstaller",
+                key_path=r"HKLM\System\CurrentControlSet\Services\SentinelService",
+                operation="set_value",
+                value_name="Start",
+                value_data="4",
+                process_name=r"C:\Windows\servicing\TrustedInstaller.exe",
+                signer_status="unsigned",
+                expected_matched=True,
+                description="Unsigned TrustedInstaller must not bypass Sentinel self-defense",
             ),
             SimulatedRegistryCase(
                 case_id="malicious_sentinel_tamper",
@@ -814,6 +910,8 @@ class RegistryEventSimulator:
                 value_name=case.value_name,
                 value_data=case.value_data,
                 process_name=case.process_name,
+                signer_status=case.signer_status,
+                signer_name=case.signer_name,
                 hive=case.hive,
             )
             ok = True if case.expected_matched is None else (decision.matched == case.expected_matched)

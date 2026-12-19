@@ -809,6 +809,20 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 self._send_json(HTTPStatus.OK, res.to_dict())
                 return
 
+            if path.startswith("/api/v1/registry/snapshots/") and path.endswith("/rollback"):
+                snapshot_id = path[len("/api/v1/registry/snapshots/") : -len("/rollback")].strip("/")
+                if not _is_valid_resource_id(snapshot_id):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid snapshot_id format"})
+                    return
+                if self._read_json_body() is None:
+                    return
+                result = service.engine.rollback_registry_snapshot(snapshot_id)
+                if not result.get("restored"):
+                    self._send_json(HTTPStatus.NOT_FOUND, result)
+                    return
+                self._send_json(HTTPStatus.OK, result)
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     return SentinelRequestHandler
@@ -845,6 +859,15 @@ class SentinelLocalService:
         self.engine = engine or SentinelEngine.default()
         self._owns_engine = engine is None
         self.vault_dir = Path(vault_dir) if vault_dir else quarantine_dir()
+        if getattr(self.engine.response_coordinator, "remediation", None) is None:
+            try:
+                self.engine.bind_remediation_coordinator(
+                    vault_dir=self.vault_dir,
+                    auto_quarantine_malicious=False,
+                    enforce_mode=False,
+                )
+            except Exception:
+                logger.debug("RemediationCoordinator binding deferred", exc_info=True)
         self.jobs = ScanJobManager(self.engine, max_queued=max_queued_jobs)
         self.usb_monitor = USBMassStorageDaemon(
             self.engine,

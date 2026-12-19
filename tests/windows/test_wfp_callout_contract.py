@@ -36,10 +36,14 @@ class _CtypesWfpConnectEvent(ctypes.Structure):
         ("create_time_100ns", ctypes.c_uint64),
         ("process_id", ctypes.c_uint32),
         ("remote_ipv4_be", ctypes.c_uint32),
+        ("remote_ipv6", ctypes.c_uint8 * 16),
         ("remote_port", ctypes.c_uint16),
         ("protocol", ctypes.c_uint8),
         ("direction_outbound", ctypes.c_uint8),
+        ("is_ipv6", ctypes.c_uint8),
+        ("reserved_pad", ctypes.c_uint8 * 3),
         ("flags", ctypes.c_uint32),
+        ("reserved_align", ctypes.c_uint32),
         ("flow_id", ctypes.c_uint64),
     ]
 
@@ -48,6 +52,7 @@ class _CtypesWfpIndicatorRule(ctypes.Structure):
     _fields_ = [
         ("match_type", ctypes.c_uint32),
         ("ipv4_be", ctypes.c_uint32),
+        ("ipv6", ctypes.c_uint8 * 16),
         ("port", ctypes.c_uint16),
         ("enabled", ctypes.c_uint16),
         ("rule_id", ctypes.c_uint32),
@@ -71,6 +76,7 @@ class _CtypesWfpMetrics(ctypes.Structure):
         ("audit_alerts", ctypes.c_uint64),
         ("blocked_connections", ctypes.c_uint64),
         ("timeout_permits", ctypes.c_uint64),
+        ("emergency_reverts", ctypes.c_uint64),
         ("active_mode", ctypes.c_uint32),
         ("active_policy_version", ctypes.c_uint32),
         ("service_connected", ctypes.c_uint32),
@@ -118,11 +124,14 @@ def test_wfp_native_c_contracts_and_ctypes_abi(tmp_path: Path) -> None:
 #include <stddef.h>
 #include <stdio.h>
 int main(void) {
-    printf("%zu %zu %zu %zu %zu %zu\\n",
+    printf("%zu %zu %zu %zu %zu %zu %zu %zu %zu\\n",
         sizeof(SentinelWfpConnectEvent),
+        offsetof(SentinelWfpConnectEvent, remote_ipv6),
         offsetof(SentinelWfpConnectEvent, remote_port),
+        offsetof(SentinelWfpConnectEvent, is_ipv6),
         offsetof(SentinelWfpConnectEvent, flow_id),
         sizeof(SentinelWfpIndicatorRule),
+        offsetof(SentinelWfpIndicatorRule, ipv6),
         sizeof(SentinelWfpPolicyConfig),
         sizeof(SentinelWfpMetrics));
     return 0;
@@ -138,12 +147,48 @@ int main(void) {
     out = subprocess.run([str(abi_bin)], capture_output=True, text=True, check=True).stdout.strip().split()  # nosec B603
     assert out == [
         str(ctypes.sizeof(_CtypesWfpConnectEvent)),
+        str(_CtypesWfpConnectEvent.remote_ipv6.offset),
         str(_CtypesWfpConnectEvent.remote_port.offset),
+        str(_CtypesWfpConnectEvent.is_ipv6.offset),
         str(_CtypesWfpConnectEvent.flow_id.offset),
         str(ctypes.sizeof(_CtypesWfpIndicatorRule)),
+        str(_CtypesWfpIndicatorRule.ipv6.offset),
         str(ctypes.sizeof(_CtypesWfpPolicyConfig)),
         str(ctypes.sizeof(_CtypesWfpMetrics)),
     ]
+
+
+def test_wfp_wdk_packaging_files_and_inf_contracts() -> None:
+    import xml.etree.ElementTree as ET
+
+    wfp_dir = ROOT / "native" / "sentinel_wfp"
+    vcxproj = wfp_dir / "sentinel_wfp.vcxproj"
+    filters = wfp_dir / "sentinel_wfp.vcxproj.filters"
+    pkgs = wfp_dir / "packages.config"
+    inf_in = wfp_dir / "package" / "sentinel_wfp.inf.in"
+    ps1 = wfp_dir / "package" / "sign_and_stage_wfp_driver.ps1"
+
+    for p in (vcxproj, filters, pkgs, inf_in, ps1):
+        assert p.is_file(), f"Missing WFP WDK packaging file: {p}"
+
+    ET.fromstring(vcxproj.read_text(encoding="utf-8"))
+    ET.fromstring(filters.read_text(encoding="utf-8"))
+    ET.fromstring(pkgs.read_text(encoding="utf-8"))
+
+    vcx_text = vcxproj.read_text(encoding="utf-8")
+    assert "SENTINEL_WDK_BUILD" in vcx_text
+    assert "NDIS630" in vcx_text
+    assert "fwpkclnt.lib" in vcx_text
+
+    inf_text = inf_in.read_text(encoding="utf-8")
+    assert "ServiceType      = 1" in inf_text
+    assert "StartType        = 3" in inf_text
+    assert "CatalogFile = sentinel_wfp.cat" in inf_text
+
+    ps1_text = ps1.read_text(encoding="utf-8")
+    assert 'default_policy_mode = "audit_only"' in ps1_text
+    assert "whql_attested = $false" in ps1_text
+    assert "SentinelLabTestOnly" not in ps1_text
 
 
 def test_correlator_wfp_network_process_chains_and_registry_rollback(tmp_path: Path) -> None:
@@ -336,3 +381,195 @@ def test_correlator_wfp_network_process_chains_and_registry_rollback(tmp_path: P
 
     correlator.close()
     engine.shutdown()
+
+
+def test_registry_rollback_rest_api_and_remediation_binding(tmp_path: Path) -> None:
+    import json
+    import urllib.error
+    import urllib.request
+
+    from sentinel.service.server import SentinelLocalService
+
+    store = DefinitionStore(tmp_path / "defs.db")
+    engine = SentinelEngine(definition_store=store)
+    svc = SentinelLocalService(
+        engine=engine,
+        vault_dir=tmp_path / "vault",
+        host="127.0.0.1",
+        port=0,
+    )
+    svc.start()
+    try:
+        assert engine.response_coordinator.remediation is not None
+        res = engine.evaluate_registry_event(
+            key_path=r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            operation="set_value",
+            value_name="BadRun",
+            value_data="powershell -enc AAAA",
+            process_name=r"C:\Temp\dropper.exe",
+            prior_value_data="legit.exe",
+        )
+        snap_id = res["decision"]["snapshot_id"]
+        assert snap_id.startswith("regsnap-")
+
+        base_url = f"http://127.0.0.1:{svc.port}"
+        headers = {
+            "Authorization": f"Bearer {svc.auth_token}",
+            "Content-Type": "application/json",
+        }
+
+        # Unauthorized call rejected
+        req_unauth = urllib.request.Request(
+            f"{base_url}/api/v1/registry/snapshots/{snap_id}/rollback",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_unauth:
+            urllib.request.urlopen(req_unauth, timeout=5)  # nosec B310
+        assert exc_unauth.value.code == 401
+
+        # Unknown snapshot returns 404
+        req_404 = urllib.request.Request(
+            f"{base_url}/api/v1/registry/snapshots/regsnap-000000000000/rollback",
+            data=b"{}",
+            headers=headers,
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_404:
+            urllib.request.urlopen(req_404, timeout=5)  # nosec B310
+        assert exc_404.value.code == 404
+
+        # Valid rollback returns 200 and updates state
+        req_ok = urllib.request.Request(
+            f"{base_url}/api/v1/registry/snapshots/{snap_id}/rollback",
+            data=b"{}",
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req_ok, timeout=5) as resp:  # nosec B310
+            assert resp.status == 200
+            body = json.loads(resp.read().decode("utf-8"))
+        assert body["restored"] is True
+        assert body["snapshot"]["snapshot_id"] == snap_id
+        assert body["snapshot"]["restored"] is True
+    finally:
+        svc.stop()
+        engine.shutdown()
+
+
+def test_correlator_propagates_signer_status_from_process_graph(tmp_path: Path) -> None:
+    store = DefinitionStore(tmp_path / "defs.db")
+    engine = SentinelEngine(definition_store=store)
+    bridge = WindowsServiceBridge()
+    bridge.apply_policy(PolicySnapshot(policy_version=2, mode=PolicyMode.AUDIT_ONLY).signed())
+    correlator = WindowsEventCorrelator(bridge, engine, coalesce_window_seconds=0.0)
+
+    # Create spoofed unsigned svchost.exe in Temp
+    correlator.process_message(
+        DriverMessage(
+            protocol_version=2,
+            message_type=MessageType.PROCESS_EVENT,
+            payload_length=0,
+            request_id="req-sp1",
+            correlation_id="corr-sp1",
+            timestamp_utc_ns=200_000_000,
+            flags=int(EventFlag.PROCESS_PROTECT),
+            status_code=StatusCode.OK,
+            payload={
+                "process_event": {
+                    "process_event": "create",
+                    "process_id": 6001,
+                    "create_time_100ns": 133700000000001000,
+                    "parent_process_id": 1000,
+                    "image_path": r"C:\Temp\svchost.exe",
+                    "signer_status": "unsigned",
+                    "timestamp_utc_ns": 200_000_000,
+                }
+            },
+        )
+    )
+    spoof_rec = correlator.process_message(
+        DriverMessage(
+            protocol_version=2,
+            message_type=MessageType.FILE_EVENT,
+            payload_length=0,
+            request_id="req-sp2",
+            correlation_id="corr-sp1",
+            timestamp_utc_ns=200_000_500,
+            flags=int(EventFlag.PROCESS_PROTECT),
+            status_code=StatusCode.OK,
+            payload={
+                "process_context": {
+                    "process_id": 6001,
+                    "create_time_100ns": 133700000000001000,
+                    "image_path": r"C:\Temp\svchost.exe",
+                },
+                "registry_event": {
+                    "hive": "HKLM",
+                    "key_path": r"HKLM\System\CurrentControlSet\Services\EvilSvc",
+                    "operation": "set_value",
+                    "value_name": "ImagePath",
+                    "value_data": r"C:\Temp\evil.exe",
+                },
+            },
+        )
+    )
+    assert spoof_rec.policy_action == EventAction.AUDIT_LOG
+
+    # Create verified signed TrustedInstaller in servicing directory
+    correlator.process_message(
+        DriverMessage(
+            protocol_version=2,
+            message_type=MessageType.PROCESS_EVENT,
+            payload_length=0,
+            request_id="req-ti1",
+            correlation_id="corr-ti1",
+            timestamp_utc_ns=200_001_000,
+            flags=int(EventFlag.PROCESS_PROTECT),
+            status_code=StatusCode.OK,
+            payload={
+                "process_event": {
+                    "process_event": "create",
+                    "process_id": 6002,
+                    "create_time_100ns": 133700000000002000,
+                    "parent_process_id": 1000,
+                    "image_path": r"C:\Windows\servicing\TrustedInstaller.exe",
+                    "signer_status": "signed_verified",
+                    "signer_name": "Microsoft Windows",
+                    "timestamp_utc_ns": 200_001_000,
+                }
+            },
+        )
+    )
+    ti_rec = correlator.process_message(
+        DriverMessage(
+            protocol_version=2,
+            message_type=MessageType.FILE_EVENT,
+            payload_length=0,
+            request_id="req-ti2",
+            correlation_id="corr-ti1",
+            timestamp_utc_ns=200_001_500,
+            flags=int(EventFlag.PROCESS_PROTECT),
+            status_code=StatusCode.OK,
+            payload={
+                "process_context": {
+                    "process_id": 6002,
+                    "create_time_100ns": 133700000000002000,
+                    "image_path": r"C:\Windows\servicing\TrustedInstaller.exe",
+                },
+                "registry_event": {
+                    "hive": "HKLM",
+                    "key_path": r"HKLM\System\CurrentControlSet\Services\wuauserv",
+                    "operation": "set_value",
+                    "value_name": "ImagePath",
+                    "value_data": r"C:\Windows\System32\svchost.exe -k netsvcs",
+                },
+            },
+        )
+    )
+    assert ti_rec.policy_action == EventAction.ALLOW
+
+    correlator.close()
+    engine.shutdown()
+

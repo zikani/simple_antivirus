@@ -667,6 +667,38 @@ def _cmd_protection(args: argparse.Namespace) -> int:
                     )
             return EXIT_CLEAN
 
+        if sub == "registry-snapshots":
+            snapshots = engine.get_registry_rollback_snapshots()
+            payload = {"count": len(snapshots), "snapshots": snapshots}
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(f"Registry rollback snapshots: {len(snapshots)}")
+                for snap in snapshots:
+                    state = "restored" if snap.get("restored") else "pending"
+                    print(
+                        f"  [{state}] {snap['snapshot_id']} {snap['key_path']}"
+                        + (f"\\{snap['value_name']}" if snap.get("value_name") else "")
+                        + f" (rule={snap['rule_id']})"
+                    )
+            return EXIT_CLEAN
+
+        if sub == "rollback-registry":
+            snap_id = str(getattr(args, "snapshot_id", "") or "").strip()
+            payload = engine.rollback_registry_snapshot(snap_id)
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                if payload.get("restored"):
+                    snap = payload["snapshot"]
+                    print(
+                        f"Rolled back registry snapshot {snap['snapshot_id']} "
+                        f"({snap['key_path']}, prior={snap.get('prior_value_data')!r})"
+                    )
+                else:
+                    print(f"Rollback failed: {payload.get('reason', 'unknown error')}", file=sys.stderr)
+            return EXIT_CLEAN if payload.get("restored") else EXIT_ERROR
+
         health = engine.get_protection_health().to_dict()
         unified = engine.get_unified_protection_status().to_dict()
         self_defense = engine.get_self_defense_status()
@@ -959,6 +991,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Inspect generation-keyed process graph and correlated behavioral chains.",
     )
     p_prot_pg.set_defaults(func=_cmd_protection)
+
+    p_prot_rs = prot_sub.add_parser(
+        "registry-snapshots",
+        parents=[common],
+        help="List captured reversible registry rollback snapshots.",
+    )
+    p_prot_rs.set_defaults(func=_cmd_protection)
+
+    p_prot_rb = prot_sub.add_parser(
+        "rollback-registry",
+        parents=[common],
+        help="Mark/apply rollback for a captured registry snapshot ID.",
+    )
+    p_prot_rb.add_argument("snapshot_id", help="Snapshot ID (e.g., regsnap-...).")
+    p_prot_rb.set_defaults(func=_cmd_protection)
 
     p_ker = sub.add_parser(
         "kernel",

@@ -158,3 +158,58 @@ def test_registry_backup_remediation_plan_execute_and_rollback(tmp_path: Path) -
     rb = coord.rollback(outcome)
     assert rb.success is True
     assert rb.rolled_back is True
+
+
+def test_registry_identity_hardening_rejects_masquerading_processes() -> None:
+    engine = RegistryPolicyEngine(enforce_mode=False)
+
+    # Spoofed svchost.exe in Temp without verified signature must NOT bypass rules
+    spoof_temp = engine.evaluate(
+        key_path=r"HKLM\System\CurrentControlSet\Services\EvilSvc",
+        operation="set_value",
+        value_name="ImagePath",
+        value_data=r"C:\Temp\evil.exe",
+        process_name=r"C:\Temp\svchost.exe",
+        signer_status="unsigned",
+    )
+    assert spoof_temp.matched is True
+    assert spoof_temp.process_identity_trusted is False
+
+    # Even in a trusted system directory, unsigned TrustedInstaller must NOT bypass self-defense
+    unsigned_ti = engine.evaluate(
+        key_path=r"HKLM\System\CurrentControlSet\Services\SentinelService",
+        operation="set_value",
+        value_name="Start",
+        value_data="4",
+        process_name=r"C:\Windows\servicing\TrustedInstaller.exe",
+        signer_status="unsigned",
+    )
+    assert unsigned_ti.matched is True
+    assert unsigned_ti.rule_id == "REG_SELF_DEFENSE_SERVICE"
+    assert unsigned_ti.process_identity_trusted is False
+
+    # Verified signed TrustedInstaller in servicing dir bypasses standard service maintenance
+    verified_ti = engine.evaluate(
+        key_path=r"HKLM\System\CurrentControlSet\Services\wuauserv",
+        operation="set_value",
+        value_name="ImagePath",
+        value_data=r"C:\Windows\System32\svchost.exe -k netsvcs",
+        process_name=r"C:\Windows\servicing\TrustedInstaller.exe",
+        signer_status="signed_verified",
+        signer_name="Microsoft Windows",
+    )
+    assert verified_ti.matched is False
+    assert verified_ti.process_identity_trusted is True
+
+    # Unknown signer status without verification must fail closed (trigger rule)
+    unknown_svc = engine.evaluate(
+        key_path=r"HKLM\System\CurrentControlSet\Services\SentinelService",
+        operation="set_value",
+        value_name="Start",
+        value_data="4",
+        process_name=r"C:\Windows\System32\msiexec.exe",
+        signer_status="unknown",
+    )
+    assert unknown_svc.matched is True
+    assert unknown_svc.process_identity_trusted is False
+
