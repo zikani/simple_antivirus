@@ -155,6 +155,12 @@ class FirewallPage(QWidget):
         refresh_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         refresh_btn.clicked.connect(self.refresh_data)
         row.addWidget(refresh_btn)
+
+        self.emergency_audit_btn = QPushButton("Emergency Revert to Audit")
+        self.emergency_audit_btn.setProperty("class", "secondaryBtn")
+        self.emergency_audit_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.emergency_audit_btn.clicked.connect(self._emergency_revert_wfp_audit)
+        row.addWidget(self.emergency_audit_btn)
         return row
 
     def _section_head(self, title):
@@ -203,8 +209,15 @@ class FirewallPage(QWidget):
         self.flagged_stat_val = self._build_stat("Flagged endpoints", "0", CORAL, stats_row)
         stats_row.addStretch()
 
+        self.wfp_status_lbl = QLabel(
+            "WFP Bridge: mode=audit_only · status=implemented_not_validated · rules=0"
+        )
+        self.wfp_status_lbl.setStyleSheet(f"color: {TEXT_FAINT}; font-size: 12px;")
+        self.wfp_status_lbl.setWordWrap(True)
+
         card_layout.addLayout(header)
         card_layout.addWidget(self.status_desc)
+        card_layout.addWidget(self.wfp_status_lbl)
         card_layout.addSpacing(8)
         card_layout.addLayout(stats_row)
 
@@ -308,6 +321,53 @@ class FirewallPage(QWidget):
         self.connections_table.horizontalHeader().setStretchLastSection(True)
         return self.connections_table
 
+    def _get_engine(self):
+        return getattr(getattr(self.main_window, "realtime", None), "_engine", None)
+
+    def _sync_wfp_rules(self, rules: list[dict]) -> None:
+        engine = self._get_engine()
+        if engine is None or not hasattr(engine, "upsert_wfp_rule"):
+            return
+        try:
+            for rule in rules:
+                port = rule.get("port")
+                rid = int(rule["id"])
+                if rule.get("action") == "BLOCK" and port:
+                    engine.upsert_wfp_rule(
+                        match_type="port",
+                        value=int(port),
+                        enabled=bool(rule.get("enabled")),
+                        rule_id=rid,
+                        label=str(rule.get("description", "")),
+                    )
+        except Exception:
+            pass
+
+    def _emergency_revert_wfp_audit(self):
+        engine = self._get_engine()
+        if engine is None or not hasattr(engine, "emergency_revert_wfp_audit"):
+            QMessageBox.information(
+                self,
+                "WFP Bridge Unavailable",
+                "Real-time engine WFP bridge is not initialized; default policy remains audit_only.",
+            )
+            return
+        confirm = QMessageBox.question(
+            self,
+            "Confirm Emergency Revert to Audit",
+            "Force the WFP network bridge back into audit_only mode immediately?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        status = engine.emergency_revert_wfp_audit()
+        self.main_window.logger.log(
+            "WARNING",
+            f"WFP emergency revert to {status['active_mode']} (reverts={status['emergency_reverts']})",
+        )
+        self.refresh_data()
+
     def _open_add_rule_dialog(self):
         dlg = AddFirewallRuleDialog(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -327,6 +387,12 @@ class FirewallPage(QWidget):
 
     def _delete_rule(self, rule_id: int):
         self.main_window.db.delete_firewall_rule(rule_id)
+        engine = self._get_engine()
+        if engine is not None and hasattr(engine, "remove_wfp_rule"):
+            try:
+                engine.remove_wfp_rule(int(rule_id))
+            except Exception:
+                pass
         self.refresh_data()
 
     def refresh_data(self):
@@ -338,9 +404,24 @@ class FirewallPage(QWidget):
             " border-radius: 12px; padding: 6px 14px; font-weight: 600; font-size: 12px;"
         )
 
-        # Refresh rules
+        # Refresh rules and sync BLOCK port rules to live WFP bridge
         _clear_layout(self.rules_list_layout)
         rules = self.main_window.db.get_firewall_rules()
+        self._sync_wfp_rules(rules)
+        engine = self._get_engine()
+        if engine is not None and hasattr(engine, "get_wfp_status"):
+            try:
+                wfp = engine.get_wfp_status()
+                self.wfp_status_lbl.setText(
+                    f"WFP Bridge: mode={wfp['active_mode']} · "
+                    f"status={wfp['implementation_status']} · "
+                    f"rules={wfp['rule_count']} · "
+                    f"inspected={wfp['events_inspected']} · "
+                    f"blocked={wfp['connections_blocked']} · "
+                    f"reverts={wfp['emergency_reverts']}"
+                )
+            except Exception:
+                pass
         if not rules:
             empty = QLabel(
                 "No custom monitoring rules configured yet. Add a rule to flag or track specific ports."

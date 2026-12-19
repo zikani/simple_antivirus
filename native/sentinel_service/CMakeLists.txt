@@ -13,8 +13,12 @@ endif()
 add_library(sentinel_service_core STATIC
     src/protocol_validator.c
     src/service_core.c
+    src/wfp_ioctl_client.c
 )
-target_include_directories(sentinel_service_core PUBLIC include)
+target_include_directories(sentinel_service_core PUBLIC
+    include
+    ../sentinel_wfp/include
+)
 
 add_executable(SentinelService
     src/win_service_main.c

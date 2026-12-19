@@ -573,3 +573,154 @@ def test_correlator_propagates_signer_status_from_process_graph(tmp_path: Path) 
     correlator.close()
     engine.shutdown()
 
+
+def test_wfp_lab_script_and_ioctl_client_files() -> None:
+    lab_ps1 = ROOT / "native" / "sentinel_wfp" / "package" / "wfp_lab_verify.ps1"
+    assert lab_ps1.is_file()
+    text = lab_ps1.read_text(encoding="utf-8")
+    assert "testsigning" in text
+    assert "sentinel_wfp_lab_test.cer" in text
+    assert "sc.exe start sentinel_wfp" in text
+    assert (ROOT / "native" / "sentinel_service" / "include" / "wfp_ioctl_client.h").is_file()
+    assert (ROOT / "native" / "sentinel_service" / "src" / "wfp_ioctl_client.c").is_file()
+
+
+def test_wfp_rules_rest_and_cli_controls(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import json
+    import urllib.error
+    import urllib.request
+
+    from sentinel.cli.main import main as cli_main
+    from sentinel.service.server import SentinelLocalService
+
+    store = DefinitionStore(tmp_path / "defs.db")
+    engine = SentinelEngine(definition_store=store)
+    svc = SentinelLocalService(
+        engine=engine,
+        vault_dir=tmp_path / "vault",
+        host="127.0.0.1",
+        port=0,
+    )
+    svc.start()
+    try:
+        base_url = f"http://127.0.0.1:{svc.port}"
+        headers = {
+            "Authorization": f"Bearer {svc.auth_token}",
+            "Content-Type": "application/json",
+        }
+
+        # Unauthorized POST rejected
+        req_unauth = urllib.request.Request(
+            f"{base_url}/api/v1/wfp/rules",
+            data=json.dumps({"match_type": "port", "value": 8443}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_unauth:
+            urllib.request.urlopen(req_unauth, timeout=5)  # nosec B310
+        assert exc_unauth.value.code == 401
+
+        # Invalid IP rejected with 400
+        req_bad = urllib.request.Request(
+            f"{base_url}/api/v1/wfp/rules",
+            data=json.dumps({"match_type": "ipv4", "value": "999.999.999.999"}).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_bad:
+            urllib.request.urlopen(req_bad, timeout=5)  # nosec B310
+        assert exc_bad.value.code == 400
+
+        # Valid port + IPv4 + IPv6 rules accepted
+        for payload in (
+            {"match_type": "port", "value": 8443, "label": "Lab port"},
+            {"match_type": "ipv4", "value": "203.0.113.10", "label": "Lab IPv4"},
+            {"match_type": "ipv6", "value": "2001:0db8::1", "label": "Lab IPv6"},
+        ):
+            req = urllib.request.Request(
+                f"{base_url}/api/v1/wfp/rules",
+                data=json.dumps(payload).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310
+                assert resp.status == 200
+                body = json.loads(resp.read().decode("utf-8"))
+                assert body["status"]["active_mode"] == "audit_only"
+                assert body["status"]["driver_validated"] is False
+
+        # GET status returns all 3 rules
+        req_status = urllib.request.Request(f"{base_url}/api/v1/wfp/status", headers=headers)
+        with urllib.request.urlopen(req_status, timeout=5) as resp:  # nosec B310
+            assert resp.status == 200
+            status_body = json.loads(resp.read().decode("utf-8"))
+        assert status_body["rule_count"] == 3
+        first_id = status_body["rules"][0]["rule_id"]
+
+        # Verify custom IPv6 rule alerts in audit_only mode without blocking
+        dec = engine._get_parity_manager().wfp.evaluate_connection(
+            process_id=4242,
+            remote_addr="2001:db8::1",
+            remote_port=443,
+            enforce=False,
+        )
+        assert dec.allowed is True
+        assert "IPv6" in dec.reason
+
+        # Delete existing rule -> 200; delete again -> 404
+        req_del = urllib.request.Request(
+            f"{base_url}/api/v1/wfp/rules/{first_id}/delete",
+            data=b"{}",
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req_del, timeout=5) as resp:  # nosec B310
+            assert resp.status == 200
+            del_body = json.loads(resp.read().decode("utf-8"))
+        assert del_body["removed"] is True
+        assert del_body["status"]["rule_count"] == 2
+
+        with pytest.raises(urllib.error.HTTPError) as exc_404:
+            urllib.request.urlopen(req_del, timeout=5)  # nosec B310
+        assert exc_404.value.code == 404
+
+        # Emergency audit revert increments counter and locks bridge into audit_only even if enforce=True
+        req_em = urllib.request.Request(
+            f"{base_url}/api/v1/wfp/emergency-audit",
+            data=b"{}",
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req_em, timeout=5) as resp:  # nosec B310
+            assert resp.status == 200
+            em_body = json.loads(resp.read().decode("utf-8"))
+        assert em_body["active_mode"] == "audit_only"
+        assert em_body["emergency_reverts"] == 1
+
+        dec_locked = engine._get_parity_manager().wfp.evaluate_connection(
+            process_id=4242,
+            remote_addr="2001:db8::1",
+            remote_port=443,
+            enforce=True,
+        )
+        assert dec_locked.allowed is True
+        assert "IPv6" in dec_locked.reason
+    finally:
+        svc.stop()
+        engine.shutdown()
+
+    # CLI smoke test for WFP subcommands
+    assert cli_main(["protection", "wfp-status", "--json"]) == 0
+    cli_status = json.loads(capsys.readouterr().out)
+    assert cli_status["active_mode"] == "audit_only"
+    assert cli_status["driver_validated"] is False
+
+    assert cli_main(["protection", "wfp-add-rule", "ipv6", "2001:db8::2", "--rule-id", "77", "--json"]) == 0
+    added = json.loads(capsys.readouterr().out)
+    assert added["rule"]["rule_id"] == 77
+
+    assert cli_main(["protection", "wfp-emergency-audit", "--json"]) == 0
+    em_cli = json.loads(capsys.readouterr().out)
+    assert em_cli["emergency_reverts"] >= 1
+
+

@@ -699,6 +699,69 @@ def _cmd_protection(args: argparse.Namespace) -> int:
                     print(f"Rollback failed: {payload.get('reason', 'unknown error')}", file=sys.stderr)
             return EXIT_CLEAN if payload.get("restored") else EXIT_ERROR
 
+        if sub == "wfp-status":
+            payload = engine.get_wfp_status()
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(
+                    f"WFP bridge: mode={payload['active_mode']} "
+                    f"policy_v={payload['policy_version']} "
+                    f"rules={payload['rule_count']} "
+                    f"inspected={payload['events_inspected']} "
+                    f"blocked={payload['connections_blocked']} "
+                    f"emergency_reverts={payload['emergency_reverts']} "
+                    f"validated={payload['driver_validated']}"
+                )
+            return EXIT_CLEAN
+
+        if sub == "wfp-add-rule":
+            try:
+                rule = engine.upsert_wfp_rule(
+                    match_type=str(args.match_type),
+                    value=str(args.value),
+                    enabled=not bool(getattr(args, "disabled", False)),
+                    rule_id=getattr(args, "rule_id", None),
+                    label=str(getattr(args, "label", "") or ""),
+                )
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return EXIT_ERROR
+            payload = {"rule": rule, "status": engine.get_wfp_status()}
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(
+                    f"Added WFP rule #{rule['rule_id']}: {rule['match_type']}={rule['value']} "
+                    f"(enabled={rule['enabled']})"
+                )
+            return EXIT_CLEAN
+
+        if sub == "wfp-remove-rule":
+            rid = int(args.rule_id)
+            removed = engine.remove_wfp_rule(rid)
+            payload = {"removed": removed, "rule_id": rid}
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                if removed:
+                    print(f"Removed WFP rule #{rid}.")
+                else:
+                    print(f"WFP rule #{rid} not found.", file=sys.stderr)
+            return EXIT_CLEAN if removed else EXIT_ERROR
+
+        if sub == "wfp-emergency-audit":
+            payload = engine.emergency_revert_wfp_audit()
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(
+                    f"WFP bridge reverted to {payload['active_mode']} "
+                    f"(policy_v={payload['policy_version']}, "
+                    f"emergency_reverts={payload['emergency_reverts']})"
+                )
+            return EXIT_CLEAN
+
         health = engine.get_protection_health().to_dict()
         unified = engine.get_unified_protection_status().to_dict()
         self_defense = engine.get_self_defense_status()
@@ -1006,6 +1069,40 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_prot_rb.add_argument("snapshot_id", help="Snapshot ID (e.g., regsnap-...).")
     p_prot_rb.set_defaults(func=_cmd_protection)
+
+    p_prot_ws = prot_sub.add_parser(
+        "wfp-status",
+        parents=[common],
+        help="Show live WFP network bridge status, counters, and rules.",
+    )
+    p_prot_ws.set_defaults(func=_cmd_protection)
+
+    p_prot_wa = prot_sub.add_parser(
+        "wfp-add-rule",
+        parents=[common],
+        help="Add or update a WFP indicator rule (port, ipv4, or ipv6).",
+    )
+    p_prot_wa.add_argument("match_type", choices=["port", "ipv4", "ipv6"], help="Rule match type.")
+    p_prot_wa.add_argument("value", help="Port number (1-65535), IPv4 address, or IPv6 address.")
+    p_prot_wa.add_argument("--rule-id", type=int, default=None, help="Optional numeric rule ID.")
+    p_prot_wa.add_argument("--label", default="", help="Optional human-readable rule label.")
+    p_prot_wa.add_argument("--disabled", action="store_true", help="Create the rule disabled.")
+    p_prot_wa.set_defaults(func=_cmd_protection)
+
+    p_prot_wr = prot_sub.add_parser(
+        "wfp-remove-rule",
+        parents=[common],
+        help="Remove a WFP indicator rule by numeric ID.",
+    )
+    p_prot_wr.add_argument("rule_id", type=int, help="Numeric WFP rule ID to remove.")
+    p_prot_wr.set_defaults(func=_cmd_protection)
+
+    p_prot_we = prot_sub.add_parser(
+        "wfp-emergency-audit",
+        parents=[common],
+        help="Immediately revert the WFP network bridge to audit_only mode.",
+    )
+    p_prot_we.set_defaults(func=_cmd_protection)
 
     p_ker = sub.add_parser(
         "kernel",

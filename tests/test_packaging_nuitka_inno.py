@@ -166,6 +166,14 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
     dist_pkg = tmp_path / "drv_dist"
     dist_pkg.mkdir(parents=True, exist_ok=True)
     (dist_pkg / "sentinel_minifilter.sys").write_bytes(b"MZ_SYS")
+    wfp_pkg_dir = fake_repo / "native" / "sentinel_wfp" / "package"
+    wfp_pkg_dir.mkdir(parents=True, exist_ok=True)
+    (wfp_pkg_dir / "sentinel_wfp.inf.in").write_text("[Version]\n", encoding="utf-8")
+    (wfp_pkg_dir / "sign_and_stage_wfp_driver.ps1").write_text("# sign wfp\n", encoding="utf-8")
+    (wfp_pkg_dir / "wfp_lab_verify.ps1").write_text("# verify wfp\n", encoding="utf-8")
+    wfp_dist_pkg = tmp_path / "wfp_dist"
+    wfp_dist_pkg.mkdir(parents=True, exist_ok=True)
+    (wfp_dist_pkg / "sentinel_wfp.sys").write_bytes(b"MZ_WFP_SYS")
 
     result_full = build_nuitka.stage_installer_payload(
         [gui_cfg, cli_cfg, svc_cfg],
@@ -173,6 +181,7 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
         repo_root=fake_repo,
         native_service_bin=fake_native_svc,
         driver_package_dir=dist_pkg,
+        wfp_package_dir=wfp_dist_pkg,
     )
     assert (result_full / "LICENSE").is_file()
     assert (result_full / "NOTICE").is_file()
@@ -181,6 +190,10 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
     assert (result_full / "driver_lab" / "lab_vm_verify.ps1").is_file()
     assert (result_full / "driver_lab" / "sentinel_minifilter.inf.in").is_file()
     assert (result_full / "driver_lab" / "package" / "sentinel_minifilter.sys").read_bytes() == b"MZ_SYS"
+    assert (result_full / "driver_lab" / "wfp" / "sign_and_stage_wfp_driver.ps1").is_file()
+    assert (result_full / "driver_lab" / "wfp" / "wfp_lab_verify.ps1").is_file()
+    assert (result_full / "driver_lab" / "wfp" / "sentinel_wfp.inf.in").is_file()
+    assert (result_full / "driver_lab" / "wfp" / "package" / "sentinel_wfp.sys").read_bytes() == b"MZ_WFP_SYS"
 
 
 def test_compiled_ui_icons_load_without_external_icons_loader(

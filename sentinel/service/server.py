@@ -416,6 +416,10 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 )
                 return
 
+            if path == "/api/v1/wfp/status":
+                self._send_json(HTTPStatus.OK, service.engine.get_wfp_status())
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:
@@ -821,6 +825,71 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     self._send_json(HTTPStatus.NOT_FOUND, result)
                     return
                 self._send_json(HTTPStatus.OK, result)
+                return
+
+            if path == "/api/v1/wfp/rules":
+                body = self._read_json_body()
+                if body is None:
+                    return
+                try:
+                    raw_match_type = _validate_text_field(
+                        body.get("match_type"), field="match_type", max_len=16
+                    ).lower()
+                    if "value" not in body:
+                        raise ValueError("Field 'value' is required")
+                    raw_val = body["value"]
+                    if not isinstance(raw_val, (str, int)) or isinstance(raw_val, bool):
+                        raise ValueError("Field 'value' must be a string or integer")
+                    enabled = _validate_optional_bool(body, "enabled", True)
+                    rule_id: Optional[int] = None
+                    if body.get("rule_id") is not None:
+                        rule_id = _validate_optional_int(
+                            body, "rule_id", 1, min_val=1, max_val=0xFFFFFFFF
+                        )
+                    label = ""
+                    if body.get("label") is not None:
+                        label = _validate_text_field(
+                            body["label"], field="label", max_len=128
+                        )
+                    rule = service.engine.upsert_wfp_rule(
+                        match_type=raw_match_type,
+                        value=raw_val,
+                        enabled=enabled,
+                        rule_id=rule_id,
+                        label=label,
+                    )
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"rule": rule, "status": service.engine.get_wfp_status()},
+                )
+                return
+
+            if path.startswith("/api/v1/wfp/rules/") and path.endswith("/delete"):
+                raw_rid = path[len("/api/v1/wfp/rules/") : -len("/delete")].strip("/")
+                if not raw_rid.isdigit() or int(raw_rid) < 1:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid rule_id format"})
+                    return
+                if self._read_json_body() is None:
+                    return
+                rid = int(raw_rid)
+                removed = service.engine.remove_wfp_rule(rid)
+                if not removed:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "WFP rule not found"})
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"removed": True, "rule_id": rid, "status": service.engine.get_wfp_status()},
+                )
+                return
+
+            if path == "/api/v1/wfp/emergency-audit":
+                if self._read_json_body() is None:
+                    return
+                status = service.engine.emergency_revert_wfp_audit()
+                self._send_json(HTTPStatus.OK, status)
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})

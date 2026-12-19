@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -2031,13 +2032,169 @@ class WFPNetworkDecision:
 
 
 class WFPNetworkMonitorBridge:
-    """User-mode counterpart to Windows Filtering Platform (WFP) callout C2/port checks."""
+    """User-mode counterpart to Windows Filtering Platform (WFP) callout C2/port checks.
+
+    Defaults strictly to ``audit_only`` mode and reports ``driver_validated=False``
+    until Windows WDK/HLK/VM verification runs complete.
+    """
+
+    MAX_RULES = 256
+    VALID_MATCH_TYPES = frozenset({"port", "ipv4", "ipv6"})
 
     def __init__(self, definition_store: Any = None) -> None:
         self._store = definition_store
         self._lock = threading.Lock()
+        self._rules: dict[int, dict[str, Any]] = {}
+        self._next_rule_id = 1
+        self.active_mode = "audit_only"
+        self._emergency_locked_audit = False
+        self.policy_version = 1
         self.events_inspected = 0
+        self.audit_alerts = 0
         self.connections_blocked = 0
+        self.emergency_reverts = 0
+
+    @classmethod
+    def _normalize_rule(
+        cls,
+        *,
+        match_type: str,
+        value: str | int,
+        enabled: bool = True,
+        rule_id: Optional[int] = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        mtype = str(match_type or "").strip().lower()
+        if mtype not in cls.VALID_MATCH_TYPES:
+            raise ValueError(f"Invalid match_type {match_type!r}; expected one of port, ipv4, ipv6")
+        if not isinstance(enabled, bool):
+            raise ValueError("Field 'enabled' must be a boolean")
+        if rule_id is not None:
+            if isinstance(rule_id, bool) or not isinstance(rule_id, int) or rule_id < 1 or rule_id > 0xFFFFFFFF:
+                raise ValueError("Field 'rule_id' must be an integer between 1 and 4294967295")
+
+        norm_value: str
+        port_val = 0
+        if mtype == "port":
+            if isinstance(value, bool):
+                raise ValueError("Port must be an integer between 1 and 65535")
+            try:
+                port_val = int(str(value).strip())
+            except ValueError as exc:
+                raise ValueError(f"Invalid port {value!r}") from exc
+            if port_val < 1 or port_val > 65535:
+                raise ValueError("Port must be between 1 and 65535")
+            norm_value = str(port_val)
+        elif mtype == "ipv4":
+            addr = ipaddress.IPv4Address(str(value).strip())
+            if addr.is_unspecified:
+                raise ValueError("IPv4 rule cannot be 0.0.0.0")
+            norm_value = str(addr)
+        else:
+            addr6 = ipaddress.IPv6Address(str(value).strip())
+            if addr6.is_unspecified:
+                raise ValueError("IPv6 rule cannot be ::")
+            norm_value = addr6.compressed
+
+        clean_label = str(label or "").strip()[:128]
+        return {
+            "rule_id": rule_id,
+            "match_type": mtype,
+            "value": norm_value,
+            "port": port_val,
+            "enabled": enabled,
+            "label": clean_label,
+        }
+
+    def upsert_rule(
+        self,
+        *,
+        match_type: str,
+        value: str | int,
+        enabled: bool = True,
+        rule_id: Optional[int] = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        normalized = self._normalize_rule(
+            match_type=match_type,
+            value=value,
+            enabled=enabled,
+            rule_id=rule_id,
+            label=label,
+        )
+        with self._lock:
+            rid = normalized["rule_id"]
+            if rid is None:
+                rid = self._next_rule_id
+                while rid in self._rules:
+                    rid += 1
+                self._next_rule_id = rid + 1
+            else:
+                self._next_rule_id = max(self._next_rule_id, rid + 1)
+            if rid not in self._rules and len(self._rules) >= self.MAX_RULES:
+                raise ValueError(f"WFP rule table capacity reached ({self.MAX_RULES})")
+            normalized["rule_id"] = rid
+            self._rules[rid] = normalized
+            self.policy_version += 1
+            return dict(normalized)
+
+    def add_rule(
+        self,
+        *,
+        match_type: str,
+        value: str | int,
+        enabled: bool = True,
+        rule_id: Optional[int] = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        return self.upsert_rule(
+            match_type=match_type,
+            value=value,
+            enabled=enabled,
+            rule_id=rule_id,
+            label=label,
+        )
+
+    def remove_rule(self, rule_id: int) -> bool:
+        if isinstance(rule_id, bool) or not isinstance(rule_id, int) or rule_id < 1:
+            raise ValueError("rule_id must be a positive integer")
+        with self._lock:
+            removed = self._rules.pop(rule_id, None) is not None
+            if removed:
+                self.policy_version += 1
+            return removed
+
+    def list_rules(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(self._rules[rid]) for rid in sorted(self._rules)]
+
+    def emergency_revert_audit(self) -> dict[str, Any]:
+        with self._lock:
+            self.active_mode = "audit_only"
+            self._emergency_locked_audit = True
+            self.emergency_reverts += 1
+            self.policy_version += 1
+            return self._status_unlocked()
+
+    def _status_unlocked(self) -> dict[str, Any]:
+        rules = [dict(self._rules[rid]) for rid in sorted(self._rules)]
+        return {
+            "active_mode": self.active_mode,
+            "default_mode": "audit_only",
+            "policy_version": self.policy_version,
+            "events_inspected": self.events_inspected,
+            "audit_alerts": self.audit_alerts,
+            "connections_blocked": self.connections_blocked,
+            "emergency_reverts": self.emergency_reverts,
+            "rule_count": len(rules),
+            "rules": rules,
+            "driver_validated": False,
+            "implementation_status": "implemented_not_validated",
+        }
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return self._status_unlocked()
 
     def evaluate_connection(
         self,
@@ -2062,6 +2219,13 @@ class WFPNetworkMonitorBridge:
 
         host_norm = remote_host.strip().lower()
         addr_norm = remote_addr.strip().lower()
+        addr_obj: Optional[ipaddress.IPv4Address | ipaddress.IPv6Address] = None
+        if addr_norm:
+            try:
+                addr_obj = ipaddress.ip_address(addr_norm)
+            except ValueError:
+                addr_obj = None
+
         reasons: list[str] = []
         if int(remote_port) in bad_ports:
             reasons.append(f"Suspicious C2 port {remote_port}")
@@ -2070,10 +2234,25 @@ class WFPNetworkMonitorBridge:
         if addr_norm and addr_norm in bad_hosts:
             reasons.append(f"Malicious indicator IP {remote_addr}")
 
-        flagged = len(reasons) > 0
-        allowed = not (flagged and enforce)
         with self._lock:
+            for rule in self._rules.values():
+                if not rule["enabled"]:
+                    continue
+                mtype = rule["match_type"]
+                if mtype == "port" and int(remote_port) == rule["port"]:
+                    reasons.append(f"Custom WFP port rule #{rule['rule_id']} ({rule['port']})")
+                elif mtype == "ipv4" and isinstance(addr_obj, ipaddress.IPv4Address):
+                    if str(addr_obj) == rule["value"]:
+                        reasons.append(f"Custom WFP IPv4 rule #{rule['rule_id']} ({rule['value']})")
+                elif mtype == "ipv6" and isinstance(addr_obj, ipaddress.IPv6Address):
+                    if addr_obj.compressed == rule["value"]:
+                        reasons.append(f"Custom WFP IPv6 rule #{rule['rule_id']} ({rule['value']})")
+
+            flagged = len(reasons) > 0
+            allowed = not (flagged and enforce and not self._emergency_locked_audit)
             self.events_inspected += 1
+            if flagged and allowed:
+                self.audit_alerts += 1
             if not allowed:
                 self.connections_blocked += 1
 

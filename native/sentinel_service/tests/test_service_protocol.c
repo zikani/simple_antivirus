@@ -1,4 +1,5 @@
 #include "sentinel_service.h"
+#include "wfp_ioctl_client.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -514,6 +515,72 @@ static void test_utf16_malformed_boundaries_and_overflows(void) {
     TEST_CHECK(sentinel_validate_amsi_request(&amsi) == SENTINEL_STATUS_INVALID_LENGTH);
 }
 
+static void test_wfp_ioctl_client_builders_and_guards(void) {
+    SentinelWfpClient client;
+    SentinelWfpPolicyConfig cfg;
+    SentinelWfpIndicatorRule rule;
+    SentinelWfpMetrics metrics;
+    uint8_t ipv6[16];
+    uint8_t zero_ipv6[16];
+
+    sentinel_wfp_client_init(&client);
+    TEST_CHECK(client.connected == 0u);
+    TEST_CHECK(client.last_mode == (uint32_t)SENTINEL_WFP_MODE_AUDIT);
+
+    TEST_CHECK(sentinel_wfp_client_is_valid_mode((uint32_t)SENTINEL_WFP_MODE_TELEMETRY_ONLY) == 1);
+    TEST_CHECK(sentinel_wfp_client_is_valid_mode((uint32_t)SENTINEL_WFP_MODE_AUDIT) == 1);
+    TEST_CHECK(sentinel_wfp_client_is_valid_mode((uint32_t)SENTINEL_WFP_MODE_CONTROLLED_BLOCK) == 1);
+    TEST_CHECK(sentinel_wfp_client_is_valid_mode(0u) == 0);
+    TEST_CHECK(sentinel_wfp_client_is_valid_mode(99u) == 0);
+
+    TEST_CHECK(sentinel_wfp_build_policy_cfg(&cfg, 1u, (uint32_t)SENTINEL_WFP_MODE_AUDIT, 150u) == SENTINEL_WFP_CLIENT_OK);
+    TEST_CHECK(cfg.magic == SENTINEL_WFP_POLICY_CFG_MAGIC);
+    TEST_CHECK(cfg.protocol_version == SENTINEL_WFP_PROTO_VERSION);
+    TEST_CHECK(cfg.policy_version == 1u);
+    TEST_CHECK(cfg.mode == (uint32_t)SENTINEL_WFP_MODE_AUDIT);
+    TEST_CHECK(cfg.service_timeout_ms == 150u);
+    TEST_CHECK(sentinel_wfp_build_policy_cfg(&cfg, 0u, (uint32_t)SENTINEL_WFP_MODE_AUDIT, 150u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+    TEST_CHECK(sentinel_wfp_build_policy_cfg(&cfg, 1u, 99u, 150u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+    TEST_CHECK(sentinel_wfp_build_policy_cfg(&cfg, 1u, (uint32_t)SENTINEL_WFP_MODE_AUDIT, 0u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+    TEST_CHECK(sentinel_wfp_build_policy_cfg(&cfg, 1u, (uint32_t)SENTINEL_WFP_MODE_AUDIT, SENTINEL_WFP_MAX_TIMEOUT_MS + 1u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+
+    TEST_CHECK(sentinel_wfp_build_port_rule(&rule, 10u, 4444u, 1u) == SENTINEL_WFP_CLIENT_OK);
+    TEST_CHECK(rule.match_type == (uint32_t)SENTINEL_WFP_MATCH_PORT);
+    TEST_CHECK(rule.port == 4444u);
+    TEST_CHECK(rule.enabled == 1u);
+    TEST_CHECK(sentinel_wfp_build_port_rule(&rule, 0u, 4444u, 1u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+    TEST_CHECK(sentinel_wfp_build_port_rule(&rule, 10u, 0u, 1u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+
+    TEST_CHECK(sentinel_wfp_build_ipv4_rule(&rule, 11u, 0x01020304u, 1u) == SENTINEL_WFP_CLIENT_OK);
+    TEST_CHECK(rule.match_type == (uint32_t)SENTINEL_WFP_MATCH_IPV4);
+    TEST_CHECK(rule.ipv4_be == 0x01020304u);
+    TEST_CHECK(sentinel_wfp_build_ipv4_rule(&rule, 11u, 0u, 1u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+
+    memset(zero_ipv6, 0, sizeof(zero_ipv6));
+    memset(ipv6, 0, sizeof(ipv6));
+    ipv6[0] = 0x20u;
+    ipv6[1] = 0x01u;
+    ipv6[2] = 0x0du;
+    ipv6[3] = 0xb8u;
+    ipv6[15] = 0x01u;
+    TEST_CHECK(sentinel_wfp_build_ipv6_rule(&rule, 12u, ipv6, 1u) == SENTINEL_WFP_CLIENT_OK);
+    TEST_CHECK(rule.match_type == (uint32_t)SENTINEL_WFP_MATCH_IPV6);
+    TEST_CHECK(memcmp(rule.ipv6, ipv6, 16u) == 0);
+    TEST_CHECK(sentinel_wfp_build_ipv6_rule(&rule, 12u, zero_ipv6, 1u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+    TEST_CHECK(sentinel_wfp_build_ipv6_rule(&rule, 12u, NULL, 1u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+
+#ifndef _WIN32
+    TEST_CHECK(sentinel_wfp_client_open(&client) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
+    TEST_CHECK(sentinel_wfp_client_set_policy(&client, &cfg) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
+    TEST_CHECK(sentinel_wfp_client_upsert_rule(&client, &rule) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
+    TEST_CHECK(sentinel_wfp_client_remove_rule(&client, 12u) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
+    TEST_CHECK(sentinel_wfp_client_remove_rule(&client, 0u) == SENTINEL_WFP_CLIENT_ERR_INVALID_ARG);
+    TEST_CHECK(sentinel_wfp_client_emergency_audit(&client) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
+    TEST_CHECK(sentinel_wfp_client_get_metrics(&client, &metrics) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
+#endif
+    sentinel_wfp_client_close(&client);
+}
+
 int main(void) {
     test_protocol_validation_rejects_bad_messages();
     test_driver_record_protocol_validation_and_ingestion();
@@ -523,6 +590,7 @@ int main(void) {
     test_service_crash_recovery_utf16_validation_and_throughput();
     test_defender_parity_ops_amsi_and_wfp_validators();
     test_utf16_malformed_boundaries_and_overflows();
+    test_wfp_ioctl_client_builders_and_guards();
     printf("All native service & protocol C tests passed.\n");
     return 0;
 }

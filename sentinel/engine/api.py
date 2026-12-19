@@ -257,6 +257,51 @@ class SentinelEngine:
         """Return live K1-K5 Defender-parity telemetry (ELAM, service, AMSI, WFP, Ob/Cm)."""
         return self._get_parity_manager().parity_status()
 
+    def get_wfp_status(self) -> dict[str, Any]:
+        """Return live WFP callout bridge status, rules, and counters."""
+        return self._get_parity_manager().wfp.status()
+
+    def upsert_wfp_rule(
+        self,
+        *,
+        match_type: str,
+        value: str | int,
+        enabled: bool = True,
+        rule_id: Optional[int] = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        """Add or update a WFP indicator rule (port, IPv4, or IPv6) in the bridge."""
+        rule = self._get_parity_manager().wfp.upsert_rule(
+            match_type=match_type,
+            value=value,
+            enabled=enabled,
+            rule_id=rule_id,
+            label=label,
+        )
+        return rule
+
+    def remove_wfp_rule(self, rule_id: int) -> bool:
+        """Remove a WFP indicator rule by numeric ID."""
+        return self._get_parity_manager().wfp.remove_rule(rule_id)
+
+    def emergency_revert_wfp_audit(self) -> dict[str, Any]:
+        """Force the WFP bridge back into audit_only mode immediately."""
+        status = self._get_parity_manager().wfp.emergency_revert_audit()
+        self.incident_timeline.append(
+            event_id=f"wfp-audit-{status['emergency_reverts']}",
+            event_type="wfp_emergency_audit",
+            severity="warning",
+            verdict="clean",
+            stage="observe",
+            target="SentinelWfp",
+            process_image="sentinel_engine",
+            reason_code="wfp_emergency_revert_audit",
+            explanation="WFP network bridge reverted to audit_only mode.",
+            policy_version=int(status["policy_version"]),
+            metadata={"emergency_reverts": status["emergency_reverts"]},
+        )
+        return status
+
     def get_capabilities(
         self, *, include_windows_diagnostics: bool = False
     ) -> dict[str, Any]:

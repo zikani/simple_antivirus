@@ -2,6 +2,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include "sentinel_service.h"
+#include "wfp_ioctl_client.h"
 
 #include <windows.h>
 #include <fltuser.h>
@@ -39,6 +40,28 @@ static SERVICE_STATUS g_service_status;
 static HANDLE g_stop_event = NULL;
 static CRITICAL_SECTION g_ctx_lock;
 static SentinelServiceContext g_service_ctx;
+static SentinelWfpClient g_wfp_client;
+
+static void try_init_wfp_audit_policy(void) {
+    SentinelWfpPolicyConfig cfg;
+    sentinel_wfp_client_init(&g_wfp_client);
+    if (sentinel_wfp_client_open(&g_wfp_client) == SENTINEL_WFP_CLIENT_OK) {
+        if (sentinel_wfp_build_policy_cfg(
+                &cfg,
+                1u,
+                (uint32_t)SENTINEL_WFP_MODE_AUDIT,
+                150u) == SENTINEL_WFP_CLIENT_OK) {
+            (void)sentinel_wfp_client_set_policy(&g_wfp_client, &cfg);
+        }
+    }
+}
+
+static void shutdown_wfp_client(void) {
+    if (g_wfp_client.connected) {
+        (void)sentinel_wfp_client_emergency_audit(&g_wfp_client);
+    }
+    sentinel_wfp_client_close(&g_wfp_client);
+}
 
 static void report_service_status(DWORD state, DWORD exit_code, DWORD wait_hint) {
     static DWORD checkpoint = 1;
@@ -473,6 +496,7 @@ static void WINAPI service_main(DWORD argc, LPSTR* argv) {
         return;
     }
 
+    try_init_wfp_audit_policy();
     port_thread = CreateThread(NULL, 0, filter_port_worker, NULL, 0, NULL);
     report_service_status(SERVICE_RUNNING, NO_ERROR, 0);
 
@@ -482,6 +506,7 @@ static void WINAPI service_main(DWORD argc, LPSTR* argv) {
         WaitForSingleObject(port_thread, 3000);
         CloseHandle(port_thread);
     }
+    shutdown_wfp_client();
     CloseHandle(g_stop_event);
     sentinel_svc_stop(&g_service_ctx);
     DeleteCriticalSection(&g_ctx_lock);
@@ -499,6 +524,7 @@ int main(int argc, char** argv) {
         sentinel_svc_init(&g_service_ctx);
         sentinel_svc_start(&g_service_ctx);
         g_stop_event = CreateEventA(NULL, TRUE, FALSE, NULL);
+        try_init_wfp_audit_policy();
         port_thread = CreateThread(NULL, 0, filter_port_worker, NULL, 0, NULL);
         printf("SentinelService console IPC listening on %s\n", SENTINEL_IPC_PIPE_NAME);
         fflush(stdout);
@@ -507,6 +533,7 @@ int main(int argc, char** argv) {
             WaitForSingleObject(port_thread, 3000);
             CloseHandle(port_thread);
         }
+        shutdown_wfp_client();
         if (g_stop_event != NULL) {
             CloseHandle(g_stop_event);
         }

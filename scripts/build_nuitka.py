@@ -225,6 +225,7 @@ def stage_installer_payload(
     *,
     native_service_bin: Path | None = None,
     driver_package_dir: Path | None = None,
+    wfp_package_dir: Path | None = None,
 ) -> Path:
     """Assemble clean installer staging directory from Nuitka target outputs."""
     if stage_dir.exists():
@@ -302,6 +303,27 @@ def stage_installer_payload(
         if pkg_candidate is not None and Path(pkg_candidate).is_dir():
             shutil.copytree(pkg_candidate, driver_lab_dir / "package", dirs_exist_ok=True)
 
+    wfp_pkg_src = repo_root / "native" / "sentinel_wfp" / "package"
+    if wfp_pkg_src.is_dir():
+        wfp_lab_dir = stage_dir / "driver_lab" / "wfp"
+        wfp_lab_dir.mkdir(parents=True, exist_ok=True)
+        for rel_name in (
+            "sentinel_wfp.inf.in",
+            "sign_and_stage_wfp_driver.ps1",
+            "wfp_lab_verify.ps1",
+        ):
+            src_helper = wfp_pkg_src / rel_name
+            if src_helper.is_file():
+                shutil.copy2(src_helper, wfp_lab_dir / rel_name)
+
+        wfp_candidate = wfp_package_dir
+        if wfp_candidate is None:
+            default_wfp = repo_root / "native" / "sentinel_wfp" / "out" / "x64" / "Release" / "package"
+            if default_wfp.is_dir():
+                wfp_candidate = default_wfp
+        if wfp_candidate is not None and Path(wfp_candidate).is_dir():
+            shutil.copytree(wfp_candidate, wfp_lab_dir / "package", dirs_exist_ok=True)
+
     return stage_dir
 
 
@@ -336,6 +358,7 @@ def run_build(
     skip_assets_check: bool = False,
     native_service_bin: Path | None = None,
     driver_package_dir: Path | None = None,
+    wfp_package_dir: Path | None = None,
     repo_root: Path = REPO_ROOT,
 ) -> list[NuitkaBuildConfig]:
     missing = validate_build_prerequisites(
@@ -385,6 +408,7 @@ def run_build(
             repo_root=repo_root,
             native_service_bin=native_service_bin,
             driver_package_dir=driver_package_dir,
+            wfp_package_dir=wfp_package_dir,
         )
         print(f"[nuitka] Staged installer payload at {staged}")
 
@@ -456,6 +480,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional prebuilt WDK driver package folder to bundle under driver_lab/package.",
     )
+    parser.add_argument(
+        "--wfp-package-dir",
+        default=None,
+        help="Optional prebuilt WDK WFP driver package folder to bundle under driver_lab/wfp/package.",
+    )
     return parser.parse_args(argv)
 
 
@@ -466,6 +495,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     stage_dir = Path(args.stage_dir) if args.stage_dir else None
     native_service_bin = Path(args.native_service_bin) if args.native_service_bin else None
     driver_package_dir = Path(args.driver_package_dir) if args.driver_package_dir else None
+    wfp_package_dir = Path(args.wfp_package_dir) if args.wfp_package_dir else None
     run_build(
         targets=targets,
         platform_name=platform_name,
@@ -479,6 +509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         skip_assets_check=args.skip_assets_check,
         native_service_bin=native_service_bin,
         driver_package_dir=driver_package_dir,
+        wfp_package_dir=wfp_package_dir,
     )
     return 0
 
