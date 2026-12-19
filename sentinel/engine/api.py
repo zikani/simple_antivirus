@@ -377,6 +377,12 @@ class SentinelEngine:
 
         return get_registry_operation_contracts()
 
+    def get_filesystem_operation_contracts(self) -> list[dict[str, Any]]:
+        """Return the machine-readable minifilter / file-system operation contract matrix."""
+        from sentinel.engine.integrations.filesystem_policy import get_filesystem_operation_contracts
+
+        return get_filesystem_operation_contracts()
+
     def rollback_registry_snapshot(self, snapshot_id: str) -> dict[str, Any]:
         """Mark a captured registry rollback snapshot as restored and record an audit entry."""
         snap = self.registry_policy_engine.mark_snapshot_restored(snapshot_id)
@@ -744,8 +750,12 @@ class SentinelEngine:
             if res.create_time_100ns is not None
             else None
         )
+        from sentinel.engine.integrations.event_normalizer import EventNormalizer
+
+        norm_ev = EventNormalizer.from_memory_scan(res)
         self.response_coordinator.handle_memory_scan(
             res,
+            event_id=norm_ev.event_id,
             process_generation=gen,
             process_image=res.process_image,
         )

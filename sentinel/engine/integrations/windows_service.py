@@ -2026,6 +2026,10 @@ class WFPNetworkDecision:
     outbound: bool
     allowed: bool
     reason: str
+    create_time_100ns: Optional[int] = None
+    attribution_confidence: str = "unknown"
+    is_loopback: bool = False
+    block_suppressed_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -2040,6 +2044,8 @@ class WFPNetworkMonitorBridge:
 
     MAX_RULES = 256
     VALID_MATCH_TYPES = frozenset({"port", "ipv4", "ipv6"})
+    STRONG_ATTRIBUTION_LEVELS = frozenset({"kernel_verified", "os_verified", "strong", "verified"})
+    WEAK_ATTRIBUTION_LEVELS = frozenset({"weak", "inferred", "protected_inaccessible", "pid_reused"})
 
     def __init__(self, definition_store: Any = None) -> None:
         self._store = definition_store
@@ -2053,6 +2059,8 @@ class WFPNetworkMonitorBridge:
         self.audit_alerts = 0
         self.connections_blocked = 0
         self.emergency_reverts = 0
+        self.weak_attribution_permits = 0
+        self.loopback_permits = 0
 
     @classmethod
     def _normalize_rule(
@@ -2186,6 +2194,8 @@ class WFPNetworkMonitorBridge:
             "audit_alerts": self.audit_alerts,
             "connections_blocked": self.connections_blocked,
             "emergency_reverts": self.emergency_reverts,
+            "weak_attribution_permits": self.weak_attribution_permits,
+            "loopback_permits": self.loopback_permits,
             "rule_count": len(rules),
             "rules": rules,
             "driver_validated": False,
@@ -2205,6 +2215,10 @@ class WFPNetworkMonitorBridge:
         remote_host: str = "",
         outbound: bool = True,
         enforce: bool = False,
+        create_time_100ns: Optional[int] = None,
+        attribution_confidence: str = "unknown",
+        is_loopback: Optional[bool] = None,
+        require_strong_attribution: bool = False,
     ) -> WFPNetworkDecision:
         bad_ports: set[int] = {4444, 5555, 6667, 1337, 31337, 9001}
         bad_hosts: set[str] = set()
@@ -2226,6 +2240,21 @@ class WFPNetworkMonitorBridge:
             except ValueError:
                 addr_obj = None
 
+        loopback_detected = (
+            bool(is_loopback)
+            if is_loopback is not None
+            else (
+                bool(addr_obj.is_loopback)
+                if addr_obj is not None
+                else host_norm in ("localhost", "127.0.0.1", "::1")
+            )
+        )
+        attr_norm = str(attribution_confidence or "unknown").strip().lower()
+        valid_ct = isinstance(create_time_100ns, int) and not isinstance(create_time_100ns, bool) and create_time_100ns > 0
+        strong_attr = attr_norm in self.STRONG_ATTRIBUTION_LEVELS and (
+            valid_ct if require_strong_attribution else (create_time_100ns is None or valid_ct)
+        )
+
         reasons: list[str] = []
         if int(remote_port) in bad_ports:
             reasons.append(f"Suspicious C2 port {remote_port}")
@@ -2234,6 +2263,7 @@ class WFPNetworkMonitorBridge:
         if addr_norm and addr_norm in bad_hosts:
             reasons.append(f"Malicious indicator IP {remote_addr}")
 
+        suppressed_reason = ""
         with self._lock:
             for rule in self._rules.values():
                 if not rule["enabled"]:
@@ -2249,7 +2279,23 @@ class WFPNetworkMonitorBridge:
                         reasons.append(f"Custom WFP IPv6 rule #{rule['rule_id']} ({rule['value']})")
 
             flagged = len(reasons) > 0
-            allowed = not (flagged and enforce and not self._emergency_locked_audit)
+            allowed = True
+            if flagged and enforce and not self._emergency_locked_audit:
+                if loopback_detected:
+                    allowed = True
+                    suppressed_reason = "loopback_exempt_from_block"
+                    reasons.append("Loopback exempted from automatic block")
+                    self.loopback_permits += 1
+                elif attr_norm in self.WEAK_ATTRIBUTION_LEVELS or (
+                    require_strong_attribution and not strong_attr
+                ):
+                    allowed = True
+                    suppressed_reason = "weak_attribution_non_blocking"
+                    reasons.append(f"Block suppressed due to weak flow attribution ({attr_norm})")
+                    self.weak_attribution_permits += 1
+                else:
+                    allowed = False
+
             self.events_inspected += 1
             if flagged and allowed:
                 self.audit_alerts += 1
@@ -2264,6 +2310,10 @@ class WFPNetworkMonitorBridge:
             outbound=bool(outbound),
             allowed=allowed,
             reason="; ".join(reasons) if reasons else "Connection permitted",
+            create_time_100ns=(create_time_100ns if valid_ct else None),
+            attribution_confidence=attr_norm,
+            is_loopback=loopback_detected,
+            block_suppressed_reason=suppressed_reason,
         )
 
 

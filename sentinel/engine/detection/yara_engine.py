@@ -56,6 +56,8 @@ class YaraDetector(BaseDetector):
         self._rule_sources: dict[str, str] = {}
         self._rule_meta: dict[str, YaraRuleDefinition] = {}
         self.compile_errors: list[str] = []
+        self._failed_rules: list[dict[str, str]] = []
+        self._namespaces_loaded: list[str] = []
         self._loaded_version: Optional[str] = None
         self._rules_digest: str = ""
         self._last_scan_ms: float = 0.0
@@ -80,6 +82,8 @@ class YaraDetector(BaseDetector):
             self._compiled_rules = None
             self._rule_sources.clear()
             self._rule_meta.clear()
+            self._failed_rules.clear()
+            self._namespaces_loaded.clear()
             self._rules_digest = ""
 
     def health(self) -> dict[str, Any]:
@@ -87,7 +91,7 @@ class YaraDetector(BaseDetector):
             status = "ready"
             if not YARA_AVAILABLE or yara is None:
                 status = "disabled"
-            elif self.compile_errors:
+            elif self.compile_errors or self._failed_rules:
                 status = "degraded" if self._compiled_rules is not None else "failed"
             return {
                 "detector_id": self.detector_id,
@@ -99,6 +103,9 @@ class YaraDetector(BaseDetector):
                 "rules_digest": self._rules_digest,
                 "loaded_version": self._loaded_version,
                 "compile_errors": list(self.compile_errors),
+                "failed_rule_count": len(self._failed_rules),
+                "failed_rules": [dict(item) for item in self._failed_rules],
+                "namespaces_loaded": list(self._namespaces_loaded),
                 "last_scan_ms": round(self._last_scan_ms, 3),
                 "slow_scans": self._slow_scans,
                 "slow_rules": dict(sorted(self._slow_rules.items(), key=lambda kv: kv[1], reverse=True)[:10]),
@@ -111,19 +118,23 @@ class YaraDetector(BaseDetector):
                 self._compiled_rules = None
                 self._rule_sources.clear()
                 self._rule_meta.clear()
+                self._failed_rules.clear()
+                self._namespaces_loaded.clear()
                 self._rules_digest = ""
             return
 
         rules = self.definition_store.get_yara_rules(only_enabled=True)
         loaded_ver = self.definition_store.version
-        compiled, sources_map, meta_map, errs, digest = self._compile_valid_rules(
-            {r.rule_name: r for r in rules}
+        compiled, sources_map, meta_map, errs, failed_rows, namespaces, digest = (
+            self._compile_valid_rules({r.rule_name: r for r in rules})
         )
         with self._lock:
             self._compiled_rules = compiled
             self._rule_sources = sources_map
             self._rule_meta = meta_map
             self.compile_errors = errs
+            self._failed_rules = failed_rows
+            self._namespaces_loaded = namespaces
             self._loaded_version = loaded_ver
             self._rules_digest = digest
 
@@ -134,6 +145,8 @@ class YaraDetector(BaseDetector):
                 self._compiled_rules = None
                 self._rule_sources.clear()
                 self._rule_meta.clear()
+                self._failed_rules.clear()
+                self._namespaces_loaded.clear()
                 self._rules_digest = ""
             return
         active = {
@@ -141,25 +154,116 @@ class YaraDetector(BaseDetector):
             for name, rule_def in rules.items()
             if rule_def.enabled and rule_def.review_status != "disabled"
         }
-        compiled, sources_map, meta_map, errs, digest = self._compile_valid_rules(active)
+        compiled, sources_map, meta_map, errs, failed_rows, namespaces, digest = (
+            self._compile_valid_rules(active)
+        )
         with self._lock:
             self._compiled_rules = compiled
             self._rule_sources = sources_map
             self._rule_meta = meta_map
             self.compile_errors = errs
+            self._failed_rules = failed_rows
+            self._namespaces_loaded = namespaces
             self._rules_digest = digest
 
+    def load_namespaced_sources(
+        self,
+        sources_by_namespace: dict[str, dict[str, str]],
+        *,
+        provenance: str = "external",
+    ) -> dict[str, Any]:
+        """Compile rules grouped by explicit namespace with per-rule failure accounting."""
+        if not YARA_AVAILABLE or yara is None:
+            with self._lock:
+                self._compiled_rules = None
+                self._rule_sources.clear()
+                self._rule_meta.clear()
+                self._failed_rules.clear()
+                self._namespaces_loaded.clear()
+                self._rules_digest = ""
+            return {
+                "status": "disabled",
+                "rules_loaded": 0,
+                "failed_rule_count": 0,
+                "failed_rules": [],
+                "namespaces_loaded": [],
+            }
+
+        flat_defs: dict[str, YaraRuleDefinition] = {}
+        key_to_ns: dict[str, tuple[str, str]] = {}
+        for raw_ns in sorted(sources_by_namespace.keys()):
+            ns = str(raw_ns or "default").strip() or "default"
+            bucket = sources_by_namespace.get(raw_ns) or {}
+            for raw_name in sorted(bucket.keys()):
+                rname = str(raw_name).strip()
+                if not rname:
+                    continue
+                ns_key = f"{ns}:{rname}"
+                key_to_ns[ns_key] = (ns, rname)
+                flat_defs[ns_key] = YaraRuleDefinition(
+                    rule_name=ns_key,
+                    rule_content=str(bucket[raw_name]),
+                    source=f"{provenance}:{ns}",
+                    rationale=f"Loaded from namespace '{ns}' ({provenance})",
+                    version=self._loaded_version or "namespaced",
+                    review_status="approved",
+                    severity="suspicious",
+                    enabled=True,
+                    family="",
+                )
+
+        compiled, sources_map, meta_map, errs, failed_rows, namespaces, digest = (
+            self._compile_valid_rules(flat_defs, namespace_map=key_to_ns)
+        )
+        # Re-key rule_meta by bare rule name when unambiguous so match.rule resolves cleanly.
+        normalized_meta: dict[str, YaraRuleDefinition] = dict(meta_map)
+        for ns_key, rule_def in meta_map.items():
+            _, bare_name = key_to_ns[ns_key]
+            normalized_meta.setdefault(bare_name, rule_def)
+
+        with self._lock:
+            self._compiled_rules = compiled
+            self._rule_sources = sources_map
+            self._rule_meta = normalized_meta
+            self.compile_errors = errs
+            self._failed_rules = failed_rows
+            self._namespaces_loaded = namespaces
+            self._rules_digest = digest
+
+        status = "ready"
+        if failed_rows or errs:
+            status = "degraded" if compiled is not None else "failed"
+        return {
+            "status": status,
+            "rules_loaded": len(sources_map),
+            "failed_rule_count": len(failed_rows),
+            "failed_rules": [dict(row) for row in failed_rows],
+            "namespaces_loaded": list(namespaces),
+            "rules_digest": digest,
+        }
+
     def _compile_valid_rules(
-        self, rules: dict[str, YaraRuleDefinition]
+        self,
+        rules: dict[str, YaraRuleDefinition],
+        *,
+        namespace_map: Optional[dict[str, tuple[str, str]]] = None,
     ) -> tuple[
         Optional["yara.Rules"],
         dict[str, str],
         dict[str, YaraRuleDefinition],
         list[str],
+        list[dict[str, str]],
+        list[str],
         str,
     ]:
         if not YARA_AVAILABLE or yara is None or not rules:
-            return None, {}, {}, [], ""
+            return None, {}, {}, [], [], [], ""
+
+        def _ns_and_name(key: str, rule_def: YaraRuleDefinition) -> tuple[str, str]:
+            if namespace_map and key in namespace_map:
+                return namespace_map[key]
+            ns = str(rule_def.source or "default").strip() or "default"
+            return ns, key
 
         sorted_names = sorted(rules.keys())
         raw_hasher = hashlib.sha256()
@@ -180,6 +284,21 @@ class YaraDetector(BaseDetector):
                 cached_rules, valid_names, cached_errors = cached
                 valid_sources = {n: all_sources[n] for n in valid_names if n in all_sources}
                 valid_meta = {n: rules[n] for n in valid_names if n in rules}
+                failed_rows: list[dict[str, str]] = []
+                for err in cached_errors:
+                    if ": " in err:
+                        ekey, emsg = err.split(": ", 1)
+                        if ekey in rules:
+                            ns, bname = _ns_and_name(ekey, rules[ekey])
+                            failed_rows.append(
+                                {
+                                    "rule_name": bname,
+                                    "namespace": ns,
+                                    "source": str(rules[ekey].source or "default"),
+                                    "error": emsg,
+                                }
+                            )
+                namespaces = sorted({_ns_and_name(n, valid_meta[n])[0] for n in valid_meta})
                 vh = hashlib.sha256()
                 for n in valid_names:
                     vh.update(n.encode("utf-8"))
@@ -187,12 +306,21 @@ class YaraDetector(BaseDetector):
                     vh.update(all_sources[n].encode("utf-8"))
                     vh.update(b"\x00")
                 vdigest = vh.hexdigest()[:16] if valid_names else ""
-                return cached_rules, valid_sources, valid_meta, list(cached_errors), vdigest
+                return (
+                    cached_rules,
+                    valid_sources,
+                    valid_meta,
+                    list(cached_errors),
+                    failed_rows,
+                    namespaces,
+                    vdigest,
+                )
 
         compiled: Optional["yara.Rules"] = None
         valid_sources: dict[str, str] = {}
         valid_meta: dict[str, YaraRuleDefinition] = {}
         errors: list[str] = []
+        failed_rows: list[dict[str, str]] = []
 
         # Fast path: compile entire ruleset once; isolate individually only if batch compile fails.
         try:
@@ -215,7 +343,17 @@ class YaraDetector(BaseDetector):
                     valid_hasher.update(rule_def.rule_content.encode("utf-8"))
                     valid_hasher.update(b"\x00")
                 except Exception as exc:
-                    errors.append(f"{name}: {exc}")
+                    err_str = str(exc)
+                    ns, bname = _ns_and_name(name, rule_def)
+                    errors.append(f"{name}: {err_str}")
+                    failed_rows.append(
+                        {
+                            "rule_name": bname,
+                            "namespace": ns,
+                            "source": str(rule_def.source or "default"),
+                            "error": err_str,
+                        }
+                    )
 
             if valid_sources:
                 try:
@@ -227,6 +365,8 @@ class YaraDetector(BaseDetector):
                     compiled = None
             digest = valid_hasher.hexdigest()[:16] if valid_sources else ""
 
+        namespaces = sorted({_ns_and_name(n, valid_meta[n])[0] for n in valid_meta})
+
         with _COMPILED_YARA_CACHE_LOCK:
             _COMPILED_YARA_CACHE[raw_digest] = (
                 compiled,
@@ -237,7 +377,7 @@ class YaraDetector(BaseDetector):
             while len(_COMPILED_YARA_CACHE) > _MAX_COMPILED_YARA_CACHE:
                 _COMPILED_YARA_CACHE.popitem(last=False)
 
-        return compiled, valid_sources, valid_meta, errors, digest
+        return compiled, valid_sources, valid_meta, errors, failed_rows, namespaces, digest
 
     def _build_evidence_from_matches(
         self,

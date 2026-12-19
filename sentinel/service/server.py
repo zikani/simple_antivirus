@@ -424,6 +424,14 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 )
                 return
 
+            if path == "/api/v1/filesystem/contracts":
+                contracts = service.engine.get_filesystem_operation_contracts()
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"count": len(contracts), "contracts": contracts},
+                )
+                return
+
             if path == "/api/v1/wfp/status":
                 self._send_json(HTTPStatus.OK, service.engine.get_wfp_status())
                 return

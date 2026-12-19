@@ -423,6 +423,10 @@ class UnifiedResponseCoordinator:
 
         sev = "critical" if verdict == Verdict.MALICIOUS else ("high" if verdict == Verdict.SUSPICIOUS else "info")
         reason = str(getattr(mem_res, "reason", "") or "Memory scan recorded")
+        is_complete = bool(getattr(mem_res, "inspection_complete", False))
+        incomplete_reasons = list(getattr(mem_res, "incomplete_reasons", ()) or ())
+        auto_eligible = bool(getattr(mem_res, "auto_containment_eligible", False))
+        reason_code = "memory_scan_incomplete" if not is_complete else "memory_yara_scan"
         self.timeline.append(
             event_id=ev_id,
             event_type="memory_scan",
@@ -433,13 +437,16 @@ class UnifiedResponseCoordinator:
             process_pid=pid if pid > 0 else None,
             process_create_time_100ns=process_generation[1] if process_generation else getattr(mem_res, "create_time_100ns", None),
             process_image=process_image,
-            reason_code="memory_yara_scan",
+            reason_code=reason_code,
             explanation=reason,
             policy_version="1.1.0",
             metadata={
                 "regions_scanned": getattr(mem_res, "regions_scanned", 0),
                 "regions_inaccessible": getattr(mem_res, "regions_inaccessible", 0),
                 "coverage_ratio": getattr(mem_res, "coverage_ratio", None),
+                "incomplete": not is_complete,
+                "incomplete_reasons": incomplete_reasons,
+                "auto_containment_eligible": auto_eligible,
             },
         )
         return StagedResponseDecision(
@@ -448,7 +455,7 @@ class UnifiedResponseCoordinator:
             stage=stage,
             verdict=verdict.value,
             policy_version="1.1.0",
-            reason_code="memory_yara_scan",
+            reason_code=reason_code,
             reason=reason,
             confidence="high" if has_strong else "low",
             action_executed=False,

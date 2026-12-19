@@ -829,6 +829,7 @@ class WindowsEventCorrelator:
                     timestamp_utc_ns=msg.timestamp_utc_ns,
                 )
             enforce_net = mode == PolicyMode.CONTROLLED_ENFORCE
+            attr_conf = str(normalized.process.identity_confidence.value)
             wfp_dec = self.wfp.evaluate_connection(
                 process_id=(proc_gen[0] if proc_gen is not None else int(normalized.process.process_id or 0)),
                 remote_addr=remote_addr,
@@ -836,6 +837,9 @@ class WindowsEventCorrelator:
                 remote_host=remote_host,
                 outbound=outbound,
                 enforce=enforce_net,
+                create_time_100ns=(proc_gen[1] if proc_gen is not None else normalized.process.create_time_100ns),
+                attribution_confidence=attr_conf,
+                require_strong_attribution=True,
             )
             net_resp = self.response_coordinator.handle_network_event(
                 wfp_dec,

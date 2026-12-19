@@ -553,11 +553,230 @@ class ProcessGraph:
             results.extend(self.evaluate_behavioral_chains(node.process_id, node.create_time_100ns))
         return results
 
+    def evaluate_reputation(
+        self,
+        process_id: int,
+        create_time_100ns: int,
+        *,
+        policy_provenance: str = "sentinel-engine",
+    ) -> Optional["ProcessReputation"]:
+        """Evaluate signer, canonical path, hash identity, and parent-chain reputation for one generation."""
+        node = self.get_by_generation(process_id, create_time_100ns, include_exited=True)
+        if node is None:
+            return None
+        parent: Optional[ProcessNode] = None
+        if node.parent_process_id > 0 and node.parent_create_time_100ns is not None:
+            parent = self.get_by_generation(
+                node.parent_process_id, node.parent_create_time_100ns, include_exited=True
+            )
+        return evaluate_process_reputation(
+            node, parent_node=parent, policy_provenance=policy_provenance
+        )
+
+
+_PROTECTED_SYSTEM_BASENAMES = frozenset(
+    {
+        "services.exe",
+        "svchost.exe",
+        "lsass.exe",
+        "csrss.exe",
+        "smss.exe",
+        "wininit.exe",
+        "winlogon.exe",
+        "trustedinstaller.exe",
+        "tiworker.exe",
+        "sentinelservice.exe",
+        "sentinel.exe",
+    }
+)
+
+_TRUSTED_INSTALL_PREFIXES = (
+    "c:\\windows\\system32\\",
+    "c:\\windows\\syswow64\\",
+    "c:\\windows\\servicing\\",
+    "\\windows\\system32\\",
+    "\\windows\\syswow64\\",
+    "\\windows\\servicing\\",
+    "c:\\program files\\sentinel\\",
+    "c:\\program files (x86)\\sentinel\\",
+    "\\program files\\sentinel\\",
+    "\\program files (x86)\\sentinel\\",
+)
+
+_TRUSTED_UNIX_INSTALL_PREFIXES = (
+    "/opt/sentinel/",
+    "/usr/libexec/sentinel/",
+    "/usr/sbin/",
+    "/usr/bin/",
+)
+
+_UNTRUSTED_REPUTATION_MARKERS = (
+    "\\temp\\",
+    "\\tmp\\",
+    "\\appdata\\local\\temp\\",
+    "\\users\\public\\",
+    "\\downloads\\",
+    "/tmp/",
+)
+
+_RISKY_PARENT_BASENAMES = frozenset(
+    {
+        "powershell.exe",
+        "pwsh.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mshta.exe",
+        "rundll32.exe",
+        "regsvr32.exe",
+        "cmd.exe",
+    }
+)
+
+
+def _normalize_canonical_path(image_path: str) -> str:
+    norm = (image_path or "").replace("/", "\\").strip().lower()
+    for prefix in ("\\\\?\\", "\\??\\"):
+        if norm.startswith(prefix):
+            norm = norm[len(prefix) :]
+    return norm
+
+
+@dataclass(frozen=True)
+class ProcessReputation:
+    """Multi-signal process reputation combining signer, canonical path, hash, and lineage."""
+
+    process_id: int
+    create_time_100ns: int
+    image_path: str
+    trust_tier: str
+    score: int
+    attribution_strong: bool
+    signer_status: str
+    signer_name: str
+    has_sha256: bool
+    parent_image_path: str
+    policy_provenance: str
+    reasons: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["reasons"] = list(self.reasons)
+        return data
+
+
+def evaluate_process_reputation(
+    node: ProcessNode,
+    *,
+    parent_node: Optional[ProcessNode] = None,
+    policy_provenance: str = "sentinel-engine",
+) -> ProcessReputation:
+    """Score process trust without ever granting reputation on basename alone."""
+    norm_win = _normalize_canonical_path(node.image_path)
+    norm_unix = (node.image_path or "").replace("\\", "/").strip().lower()
+    base = norm_win.rsplit("\\", 1)[-1] if norm_win else ""
+    signer_status = (node.signer_status or "unknown").strip().lower()
+    has_sha256 = bool((node.sha256 or "").strip())
+    in_untrusted_dir = bool(norm_win) and any(
+        marker in norm_win for marker in _UNTRUSTED_REPUTATION_MARKERS
+    )
+    in_trusted_dir = bool(norm_win) and (
+        any(norm_win.startswith(prefix) for prefix in _TRUSTED_INSTALL_PREFIXES)
+        or any(norm_unix.startswith(prefix) for prefix in _TRUSTED_UNIX_INSTALL_PREFIXES)
+    )
+    is_system_basename = base in _PROTECTED_SYSTEM_BASENAMES
+    parent_path = parent_node.image_path if parent_node is not None else ""
+    parent_norm = _normalize_canonical_path(parent_path)
+    parent_base = parent_norm.rsplit("\\", 1)[-1] if parent_norm else ""
+    parent_risky = bool(
+        parent_base in _RISKY_PARENT_BASENAMES
+        or any(marker in parent_norm for marker in _UNTRUSTED_REPUTATION_MARKERS)
+    )
+
+    score = 50
+    reasons: list[str] = []
+    if signer_status == "signed_verified":
+        score += 30
+        reasons.append("signer_verified")
+    elif signer_status in ("unsigned", "invalid", "revoked", "tampered"):
+        score -= 30
+        reasons.append(f"signer_{signer_status}")
+    else:
+        reasons.append("signer_unknown")
+
+    if has_sha256:
+        score += 10
+        reasons.append("sha256_bound")
+    else:
+        score -= 5
+        reasons.append("sha256_missing")
+
+    spoofed_protected = False
+    if is_system_basename and (in_untrusted_dir or not in_trusted_dir or signer_status != "signed_verified"):
+        spoofed_protected = True
+        score -= 35
+        if in_untrusted_dir or not in_trusted_dir:
+            reasons.append("protected_basename_outside_trusted_path")
+        if signer_status != "signed_verified":
+            reasons.append("protected_basename_unverified_signer")
+    elif in_trusted_dir and not in_untrusted_dir:
+        score += 10
+        reasons.append("trusted_install_path")
+    elif in_untrusted_dir:
+        score -= 25
+        reasons.append("untrusted_staging_path")
+
+    if parent_risky:
+        score -= 15
+        reasons.append("risky_parent_chain")
+
+    raw_conf = node.identity_confidence
+    conf_val = str(getattr(raw_conf, "value", raw_conf) or "unknown").strip().lower()
+    score = max(0, min(100, score))
+    if spoofed_protected:
+        trust_tier = "untrusted_protected_path"
+        attribution_strong = False
+    elif (
+        signer_status == "signed_verified"
+        and in_trusted_dir
+        and not in_untrusted_dir
+        and not parent_risky
+        and (has_sha256 or conf_val in ("os_verified", "kernel_verified"))
+    ):
+        trust_tier = "trusted_verified"
+        attribution_strong = True
+    elif in_untrusted_dir or parent_risky or signer_status in ("invalid", "revoked", "tampered"):
+        trust_tier = "suspicious_context"
+        attribution_strong = False
+    else:
+        trust_tier = "neutral_unknown"
+        attribution_strong = bool(
+            node.create_time_100ns > 0
+            and has_sha256
+            and conf_val in ("os_verified", "kernel_verified")
+        )
+
+    return ProcessReputation(
+        process_id=node.process_id,
+        create_time_100ns=node.create_time_100ns,
+        image_path=node.image_path,
+        trust_tier=trust_tier,
+        score=score,
+        attribution_strong=attribution_strong,
+        signer_status=signer_status,
+        signer_name=node.signer_name,
+        has_sha256=has_sha256,
+        parent_image_path=parent_path,
+        policy_provenance=str(policy_provenance or "sentinel-engine"),
+        reasons=tuple(reasons),
+    )
+
 
 __all__ = [
     "ImageIdentityMetadata",
     "ImageIdentityResolver",
     "ProcessGraph",
     "ProcessNode",
+    "ProcessReputation",
     "default_image_identity_resolver",
+    "evaluate_process_reputation",
 ]

@@ -698,6 +698,21 @@ def _cmd_protection(args: argparse.Namespace) -> int:
                     )
             return EXIT_CLEAN
 
+        if sub == "fs-contracts":
+            contracts = engine.get_filesystem_operation_contracts()
+            payload = {"count": len(contracts), "contracts": contracts}
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                print(f"File-system operation contracts: {len(contracts)}")
+                for row in contracts:
+                    print(
+                        f"  {row['operation']}: irp={row['irp_major_function']} "
+                        f"irql={row['irql_limit']} mode={row['default_mode']} "
+                        f"status={row['callback_validation_status']}"
+                    )
+            return EXIT_CLEAN
+
         if sub == "rollback-registry":
             snap_id = str(getattr(args, "snapshot_id", "") or "").strip()
             payload = engine.rollback_registry_snapshot(snap_id)
@@ -1083,6 +1098,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show the Windows CmRegisterCallbackEx operation-by-operation contract matrix.",
     )
     p_prot_rc.set_defaults(func=_cmd_protection)
+
+    p_prot_fc = prot_sub.add_parser(
+        "fs-contracts",
+        parents=[common],
+        help="Show the Windows minifilter file-system operation contract matrix.",
+    )
+    p_prot_fc.set_defaults(func=_cmd_protection)
 
     p_prot_rb = prot_sub.add_parser(
         "rollback-registry",
