@@ -172,6 +172,9 @@ def test_phase4_process_reputation_and_memory_scan_timeline(tmp_path: Path) -> N
     assert trusted_rep.attribution_strong is True
     assert trusted_rep.score >= 90
     assert trusted_rep.policy_provenance == "test"
+    reputation_dict = trusted_rep.to_dict()
+    assert reputation_dict["process_id"] == 1204
+    assert reputation_dict["reasons"] == list(trusted_rep.reasons)
 
     # 4. Script-parent context downgrades otherwise signed binary
     script_parent = ProcessNode(
