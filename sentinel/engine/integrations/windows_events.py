@@ -41,6 +41,17 @@ class EventAction(str, Enum):
     DENY = "deny"
 
 
+_KERNEL_ACTION_ALLOW = 0
+_KERNEL_ACTION_AUDIT_LOG = 1
+_KERNEL_ACTION_DENY = 2
+_KERNEL_ACTION_BY_EVENT = {
+    EventAction.ALLOW: _KERNEL_ACTION_ALLOW,
+    EventAction.AUDIT_LOG: _KERNEL_ACTION_AUDIT_LOG,
+    EventAction.REQUEST_ANALYSIS: _KERNEL_ACTION_ALLOW,
+    EventAction.DENY: _KERNEL_ACTION_DENY,
+}
+
+
 @dataclass(frozen=True)
 class PolicyCacheEntry:
     identity_key: tuple[str, int, str, int, int]
@@ -587,6 +598,13 @@ class WindowsEventCorrelator:
 
         action, audit_would_block = self.policy_engine.evaluate_verdict(
             live_identity, scan_res.verdict, sha256=scan_res.sha256
+        )
+        kernel_status = self.bridge.push_kernel_verdict(
+            path=live_identity.path,
+            action=_KERNEL_ACTION_BY_EVENT[action],
+            volume_serial=0,
+            file_size_bytes=live_identity.size_bytes,
+            mtime_ns=live_identity.mtime_ns,
         )
 
         with self._lock:

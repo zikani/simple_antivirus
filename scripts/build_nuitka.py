@@ -270,6 +270,17 @@ def stage_installer_payload(
     if docs_src.is_dir():
         shutil.copytree(docs_src, stage_dir / "docs", dirs_exist_ok=True)
 
+    native_kernel = repo_root / "dist" / "native_kernel"
+    if native_kernel.is_dir():
+        shutil.copytree(native_kernel, stage_dir / "kernel", dirs_exist_ok=True)
+    kernel_dir = stage_dir / "kernel"
+    kernel_dir.mkdir(parents=True, exist_ok=True)
+    if not any(p.is_file() for p in kernel_dir.iterdir()):
+        (kernel_dir / "README.txt").write_text(
+            "Native Windows kernel components are produced by scripts/build_native_kernel.py on a WDK-enabled Windows builder.\n",
+            encoding="utf-8",
+        )
+
     return stage_dir
 
 

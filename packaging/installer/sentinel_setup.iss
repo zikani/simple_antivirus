@@ -86,6 +86,7 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 Name: "core"; Description: "Sentinel Desktop Antivirus & Real-Time Protection"; Types: full compact custom; Flags: fixed
 Name: "cli"; Description: "Sentinel Headless Scanner CLI (sentinel-cli.exe)"; Types: full custom
 Name: "service"; Description: "Sentinel Local API Daemon (sentinel-service.exe)"; Types: full custom
+Name: "kernel"; Description: "Windows Kernel Minifilter & Privileged SentinelService"; Types: full custom; Flags: fixed
 Name: "docs"; Description: "Architecture, API & Kernel Documentation"; Types: full custom
 
 [Tasks]
@@ -102,6 +103,8 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "{#MyCliExeName},{#MyServi
 ; Optional CLI & Service binaries
 Source: "{#SourceDir}\{#MyCliExeName}"; DestDir: "{app}"; Components: cli; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyServiceExeName}"; DestDir: "{app}"; Components: service; Flags: ignoreversion
+; Native Windows kernel payload (SentinelService.exe + signed minifilter package when built)
+Source: "{#SourceDir}\kernel\*"; DestDir: "{app}\kernel"; Components: kernel; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Documentation
 Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Components: docs; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -143,11 +146,22 @@ Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-; Best-effort SecurityCenter2 WMI product instance registration (registry keys above
-; already carry the provider registration; this adds the WMI instance when permitted).
-Filename: "{app}\{#MyCliExeName}"; Parameters: "windows register"; Flags: runhidden waituntilterminated; Tasks: avregistration; Check: IsAdminInstallMode
+; Install and start the privileged native service, then install/load the minifilter.
+Filename: "{sys}\sc.exe"; Parameters: "create SentinelService binPath= ""{app}\kernel\SentinelService.exe"" start= demand obj= LocalSystem"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
+Filename: "{sys}\sc.exe"; Parameters: "description SentinelService ""Sentinel privileged Filter Manager and IPC host"""; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
+Filename: "{sys}\sc.exe"; Parameters: "start SentinelService"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
+Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\kernel\sentinel_minifilter.inf"" /install"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
+Filename: "{sys}\fltmc.exe"; Parameters: "load sentinel_minifilter"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
+; Register Sentinel with Security Center and request active AV status (Defender steps down when eligible).
+Filename: "{app}\{#MyCliExeName}"; Parameters: "windows default"; Flags: runhidden waituntilterminated; Tasks: avregistration; Check: IsAdminInstallMode
 
 [UninstallRun]
+; Stop kernel components before removing program files.
+Filename: "{sys}\fltmc.exe"; Parameters: "unload sentinel_minifilter"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
+Filename: "{sys}\sc.exe"; Parameters: "stop SentinelService"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
+Filename: "{sys}\sc.exe"; Parameters: "delete SentinelService"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
+Filename: "{sys}\sc.exe"; Parameters: "delete sentinel_minifilter"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
+Filename: "{sys}\pnputil.exe"; Parameters: "/delete-driver ""{app}\kernel\sentinel_minifilter.inf"" /uninstall /force"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
 ; Remove any WMI product instances before program files are deleted.
 Filename: "{app}\{#MyCliExeName}"; Parameters: "windows unregister"; Flags: runhidden waituntilterminated; Components: cli
 
@@ -159,6 +173,17 @@ var
   UninstallRemoveData: Boolean;
   UninstallRemoveQuarantine: Boolean;
   UninstallCleanEnv: Boolean;
+
+function KernelServiceExeExists(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\kernel\SentinelService.exe'));
+end;
+
+function KernelDriverPackageExists(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\kernel\sentinel_minifilter.inf')) and
+            FileExists(ExpandConstant('{app}\kernel\sentinel_minifilter.sys'));
+end;
 
 function EnvironmentSubkey(): String;
 begin

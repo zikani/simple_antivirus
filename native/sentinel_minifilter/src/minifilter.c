@@ -98,7 +98,10 @@ static VOID SentinelRecordMetadataEvent(
     _In_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _In_ SentinelMfOperation Operation,
-    _In_ ULONG ExtraFlags
+    _In_ ULONG ExtraFlags,
+    _In_ uint64_t FileSizeBytes,
+    _In_ uint64_t MtimeNs,
+    _In_ uint32_t IsReparsePoint
 ) {
     PFLT_FILE_NAME_INFORMATION nameInfo = NULL;
     SentinelMfEventRecord* record = NULL;
@@ -150,6 +153,10 @@ static VOID SentinelRecordMetadataEvent(
     record->flags = ExtraFlags;
     record->timestamp_utc_ns = (uint64_t)now.QuadPart * 100ULL;
     record->process_id = (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
+    record->volume_serial = 0u;
+    record->file_size_bytes = FileSizeBytes;
+    record->mtime_ns = MtimeNs;
+    record->is_reparse_point = IsReparsePoint;
     record->is_ads = (nameInfo->Stream.Length > 0) ? 1u : 0u;
 
     copyChars = nameInfo->Name.Length / sizeof(WCHAR);
@@ -599,7 +606,9 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
                 1u,
                 0u,
                 (uint64_t)stdInfo.EndOfFile.QuadPart,
-                (uint64_t)basicInfo.LastWriteTime.QuadPart * 100ULL,
+                (basicInfo.LastWriteTime.QuadPart > 116444736000000000LL)
+                    ? (uint64_t)(basicInfo.LastWriteTime.QuadPart - 116444736000000000LL) * 100ULL
+                    : 0u,
                 0u,
                 portConnected,
                 SentinelGetTickMs32()
@@ -615,7 +624,23 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
         }
     }
 
-    SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_CREATE, 0u);
+    {
+        const LONGLONG filetime_unix_epoch_100ns = 116444736000000000LL;
+        uint64_t sizeBytes = (uint64_t)stdInfo.EndOfFile.QuadPart;
+        uint64_t mtimeNs = 0u;
+        if (basicInfo.LastWriteTime.QuadPart > filetime_unix_epoch_100ns) {
+            mtimeNs = (uint64_t)(basicInfo.LastWriteTime.QuadPart - filetime_unix_epoch_100ns) * 100ULL;
+        }
+        SentinelRecordMetadataEvent(
+            Data,
+            FltObjects,
+            SENTINEL_MF_OP_CREATE,
+            0u,
+            sizeBytes,
+            mtimeNs,
+            0u
+        );
+    }
     return FLT_POSTOP_FINISHED_PROCESSING;
 }
 
@@ -635,9 +660,9 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostSetInformation(
 
     infoClass = Data->Iopb->Parameters.SetFileInformation.FileInformationClass;
     if (infoClass == FileRenameInformation || infoClass == FileRenameInformationEx) {
-        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_RENAME, 0x04u);
+        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_RENAME, 0x04u, 0u, 0u, 0u);
     } else if (infoClass == FileDispositionInformation || infoClass == FileDispositionInformationEx) {
-        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_DELETE, 0u);
+        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_DELETE, 0u, 0u, 0u, 0u);
     }
     return FLT_POSTOP_FINISHED_PROCESSING;
 }
@@ -653,7 +678,7 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCleanup(
 
     if (FltObjects != NULL && FltObjects->FileObject != NULL &&
         FlagOn(FltObjects->FileObject->Flags, FO_FILE_MODIFIED)) {
-        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_CLEANUP_MODIFIED, 0x02u);
+        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_CLEANUP_MODIFIED, 0x02u, 0u, 0u, 0u);
     }
     return FLT_POSTOP_FINISHED_PROCESSING;
 }

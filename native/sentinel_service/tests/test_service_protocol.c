@@ -372,7 +372,41 @@ static void test_defender_parity_ops_amsi_and_wfp_validators(void) {
     TEST_CHECK(sentinel_validate_wfp_event(&wfp) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
 }
 
+static void test_kernel_verdict_queue_roundtrip(void) {
+    SentinelServiceContext ctx;
+    SentinelKernelVerdictUpdate verdict;
+    SentinelKernelVerdictUpdate out[2];
+    uint32_t count;
+
+    sentinel_svc_init(&ctx);
+    TEST_CHECK(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
+
+    memset(&verdict, 0, sizeof(verdict));
+    verdict.magic = SENTINEL_MF_VERDICT_MAGIC;
+    verdict.path_hash = 0x1122334455667788ULL;
+    verdict.protocol_version = SENTINEL_PROTO_VERSION;
+    verdict.policy_version = ctx.active_policy.policy_version;
+    verdict.volume_serial = 0u;
+    verdict.file_size_bytes = 68u;
+    verdict.mtime_ns = 1732800000000000000ULL;
+    verdict.action = SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS;
+    verdict.expires_at_tick_ms = 0u;
+
+    TEST_CHECK(sentinel_validate_kernel_verdict(&verdict, sizeof(verdict)) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sentinel_svc_submit_kernel_verdict(&ctx, &verdict) == SENTINEL_STATUS_OK);
+    verdict.magic = 0u;
+    TEST_CHECK(sentinel_svc_submit_kernel_verdict(&ctx, &verdict) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
+
+    memset(out, 0, sizeof(out));
+    count = sentinel_svc_take_kernel_verdicts(&ctx, out, 2u);
+    TEST_CHECK(count == 1u);
+    TEST_CHECK(out[0].path_hash == 0x1122334455667788ULL);
+    TEST_CHECK(out[0].action == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS);
+    TEST_CHECK(sentinel_svc_take_kernel_verdicts(&ctx, out, 2u) == 0u);
+}
+
 int main(void) {
+    test_kernel_verdict_queue_roundtrip();
     test_protocol_validation_rejects_bad_messages();
     test_driver_record_protocol_validation_and_ingestion();
     test_rpc_request_dispatch_and_auth();

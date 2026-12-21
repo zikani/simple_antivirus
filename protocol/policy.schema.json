@@ -21,7 +21,7 @@
   "properties": {
     "protocol_version": {
       "type": "integer",
-      "const": 1
+      "const": 2
     },
     "policy_version": {
       "type": "integer",

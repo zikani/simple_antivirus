@@ -17,7 +17,7 @@ extern "C" {
 
 #define SENTINEL_MF_PROTO_MAGIC       0x4C544E53u /* 'SNTL' */
 #define SENTINEL_MF_CONNECT_MAGIC     0x43544E53u /* 'SNTC' */
-#define SENTINEL_MF_PROTO_VERSION     1u
+#define SENTINEL_MF_PROTO_VERSION     2u
 #define SENTINEL_MF_MAX_PATH_CHARS    512u
 #define SENTINEL_MF_RING_CAPACITY     512u
 #define SENTINEL_MF_POLICY_CACHE_SIZE 256u
@@ -413,11 +413,14 @@ static __inline SentinelMfVerdictAction sentinel_mf_evaluate_pre_create(
             cache->cache_expiries += 1u;
             continue;
         }
-        if (has_identity &&
-            e->volume_serial != 0u &&
-            (e->volume_serial != volume_serial ||
-             e->file_size_bytes != file_size_bytes ||
-             e->mtime_ns != mtime_ns)) {
+        if (!has_identity) {
+            /* Pre-create has no reliable post-open identity yet; defer denial to post-create. */
+            return SENTINEL_MF_ACTION_AUDIT_LOG;
+        }
+        if ((e->file_size_bytes != 0u && e->file_size_bytes != file_size_bytes) ||
+            (e->mtime_ns != 0u && e->mtime_ns != mtime_ns) ||
+            (e->volume_serial != 0u && volume_serial != 0u &&
+             e->volume_serial != volume_serial)) {
             cache->cache_misses += 1u;
             return SENTINEL_MF_ACTION_AUDIT_LOG;
         }

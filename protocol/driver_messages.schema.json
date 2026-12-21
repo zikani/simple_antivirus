@@ -19,7 +19,7 @@
   "properties": {
     "protocol_version": {
       "type": "integer",
-      "const": 1
+      "const": 2
     },
     "message_type": {
       "type": "string",
@@ -34,7 +34,8 @@
         "ack",
         "error",
         "event_poll",
-        "event_empty"
+        "event_empty",
+        "verdict_update"
       ]
     },
     "payload_length": {

@@ -375,9 +375,57 @@ SentinelStatusCode sentinel_svc_apply_policy(
     }
 
     ctx->active_policy = *snapshot;
+    ctx->pending_verdicts = 0u;
+    ctx->verdict_drops = 0u;
+    memset(ctx->verdicts, 0, sizeof(ctx->verdicts));
     ctx->health.active_policy_version = snapshot->policy_version;
     ctx->health.policy_mode = snapshot->mode;
     return SENTINEL_STATUS_OK;
+}
+
+SentinelStatusCode sentinel_svc_submit_kernel_verdict(
+    SentinelServiceContext* ctx,
+    const SentinelKernelVerdictUpdate* verdict
+) {
+    if (ctx == NULL || verdict == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (!ctx->health.service_running) {
+        return SENTINEL_STATUS_DISCONNECTED;
+    }
+    {
+        SentinelStatusCode status = sentinel_validate_kernel_verdict(verdict, sizeof(*verdict));
+        if (status != SENTINEL_STATUS_OK) {
+            ctx->health.rejected_messages += 1u;
+            return status;
+        }
+    }
+    if (verdict->policy_version != ctx->active_policy.policy_version) {
+        ctx->health.rejected_messages += 1u;
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (ctx->pending_verdicts >= 64u) {
+        ctx->health.overflow_drops += 1u;
+        ctx->verdict_drops += 1u;
+        return SENTINEL_STATUS_QUEUE_OVERFLOW;
+    }
+    ctx->verdicts[ctx->pending_verdicts++] = *verdict;
+    return SENTINEL_STATUS_OK;
+}
+
+uint32_t sentinel_svc_take_kernel_verdicts(
+    SentinelServiceContext* ctx,
+    SentinelKernelVerdictUpdate* out_verdicts,
+    uint32_t max_count
+) {
+    uint32_t i;
+    if (ctx == NULL || out_verdicts == NULL || max_count == 0u) {
+        return 0u;
+    }
+    for (i = 0u; i < max_count && ctx->pending_verdicts > 0u; ++i) {
+        out_verdicts[i] = ctx->verdicts[--ctx->pending_verdicts];
+    }
+    return i;
 }
 
 static void init_reply_envelope(
@@ -456,6 +504,19 @@ SentinelStatusCode sentinel_svc_handle_rpc_request(
         SentinelPolicySnapshot snap;
         memcpy(&snap, req->payload, sizeof(SentinelPolicySnapshot));
         status = sentinel_svc_apply_policy(ctx, &snap);
+        init_reply_envelope(
+            out_reply,
+            req,
+            (status == SENTINEL_STATUS_OK) ? SENTINEL_MSG_ACK : SENTINEL_MSG_ERROR,
+            status
+        );
+        return status;
+    }
+
+    if (req->header.message_type == SENTINEL_MSG_VERDICT_UPDATE) {
+        SentinelKernelVerdictUpdate verdict;
+        memcpy(&verdict, req->payload, sizeof(verdict));
+        status = sentinel_svc_submit_kernel_verdict(ctx, &verdict);
         init_reply_envelope(
             out_reply,
             req,

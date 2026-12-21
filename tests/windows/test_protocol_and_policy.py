@@ -58,7 +58,7 @@ def _make_sample_message(**overrides) -> dict:
 def test_protocol_schemas_and_kernel_docs_present() -> None:
     msg_schema = json.loads((ROOT / "protocol/driver_messages.schema.json").read_text(encoding="utf-8"))
     pol_schema = json.loads((ROOT / "protocol/policy.schema.json").read_text(encoding="utf-8"))
-    assert msg_schema["properties"]["protocol_version"]["const"] == 1
+    assert msg_schema["properties"]["protocol_version"]["const"] == PROTOCOL_VERSION
     assert pol_schema["properties"]["enforce_known_malicious_only"]["const"] is True
 
     expected_docs = [
@@ -265,7 +265,7 @@ def test_win32_named_pipe_transport_64bit_signatures_and_recovery() -> None:
 
 def test_protocol_validator_rejects_malformed_and_oversized_messages() -> None:
     valid = ProtocolValidator.validate_message(_make_sample_message())
-    assert valid.protocol_version == 1
+    assert valid.protocol_version == PROTOCOL_VERSION
 
     with pytest.raises(ProtocolValidationError) as exc_ver:
         ProtocolValidator.validate_message(_make_sample_message(protocol_version=99))

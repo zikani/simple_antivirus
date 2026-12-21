@@ -69,6 +69,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r packaging/requirements-build.txt
 
+      - name: Setup NuGet CLI
+        uses: NuGet/setup-nuget@v4
+
       - name: Ensure Inno Setup 6 (ISCC)
         shell: pwsh
         run: |
@@ -76,6 +79,38 @@ jobs:
           if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
+
+      - name: Build native Windows kernel payload (service + minifilter)
+        shell: pwsh
+        env:
+          CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $hasCert = -not [string]::IsNullOrWhiteSpace($env:CERT_B64) -and -not [string]::IsNullOrWhiteSpace($env:CERT_PASS)
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if ($hasCert) {
+            [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:CERT_B64))
+            if (-not $signtool) { throw "signtool.exe not found under Windows Kits 10" }
+          }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -property installationPath
+          $toolset = Get-ChildItem (Join-Path $vsPath "MSBuild\Microsoft\VC\*\Platforms\x64\PlatformToolsets\WindowsKernelModeDriver10.0\Toolset.props") -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $toolset) {
+            winget install --id Microsoft.WindowsWDK.10.0.26100 --silent --accept-package-agreements --accept-source-agreements
+            $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix" -Recurse -Filter "WDK.vsix" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($vsix) {
+              $vsixInstaller = Join-Path $vsPath "Common7\IDE\VSIXInstaller.exe"
+              if (Test-Path $vsixInstaller) { & $vsixInstaller /quiet /admin $vsix.FullName | Out-Null }
+            }
+          }
+          $nativeArgs = @("scripts/build_native_kernel.py", "--config", "Release")
+          if ($hasCert) {
+            $nativeArgs += @("--signtool", $signtool, "--cert", "cert.pfx", "--password-env", "CERT_PASS")
+          }
+          python @nativeArgs
+          if (-not (Test-Path "dist/native_kernel/SentinelService.exe")) { throw "Native SentinelService.exe was not built" }
+          if (-not (Test-Path "dist/native_kernel/sentinel_minifilter.sys")) { throw "Native sentinel_minifilter.sys was not built" }
+          if (-not (Test-Path "dist/native_kernel/sentinel_minifilter.inf")) { throw "Generated sentinel_minifilter.inf missing" }
 
       - name: Generate assets
         env:

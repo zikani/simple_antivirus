@@ -26,7 +26,7 @@ from sentinel.engine.errors import SentinelEngineError
 from sentinel.engine.integrations.windows_security_center import WindowsSecurityCenterBridge
 
 PROTOCOL_MAGIC = 0x4C544E53
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_PAYLOAD_BYTES = 4096
 MAX_FRAME_BYTES = 8192
 MAX_PATH_CHARS = 1024
@@ -94,6 +94,7 @@ class MessageType(str, Enum):
     ERROR = "error"
     EVENT_POLL = "event_poll"
     EVENT_EMPTY = "event_empty"
+    VERDICT_UPDATE = "verdict_update"
 
 
 class StatusCode(str, Enum):
@@ -709,6 +710,7 @@ _MESSAGE_TYPE_TO_INT = {
     MessageType.ERROR: 9,
     MessageType.EVENT_POLL: 10,
     MessageType.EVENT_EMPTY: 11,
+    MessageType.VERDICT_UPDATE: 12,
 }
 _INT_TO_MESSAGE_TYPE = {v: k for k, v in _MESSAGE_TYPE_TO_INT.items()}
 
@@ -825,11 +827,27 @@ class CBinaryDriverRecordWire(ctypes.LittleEndianStructure):
     ]
 
 
+class CBinaryKernelVerdictUpdate(ctypes.LittleEndianStructure):
+    _fields_ = [
+        ("magic", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("path_hash", ctypes.c_uint64),
+        ("protocol_version", ctypes.c_uint32),
+        ("policy_version", ctypes.c_uint32),
+        ("volume_serial", ctypes.c_uint64),
+        ("file_size_bytes", ctypes.c_uint64),
+        ("mtime_ns", ctypes.c_uint64),
+        ("action", ctypes.c_uint32),
+        ("expires_at_tick_ms", ctypes.c_uint32),
+    ]
+
+
 class BinaryProtocolCodec:
     """Packs/unpacks exact C ABI SentinelIpcMessage, SentinelPolicySnapshot, and Health structs."""
 
     IPC_MESSAGE_SIZE = ctypes.sizeof(CBinaryIpcMessage)
     DRIVER_RECORD_SIZE = ctypes.sizeof(CBinaryDriverRecordWire)
+    VERDICT_UPDATE_SIZE = ctypes.sizeof(CBinaryKernelVerdictUpdate)
     HEALTH_SIZE = ctypes.sizeof(CBinaryServiceHealth)
     POLICY_SIZE = ctypes.sizeof(CBinaryPolicySnapshot)
 
@@ -876,6 +894,54 @@ class BinaryProtocolCodec:
         for i in range(chars):
             rec.path_utf16[i] = struct.unpack_from("<H", encoded, i * 2)[0]
         return bytes(rec)
+
+    @staticmethod
+    def path_hash_utf16_ci(path: str) -> int:
+        encoded = path.encode("utf-16-le", errors="strict")
+        value = 14695981039346656037
+        for offset in range(0, len(encoded), 2):
+            code_unit = struct.unpack_from("<H", encoded, offset)[0]
+            if 0x41 <= code_unit <= 0x5A:
+                code_unit += 0x20
+            value ^= code_unit & 0xFF
+            value = (value * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+            value ^= (code_unit >> 8) & 0xFF
+            value = (value * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+        return value
+
+    @classmethod
+    def encode_verdict_update(
+        cls,
+        *,
+        path: str,
+        action: int,
+        policy_version: int,
+        volume_serial: int = 0,
+        file_size_bytes: int = 0,
+        mtime_ns: int = 0,
+        expires_at_tick_ms: int = 0,
+        request_id: str = "verdict-update",
+    ) -> bytes:
+        upd = CBinaryKernelVerdictUpdate()
+        upd.magic = 0x5644544E
+        upd.path_hash = cls.path_hash_utf16_ci(path)
+        upd.protocol_version = PROTOCOL_VERSION
+        upd.policy_version = policy_version
+        upd.volume_serial = volume_serial & 0xFFFFFFFFFFFFFFFF
+        upd.file_size_bytes = file_size_bytes & 0xFFFFFFFFFFFFFFFF
+        upd.mtime_ns = mtime_ns & 0xFFFFFFFFFFFFFFFF
+        upd.action = action & 0xFFFFFFFF
+        upd.expires_at_tick_ms = expires_at_tick_ms & 0xFFFFFFFF
+        msg = DriverMessage(
+            protocol_version=PROTOCOL_VERSION,
+            message_type=MessageType.VERDICT_UPDATE,
+            payload_length=cls.VERDICT_UPDATE_SIZE,
+            request_id=request_id,
+            correlation_id="kernel-verdict",
+            timestamp_utc_ns=time.time_ns(),
+            payload={},
+        )
+        return cls.encode_ipc_message(msg, raw_payload=bytes(upd))
 
     @classmethod
     def encode_ipc_message(
@@ -1144,6 +1210,35 @@ class NativeServiceTransport:
             raise ProtocolValidationError(
                 StatusCode.MALFORMED_PAYLOAD,
                 f"IPC policy push request_id mismatch: expected {req_id}, got {reply.request_id}",
+            )
+        return reply.status_code
+
+    def push_verdict_update(
+        self,
+        *,
+        path: str,
+        action: int,
+        policy_version: int,
+        volume_serial: int = 0,
+        file_size_bytes: int = 0,
+        mtime_ns: int = 0,
+    ) -> StatusCode:
+        req_id = f"verdict-{time.time_ns()}"
+        raw_req = BinaryProtocolCodec.encode_verdict_update(
+            path=path,
+            action=action,
+            policy_version=policy_version,
+            volume_serial=volume_serial,
+            file_size_bytes=file_size_bytes,
+            mtime_ns=mtime_ns,
+            request_id=req_id,
+        )
+        raw_reply = self.exchange(raw_req)
+        reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.request_id != req_id:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD,
+                f"IPC verdict update request_id mismatch: expected {req_id}, got {reply.request_id}",
             )
         return reply.status_code
 
@@ -1534,6 +1629,39 @@ class WindowsServiceBridge:
     def record_timeout_fallback(self) -> None:
         with self._lock:
             self._timeout_fallbacks += 1
+
+    def push_kernel_verdict(
+        self,
+        *,
+        path: str,
+        action: int,
+        volume_serial: int = 0,
+        file_size_bytes: int = 0,
+        mtime_ns: int = 0,
+    ) -> StatusCode:
+        if self._transport is None:
+            return StatusCode.OK
+        policy_version = self._active_policy.policy_version
+        try:
+            status = self._transport.push_verdict_update(
+                path=path,
+                action=action,
+                policy_version=policy_version,
+                volume_serial=volume_serial,
+                file_size_bytes=file_size_bytes,
+                mtime_ns=mtime_ns,
+            )
+        except ProtocolValidationError as exc:
+            with self._lock:
+                if exc.status_code == StatusCode.DISCONNECTED:
+                    self._disconnect_count += 1
+                else:
+                    self._rejected_messages += 1
+            return exc.status_code
+        if status != StatusCode.OK:
+            with self._lock:
+                self._rejected_messages += 1
+        return status
 
     @property
     def active_policy(self) -> PolicySnapshot:

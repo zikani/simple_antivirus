@@ -19,6 +19,7 @@ target_include_directories(sentinel_service_core PUBLIC include)
 add_executable(SentinelService
     src/win_service_main.c
 )
+target_include_directories(SentinelService PRIVATE ../sentinel_minifilter/include)
 target_link_libraries(SentinelService PRIVATE sentinel_service_core)
 if(WIN32)
     target_link_libraries(SentinelService PRIVATE advapi32 fltlib)

@@ -216,6 +216,31 @@ SentinelStatusCode sentinel_validate_driver_record(
     return SENTINEL_STATUS_OK;
 }
 
+SentinelStatusCode sentinel_validate_kernel_verdict(
+    const SentinelKernelVerdictUpdate* verdict,
+    size_t verdict_size
+) {
+    if (verdict == NULL || verdict_size != sizeof(SentinelKernelVerdictUpdate)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    if (verdict->magic != SENTINEL_MF_VERDICT_MAGIC) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (verdict->protocol_version != SENTINEL_PROTO_VERSION) {
+        return SENTINEL_STATUS_INVALID_VERSION;
+    }
+    if (verdict->policy_version == 0u || verdict->path_hash == 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (verdict->action > SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
+        return SENTINEL_STATUS_INVALID_TYPE;
+    }
+    if (verdict->expires_at_tick_ms == 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    return SENTINEL_STATUS_OK;
+}
+
 SentinelStatusCode sentinel_validate_amsi_request(const SentinelAmsiInspectRequest* req) {
     if (req == NULL) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;

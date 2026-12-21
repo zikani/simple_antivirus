@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <fltuser.h>
 #include <sddl.h>
+#include "minifilter_protocol.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -205,6 +206,44 @@ static void push_policy_config_to_driver(
     }
 }
 
+static void push_pending_kernel_verdicts(
+    HANDLE port,
+    const SentinelPolicySnapshot* snap
+) {
+    SentinelKernelVerdictUpdate pending[64];
+    uint32_t count;
+    uint32_t i;
+    DWORD bytes_out = 0;
+    ULONGLONG qpcTime = 0;
+    ULONGLONG now_ms;
+
+    if (port == INVALID_HANDLE_VALUE || snap == NULL) {
+        return;
+    }
+    EnterCriticalSection(&g_ctx_lock);
+    count = sentinel_svc_take_kernel_verdicts(&g_service_ctx, pending, 64u);
+    LeaveCriticalSection(&g_ctx_lock);
+    if (count == 0u) {
+        return;
+    }
+    now_ms = KeQueryInterruptTimePrecise(&qpcTime) / 10000ULL;
+    for (i = 0u; i < count; ++i) {
+        SentinelMfVerdictUpdate out;
+        memset(&out, 0, sizeof(out));
+        out.magic = SENTINEL_MF_VERDICT_MAGIC;
+        out.path_hash = pending[i].path_hash;
+        out.decision.protocol_version = snap->protocol_version;
+        out.decision.policy_version = snap->policy_version;
+        out.decision.volume_serial = pending[i].volume_serial;
+        out.decision.file_size_bytes = pending[i].file_size_bytes;
+        out.decision.mtime_ns = pending[i].mtime_ns;
+        out.decision.action = pending[i].action;
+        out.decision.expires_at_tick_ms =
+            (uint32_t)((now_ms + ((ULONGLONG)snap->cache_ttl_seconds * 1000ULL)) & 0xFFFFFFFFULL);
+        (void)FilterSendMessage(port, &out, (DWORD)sizeof(out), NULL, 0, &bytes_out);
+    }
+}
+
 static DWORD WINAPI filter_port_worker(LPVOID unused) {
     HANDLE port = INVALID_HANDLE_VALUE;
     HANDLE msg_event = NULL;
@@ -260,6 +299,7 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
             current_policy = g_service_ctx.active_policy;
             LeaveCriticalSection(&g_ctx_lock);
             push_policy_config_to_driver(port, &current_policy, &last_pushed_version);
+            push_pending_kernel_verdicts(port, &current_policy);
 
             memset(&kmsg, 0, sizeof(kmsg));
             memset(&ov, 0, sizeof(ov));

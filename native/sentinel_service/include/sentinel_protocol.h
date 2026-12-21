@@ -10,12 +10,16 @@ extern "C" {
 
 #define SENTINEL_PROTO_MAGIC         0x4C544E53u /* 'SNTL' */
 #define SENTINEL_FILTER_CONNECT_MAGIC 0x43544E53u /* 'SNTC' */
-#define SENTINEL_PROTO_VERSION       1u
+#define SENTINEL_PROTO_VERSION       2u
 #define SENTINEL_MAX_PAYLOAD_BYTES   4096u
 #define SENTINEL_MAX_ID_CHARS        64u
 #define SENTINEL_MAX_PATH_CHARS      1024u
 #define SENTINEL_MAX_FILE_ID_CHARS   64u
 #define SENTINEL_DRV_MAX_PATH_CHARS  512u
+#define SENTINEL_MF_VERDICT_MAGIC    0x5644544Eu /* 'NTDV' */
+#define SENTINEL_MF_ACTION_ALLOW     0u
+#define SENTINEL_MF_ACTION_AUDIT_LOG 1u
+#define SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS 2u
 #define SENTINEL_MIN_DEADLINE_MS     10u
 #define SENTINEL_MAX_DEADLINE_MS     250u
 #define SENTINEL_DEFAULT_DEADLINE_MS 75u
@@ -36,7 +40,8 @@ typedef enum SentinelMessageType {
     SENTINEL_MSG_ACK = 8,
     SENTINEL_MSG_ERROR = 9,
     SENTINEL_MSG_EVENT_POLL = 10,
-    SENTINEL_MSG_EVENT_EMPTY = 11
+    SENTINEL_MSG_EVENT_EMPTY = 11,
+    SENTINEL_MSG_VERDICT_UPDATE = 12
 } SentinelMessageType;
 
 typedef enum SentinelStatusCode {
@@ -128,6 +133,19 @@ typedef struct SentinelPolicySnapshot {
     uint32_t enforce_known_malicious_only;
 } SentinelPolicySnapshot;
 
+typedef struct SentinelKernelVerdictUpdate {
+    uint32_t magic;
+    uint32_t reserved;
+    uint64_t path_hash;
+    uint32_t protocol_version;
+    uint32_t policy_version;
+    uint64_t volume_serial;
+    uint64_t file_size_bytes;
+    uint64_t mtime_ns;
+    uint32_t action;
+    uint32_t expires_at_tick_ms;
+} SentinelKernelVerdictUpdate;
+
 /* Exact wire layout matching SentinelMfEventRecord in minifilter_protocol.h */
 typedef struct SentinelDriverRecordWire {
     uint32_t magic;
@@ -193,6 +211,10 @@ SentinelStatusCode sentinel_validate_policy_snapshot(
 SentinelStatusCode sentinel_validate_driver_record(
     const SentinelDriverRecordWire* record,
     size_t record_size
+);
+SentinelStatusCode sentinel_validate_kernel_verdict(
+    const SentinelKernelVerdictUpdate* verdict,
+    size_t verdict_size
 );
 SentinelStatusCode sentinel_validate_amsi_request(const SentinelAmsiInspectRequest* req);
 SentinelStatusCode sentinel_validate_wfp_event(const SentinelWfpNetworkEvent* evt);
