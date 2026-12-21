@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import struct
 from typing import Iterable, Optional
 
 from sentinel.engine.detection.base import BaseDetector, FileContext

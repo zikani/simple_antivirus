@@ -92,21 +92,26 @@ Name: "docs"; Description: "Architecture, API & Kernel Documentation"; Types: fu
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "startmenu"; Description: "Create Start Menu shortcuts"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "autostart"; Description: "Start Sentinel automatically when signing in to Windows"; GroupDescription: "Startup & Real-Time Protection:"; Flags: unchecked
+Name: "autostart"; Description: "Start Sentinel automatically in system tray when signing in to Windows"; GroupDescription: "Startup & Real-Time Protection:"; Flags: unchecked
 Name: "addpath"; Description: "Add Sentinel CLI to PATH environment variable"; GroupDescription: "Command-Line & Shell Integration:"; Components: cli
 Name: "contextmenu"; Description: "Add 'Scan with Sentinel' to Windows Explorer context menu"; GroupDescription: "Command-Line & Shell Integration:"; Components: cli
-Name: "avregistration"; Description: "Register Sentinel with Windows Security Center as an antivirus product"; GroupDescription: "Protection & Security:"; Components: cli
 
 [Files]
 ; Desktop executable and Nuitka standalone runtime dependencies
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "{#MyCliExeName},{#MyServiceExeName},docs\*"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "{#MyCliExeName},{#MyServiceExeName},SentinelService.exe,driver_lab\*,docs\*"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Optional CLI & Service binaries
 Source: "{#SourceDir}\{#MyCliExeName}"; DestDir: "{app}"; Components: cli; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyServiceExeName}"; DestDir: "{app}"; Components: service; Flags: ignoreversion
+<<<<<<< HEAD
 ; Native Windows kernel payload (SentinelService.exe + signed minifilter package when built)
 Source: "{#SourceDir}\kernel\*"; DestDir: "{app}\kernel"; Components: kernel; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Documentation
+=======
+Source: "{#SourceDir}\SentinelService.exe"; DestDir: "{app}"; Components: service; Flags: ignoreversion skipifsourcedoesntexist
+; Documentation and lab driver verification helpers
+>>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Components: docs; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\driver_lab\*"; DestDir: "{app}\driver_lab"; Components: docs; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: startmenu
@@ -116,8 +121,8 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"; IconFilename
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-; Optional Windows sign-in launch for current user
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Sentinel"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
+; Optional Windows sign-in launch into system tray for current user
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Sentinel"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
 
 ; Windows Explorer right-click 'Scan with Sentinel' for files and folders (HKLM/HKCU via HKA)
 Root: HKA; Subkey: "Software\Classes\*\shell\ScanWithSentinel"; ValueType: string; ValueName: ""; ValueData: "Scan with Sentinel"; Tasks: contextmenu; Flags: uninsdeletekey
@@ -128,24 +133,9 @@ Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel"; ValueTyp
 Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"; Tasks: contextmenu
 Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyCliExeName}"" scan ""%1"""; Tasks: contextmenu
 
-; Windows Security Center provider registration (HKLM\...\Provider\Av|Spyware\{GUID})
-; GUID matches sentinel.engine.integrations.windows_security_center.DEFAULT_PRODUCT_GUID
-; Check: IsAdminInstallMode skips these cleanly in per-user installs instead of
-; failing every key write with access denied.
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Av\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: dword; ValueName: "ProductState"; ValueData: "$00061100"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "ProductVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "Publisher"; ValueData: "{#MyAppPublisher}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-Root: HKLM; Subkey: "Software\Microsoft\Security Center\Provider\Spyware\{{7E4C9A1B-8D2F-4E91-9A34-2F8C1D5E6B90}}"; ValueType: string; ValueName: "PathToSignedProductExe"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey; Check: IsAdminInstallMode
-
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+<<<<<<< HEAD
 ; Install and start the privileged native service, then install/load the minifilter.
 Filename: "{sys}\sc.exe"; Parameters: "create SentinelService binPath= ""{app}\kernel\SentinelService.exe"" start= demand obj= LocalSystem"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
 Filename: "{sys}\sc.exe"; Parameters: "description SentinelService ""Sentinel privileged Filter Manager and IPC host"""; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
@@ -164,6 +154,8 @@ Filename: "{sys}\sc.exe"; Parameters: "delete sentinel_minifilter"; Flags: runhi
 Filename: "{sys}\pnputil.exe"; Parameters: "/delete-driver ""{app}\kernel\sentinel_minifilter.inf"" /uninstall /force"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
 ; Remove any WMI product instances before program files are deleted.
 Filename: "{app}\{#MyCliExeName}"; Parameters: "windows unregister"; Flags: runhidden waituntilterminated; Components: cli
+=======
+>>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.log"

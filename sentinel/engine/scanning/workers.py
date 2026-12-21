@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
+import ctypes
 import queue
+import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -14,6 +17,78 @@ from sentinel.engine.models import CancellationToken
 TItem = TypeVar("TItem")
 TPrefetched = TypeVar("TPrefetched")
 TResult = TypeVar("TResult")
+
+
+@contextmanager
+def apply_background_priority(enabled: bool = True) -> Iterator[str]:
+    """Best-effort OS-level background thread CPU/I/O priority lowering within worker scope.
+
+    On Windows uses ``SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN)``
+    (lowering both thread CPU & disk I/O priority) and restores with ``THREAD_MODE_BACKGROUND_END``.
+    On Linux attempts per-thread ``ioprio_set(IOPRIO_WHO_PROCESS, 0, idle)`` and restores normal
+    scheduling on exit without permanently lowering whole-process ``nice``.
+    Returns a descriptive mode string so callers/tests can inspect active throttling strategy.
+    """
+    if not enabled:
+        yield "normal"
+        return
+
+    mode = "cooperative_yield"
+    restore_win32: Optional[tuple[object, object, int]] = None
+    restore_linux_ioprio: Optional[tuple[object, int]] = None
+
+    if sys.platform == "win32":
+        THREAD_MODE_BACKGROUND_BEGIN = 0x00010000
+        THREAD_MODE_BACKGROUND_END = 0x00020000
+        THREAD_PRIORITY_BELOW_NORMAL = -1
+        THREAD_PRIORITY_NORMAL = 0
+        try:
+            k32 = ctypes.windll.kernel32
+            hthread = k32.GetCurrentThread()
+            if k32.SetThreadPriority(hthread, THREAD_MODE_BACKGROUND_BEGIN):
+                mode = "windows_thread_background_mode"
+                restore_win32 = (k32, hthread, THREAD_MODE_BACKGROUND_END)
+            elif k32.SetThreadPriority(hthread, THREAD_PRIORITY_BELOW_NORMAL):
+                mode = "windows_thread_below_normal"
+                restore_win32 = (k32, hthread, THREAD_PRIORITY_NORMAL)
+        except (AttributeError, OSError):
+            pass
+    elif sys.platform.startswith("linux"):
+        # Linux per-thread ioprio_set syscall (x86_64=251, aarch64=30); ignore gracefully elsewhere
+        try:
+            import platform
+
+            nr_map = {"x86_64": 251, "amd64": 251, "aarch64": 30, "arm64": 30}
+            syscall_nr = nr_map.get(platform.machine().lower())
+            if syscall_nr is not None:
+                libc = ctypes.CDLL("libc.so.6", use_errno=True)
+                IOPRIO_WHO_PROCESS = 1
+                IOPRIO_CLASS_IDLE = 3
+                IOPRIO_CLASS_BE = 2
+                IOPRIO_PRIO_VALUE_IDLE = (IOPRIO_CLASS_IDLE << 13) | 0
+                IOPRIO_PRIO_VALUE_DEFAULT = (IOPRIO_CLASS_BE << 13) | 4
+                rc = libc.syscall(syscall_nr, IOPRIO_WHO_PROCESS, 0, IOPRIO_PRIO_VALUE_IDLE)
+                if rc == 0:
+                    mode = "linux_ioprio_idle"
+                    restore_linux_ioprio = (libc, syscall_nr, IOPRIO_WHO_PROCESS, IOPRIO_PRIO_VALUE_DEFAULT)
+        except (OSError, AttributeError):
+            pass
+
+    try:
+        yield mode
+    finally:
+        if restore_win32 is not None:
+            k32, hthread, reset_val = restore_win32
+            try:
+                k32.SetThreadPriority(hthread, reset_val)
+            except (AttributeError, OSError):
+                pass
+        if restore_linux_ioprio is not None:
+            libc, syscall_nr, who_proc, default_prio = restore_linux_ioprio
+            try:
+                libc.syscall(syscall_nr, who_proc, 0, default_prio)
+            except OSError:
+                pass
 
 
 def run_bounded_pipeline(
@@ -201,6 +276,18 @@ def run_async_batch_pipeline(
     max_in_flight_batches = max(2, min(4, max(2, eff_cpu // 2)))
     batch_pause_seconds = 0.005 if low_priority else 0.0
 
+    def _throttled_prefetch(item: TItem) -> TPrefetched:
+        if not low_priority:
+            return prefetch_fn(item)
+        with apply_background_priority(True):
+            return prefetch_fn(item)
+
+    def _throttled_inspect(prep: TPrefetched) -> TResult:
+        if not low_priority:
+            return inspect_fn(prep)
+        with apply_background_priority(True):
+            return inspect_fn(prep)
+
     out_queue: queue.Queue[object] = queue.Queue(maxsize=max(8, int(queue_maxsize)))
     sentinel = object()
     driver_error: list[BaseException] = []
@@ -215,8 +302,8 @@ def run_async_batch_pipeline(
                 asyncio.run(
                     _drive_async_batches(
                         batches,
-                        prefetch_fn,
-                        inspect_fn,
+                        _throttled_prefetch,
+                        _throttled_inspect,
                         io_pool,
                         cpu_pool,
                         out_queue,

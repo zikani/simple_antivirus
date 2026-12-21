@@ -1,6 +1,7 @@
 """Tests for status page UI."""
 
 import pytest
+from PyQt6.QtWidgets import QLabel, QPushButton
 
 
 @pytest.mark.skip(reason="UI tests require full Qt application context and are unstable in test environment")
@@ -33,8 +34,8 @@ class TestStatusPageUI:
         """Test that status page displays protection status."""
         # Check for status indicators
         labels = status_page.findChildren(QLabel)
-        status_labels = [l for l in labels if "protection" in l.text().lower() or "shield" in l.text().lower()]
-        # May or may not have specific status labels depending on implementation
+        status_labels = [lbl for lbl in labels if "protection" in lbl.text().lower() or "shield" in lbl.text().lower()]
+        assert isinstance(status_labels, list)
     
     def test_status_page_has_module_grid(self, status_page):
         """Test that status page has a module grid section."""

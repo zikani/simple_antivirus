@@ -6,7 +6,7 @@
 [![Sentinel Release](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml/badge.svg)](https://github.com/zikani/simple_antivirus/actions/workflows/release.yml)
 [![Downloads](https://img.shields.io/github/downloads/zikani/simple_antivirus/total?color=1FE3A8&label=Downloads)](https://github.com/zikani/simple_antivirus/releases)
 [![Release](https://img.shields.io/github/v/release/zikani/simple_antivirus?label=Release&color=1FE3A8)](https://github.com/zikani/simple_antivirus/releases/latest)
-[![Definitions DB](https://img.shields.io/badge/Definitions%20DB-v1.3.3-4C8DFF)](data/signatures.json)
+[![Definitions DB](https://img.shields.io/badge/Definitions%20DB-v1.3.4-4C8DFF)](data/signatures.json)
 [![Issues](https://img.shields.io/github/issues/zikani/simple_antivirus?color=FFB238&label=Issues)](https://github.com/zikani/simple_antivirus/issues)
 [![Forks](https://img.shields.io/github/forks/zikani/simple_antivirus?color=4C8DFF&label=Forks)](https://github.com/zikani/simple_antivirus/forks)
 [![Pull Requests](https://img.shields.io/github/issues-pr/zikani/simple_antivirus?color=9B7CFF&label=Pull%20Requests)](https://github.com/zikani/simple_antivirus/pulls)
@@ -15,15 +15,16 @@
 
 **Sentinel** is an open-source endpoint protection suite with a PyQt6 desktop application, a headless CLI, a local HTTP service, a pluggable Python scanning engine, Windows native service/minifilter integration, and a signed threat-intelligence update pipeline.
 
-> **Version note:** `sentinel/version.py` reports application version `1.3.3`, and the bundled `data/signatures.json` definition package is also version `1.3.3`. The latest *published GitHub release* may lag the source tree; the release badge above always shows the real published release version.
+> **Version note:** `sentinel/version.py` reports application version `1.3.3`, and the bundled `data/signatures.json` definition database is version `1.3.4` (`60,000` verified SHA-256 definitions, `515` YARA rules, `433` contextual indicators). The latest *published GitHub release* may lag the source tree; the release badge above always shows the real published release version.
 
 </div>
 
 ---
 
-## Highlights in v1.3.3
+## Highlights in v1.3.3 (Definitions DB v1.3.4)
 
-- **10-module detection engine** — exact SHA-256, YARA, contextual indicators, heuristics, PE static analysis, similarity/fuzzy hashing, ELF static analysis, document analysis, script analysis, and optional ClamAV signature scanning.
+- **Expanded threat intelligence (`v1.3.4` DB)** — `60,000` verified SHA-256 definitions (over `3x` the `19,069` seed baseline across URLhaus, MalwareBazaar, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu), `515` provenance-verified YARA rules, and `433` contextual behavioral indicators.
+- **10-module detection engine** — exact SHA-256, YARA433 contextual indicators, heuristics, PE static analysis, similarity/fuzzy hashing, ELF static analysis, document analysis, script analysis, and optional imported signature format signature scanning.
 - **Broad archive & container coverage** — bounded inspection for ZIP, 7z, RAR, TAR/GZIP/XZ/BZ2, CAB, APK, OOXML/OLE2, CHM/MSI, DEB/RPM, legacy archive formats, OneNote, PyInstaller, and installer/SFX containers.
 - **Behavioral & real-time protection** — filesystem event monitoring, startup/watch-path reconciliation, USB mass-storage auto-scanning, BadUSB composite-device alerts, and persistent recovery queues.
 - **Recoverable quarantine vault** — encrypted, authenticated storage with verified restore, explicit unverified recovery, permanent deletion, audit records, and startup reconciliation.
@@ -61,9 +62,9 @@ The authoritative scanning implementation lives under `sentinel/engine/`:
 - `detection/` — pluggable detector modules
 - `scanning/` — traversal, snapshots, identity checks, cache, workers, USB monitor, and archive plugins
 - `behavioral/` — runtime behavior telemetry
-- `intelligence/` — authoritative SQLite definition store, signed updater, manifest verification, transport, ClamAV import, family classification, and auto-updater
+- `intelligence/` — authoritative SQLite definition store, signed updater, manifest verification, transport, imported signature formats, family classification, and auto-updater
 - `response/` — quarantine vault, tamper guard/watchdog, audit log, recovery
-- `integrations/` — Windows service bridge, event correlation, policy engine, Defender-parity checks, and Security Center registration
+- `integrations/` — Windows service bridge, event correlation, policy engine, native-integration checks, and Security Center registration
 
 `sentinel/core/` contains Qt-compatible adapters and compatibility views used by the desktop app. `sentinel/cli/` and `sentinel/service/` are the headless entry points. `native/` contains Windows kernel/service source, `protocol/` contains IPC schemas, and `packaging/` contains installer/build assets.
 
@@ -179,12 +180,12 @@ The service binds to `127.0.0.1:8765` by default and exposes endpoints for healt
 
 ## Threat-Intel & Definitions
 
-The bundled baseline lives in `data/signatures.json` (`schema_version: "2.0"`, definition package `1.3.3`) and is imported into the authoritative SQLite `core_definitions.db` store. Runtime updates use signed manifests and packages; the engine keeps `definitions_lkg/` backups for recovery.
+The bundled baseline lives in `data/signatures.json` (`schema_version: "2.0"`, definition package `1.3.4` with `60,000` verified SHA-256 definitions, `515` YARA rules, and `433` contextual indicators) and is imported into the authoritative SQLite `core_definitions.db` store. Runtime updates use signed manifests and packages; the engine keeps `definitions_lkg/` backups for recovery.
 
 Important distinction:
 
 - **Application version** — `sentinel/version.py` (`1.3.3` in this source tree).
-- **Definition package version** — `data/signatures.json` / `core_definitions.db` metadata (`1.3.3` baseline).
+- **Definition package version** — `data/signatures.json` / `core_definitions.db` metadata (`1.3.4` baseline).
 - **GitHub release version** — the published tag shown by the Release badge (for example `v0.1.0` until a newer tag is published).
 
 ---

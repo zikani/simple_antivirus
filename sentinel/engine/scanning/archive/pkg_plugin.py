@@ -14,11 +14,7 @@ from sentinel.engine.scanning.archive.base import (
     add_traversal_evidence,
     is_safe_member_name,
 )
-from sentinel.engine.scanning.archive.result import (
-    ArchiveScanOutcome,
-    EntryOutcomeStatus,
-    EntryResult,
-)
+from sentinel.engine.scanning.archive.result import ArchiveScanOutcome
 
 _AR_MAGIC = b"!<arch>\n"
 _RPM_MAGIC = b"\xed\xab\xee\xdb"

@@ -4,8 +4,6 @@ from sentinel.core.constants import (
     AMBER,
     AMBER_DIM,
     BG,
-    BG_CARD,
-    BG_CARD_HOVER,
     BG_ELEVATED,
     BG_GLASS_BOTTOM,
     BG_GLASS_SUBTLE,
@@ -18,7 +16,6 @@ from sentinel.core.constants import (
     FONT_DISPLAY,
     FONT_MONO,
     LINE,
-    LINE_GLOW,
     LINE_STRONG,
     MINT,
     MINT_BRIGHT,
@@ -33,7 +30,7 @@ BODY_STACK = f'"{FONT_BODY}", "Noto Sans", "Liberation Sans", "DejaVu Sans", san
 MONO_STACK = f'"{FONT_MONO}", "JetBrains Mono", "DejaVu Sans Mono", monospace'
 
 GLASS_SURFACE = (
-    f"qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+    "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
     f"stop:0 {BG_GLASS_TOP}, stop:1 {BG_GLASS_BOTTOM})"
 )
 GLASS_SURFACE_HOVER = (

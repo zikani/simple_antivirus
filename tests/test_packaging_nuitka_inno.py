@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -16,11 +17,13 @@ def _create_resource_tree(root: Path) -> None:
     (root / "config").mkdir(parents=True, exist_ok=True)
     (root / "data").mkdir(parents=True, exist_ok=True)
     (root / "assets" / "icons").mkdir(parents=True, exist_ok=True)
+    (root / "assets" / "png" / "mint" / "64").mkdir(parents=True, exist_ok=True)
     (root / "config" / "default_config.json").write_text("{}", encoding="utf-8")
     (root / "data" / "signatures.json").write_text("{}", encoding="utf-8")
     (root / "assets" / "manifest.json").write_text("{}", encoding="utf-8")
     (root / "assets" / "icons_loader.py").write_text("", encoding="utf-8")
     (root / "assets" / "icons" / "sentinel.ico").write_bytes(b"\x00\x00\x01\x00")
+    (root / "assets" / "png" / "mint" / "64" / "shield_check.png").write_bytes(b"PNG")
 
 
 def test_frozen_resource_resolution_for_nuitka(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,6 +127,9 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
     gui_cfg.dist_dir.mkdir(parents=True, exist_ok=True)
     (gui_cfg.dist_dir / "Sentinel.exe").write_bytes(b"MZ_GUI")
     (gui_cfg.dist_dir / "python311.dll").write_bytes(b"DLL")
+    # Simulate a partial assets folder created during Nuitka bundling
+    (gui_cfg.dist_dir / "assets").mkdir(parents=True, exist_ok=True)
+    (gui_cfg.dist_dir / "assets" / "manifest.json").write_text("{}", encoding="utf-8")
     cli_cfg.output_dir.mkdir(parents=True, exist_ok=True)
     cli_cfg.expected_binary_path.write_bytes(b"MZ_CLI")
     svc_cfg.output_dir.mkdir(parents=True, exist_ok=True)
@@ -143,8 +149,86 @@ def test_stage_installer_payload_assembles_expected_layout(tmp_path: Path) -> No
     assert (result_dir / "data" / "signatures.json").is_file()
     assert (result_dir / "config" / "default_config.json").is_file()
     assert (result_dir / "assets" / "icons" / "sentinel.ico").is_file()
+    assert (result_dir / "assets" / "png" / "mint" / "64" / "shield_check.png").is_file()
     assert (result_dir / "LICENSE.txt").is_file()
     assert (result_dir / "docs" / "INSTALLATION.md").is_file()
+
+    # Verify LICENSE, NOTICE, optional SentinelService.exe, and driver_lab staging
+    (fake_repo / "LICENSE").write_text("GNU GPL v3", encoding="utf-8")
+    (fake_repo / "NOTICE").write_text("MIT KicomAV attribution", encoding="utf-8")
+    fake_native_svc = tmp_path / "SentinelService.exe"
+    fake_native_svc.write_bytes(b"MZ_NATIVE_SVC")
+    pkg_dir = fake_repo / "native" / "sentinel_minifilter" / "package"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (pkg_dir / "sentinel_minifilter.inf.in").write_text("[Version]\n", encoding="utf-8")
+    (pkg_dir / "sign_and_stage_test_driver.ps1").write_text("# sign\n", encoding="utf-8")
+    (pkg_dir / "lab_vm_verify.ps1").write_text("# verify\n", encoding="utf-8")
+    dist_pkg = tmp_path / "drv_dist"
+    dist_pkg.mkdir(parents=True, exist_ok=True)
+    (dist_pkg / "sentinel_minifilter.sys").write_bytes(b"MZ_SYS")
+    wfp_pkg_dir = fake_repo / "native" / "sentinel_wfp" / "package"
+    wfp_pkg_dir.mkdir(parents=True, exist_ok=True)
+    (wfp_pkg_dir / "sentinel_wfp.inf.in").write_text("[Version]\n", encoding="utf-8")
+    (wfp_pkg_dir / "sign_and_stage_wfp_driver.ps1").write_text("# sign wfp\n", encoding="utf-8")
+    (wfp_pkg_dir / "wfp_lab_verify.ps1").write_text("# verify wfp\n", encoding="utf-8")
+    wfp_dist_pkg = tmp_path / "wfp_dist"
+    wfp_dist_pkg.mkdir(parents=True, exist_ok=True)
+    (wfp_dist_pkg / "sentinel_wfp.sys").write_bytes(b"MZ_WFP_SYS")
+
+    result_full = build_nuitka.stage_installer_payload(
+        [gui_cfg, cli_cfg, svc_cfg],
+        stage_dir=tmp_path / "staging_full",
+        repo_root=fake_repo,
+        native_service_bin=fake_native_svc,
+        driver_package_dir=dist_pkg,
+        wfp_package_dir=wfp_dist_pkg,
+    )
+    assert (result_full / "LICENSE").is_file()
+    assert (result_full / "NOTICE").is_file()
+    assert (result_full / "SentinelService.exe").read_bytes() == b"MZ_NATIVE_SVC"
+    assert (result_full / "driver_lab" / "sign_and_stage_test_driver.ps1").is_file()
+    assert (result_full / "driver_lab" / "lab_vm_verify.ps1").is_file()
+    assert (result_full / "driver_lab" / "sentinel_minifilter.inf.in").is_file()
+    assert (result_full / "driver_lab" / "package" / "sentinel_minifilter.sys").read_bytes() == b"MZ_SYS"
+    assert (result_full / "driver_lab" / "wfp" / "sign_and_stage_wfp_driver.ps1").is_file()
+    assert (result_full / "driver_lab" / "wfp" / "wfp_lab_verify.ps1").is_file()
+    assert (result_full / "driver_lab" / "wfp" / "sentinel_wfp.inf.in").is_file()
+    assert (result_full / "driver_lab" / "wfp" / "package" / "sentinel_wfp.sys").read_bytes() == b"MZ_WFP_SYS"
+
+
+def test_compiled_ui_icons_load_without_external_icons_loader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qapp: Any
+) -> None:
+    import sys
+    from PyQt6.QtGui import QImage
+    from sentinel.ui import icons as ui_icons
+
+    install_dir = tmp_path / "InstalledSentinel"
+    png_dir = install_dir / "assets" / "png" / "mint" / "64"
+    icons_dir = install_dir / "assets" / "icons"
+    png_dir.mkdir(parents=True, exist_ok=True)
+    icons_dir.mkdir(parents=True, exist_ok=True)
+
+    img = QImage(64, 64, QImage.Format.Format_ARGB32)
+    img.fill(0xFF1FE3A8)
+    assert img.save(str(png_dir / "shield_check.png"), "PNG")
+    assert img.save(str(icons_dir / "sentinel_64.png"), "PNG")
+
+    fake_exe = install_dir / "Sentinel.exe"
+    fake_exe.write_bytes(b"MZ")
+
+    monkeypatch.delenv("SENTINEL_RESOURCE_ROOT", raising=False)
+    monkeypatch.setitem(sys.modules, "icons_loader", None)
+    monkeypatch.setitem(paths.__dict__, "__compiled__", SimpleNamespace(containing_dir=str(install_dir)))
+    monkeypatch.setattr(paths.sys, "executable", str(fake_exe))
+
+    loaded_icon = ui_icons.get_icon("shield_check", "mint", 64)
+    loaded_pix = ui_icons.get_pixmap("shield_check", "mint", 64)
+    app_icon = ui_icons.load_app_icon()
+
+    assert not loaded_icon.isNull()
+    assert not loaded_pix.isNull()
+    assert not app_icon.isNull()
 
 
 def test_inno_setup_script_and_uninstall_wizard_contracts() -> None:
@@ -179,6 +263,15 @@ def test_inno_setup_script_and_uninstall_wizard_contracts() -> None:
     assert "ChangesEnvironment=yes" in iss_text
     assert "Uninstallable=yes" in iss_text
     assert "ScanWithSentinel" in iss_text
+    assert 'ValueName: "Sentinel"; ValueData: """{app}\\{#MyAppExeName}"" --tray"; Tasks: autostart' in iss_text
+    # Phase 0: installer must never write protected Security Center provider keys or spoof registration
+    assert "Security Center\\Provider" not in iss_text
+    assert "avregistration" not in iss_text
+    assert "windows register" not in iss_text
+    assert "windows unregister" not in iss_text
+    assert 'Source: "{#SourceDir}\\SentinelService.exe"' in iss_text
+    assert 'Source: "{#SourceDir}\\driver_lab\\*"' in iss_text
+    assert "skipifsourcedoesntexist" in iss_text
 
     # Dedicated Uninstall Wizard & quarantine preservation safety
     for symbol in (
@@ -258,7 +351,7 @@ def test_readme_and_workflows_consistency() -> None:
     assert '#define MyAppVersion "1.3.3"' in iss_text
 
     sig_meta = json.loads((repo_root / "data" / "signatures.json").read_text(encoding="utf-8"))
-    assert sig_meta["version"] == "1.3.3"
+    assert sig_meta["version"] == "1.3.4"
 
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     for expected in (
@@ -292,6 +385,7 @@ def test_readme_and_workflows_consistency() -> None:
     assert "scripts/build_installer.py" in ci_text
     assert "scripts/build_nuitka.py" in ci_text
     assert "scripts/generate_sbom.py" in ci_text
+    assert "native/sentinel_wfp" in ci_text
     assert "ilammy/msvc-dev-cmd@v1" in ci_text
     assert "SentinelAV-Setup-*.exe" in ci_text
 

@@ -1,8 +1,5 @@
 """Shared UI helper widgets with modern glass-card styling and high-contrast typography."""
 
-from pathlib import Path
-import sys
-
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QCursor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
@@ -20,13 +17,10 @@ from sentinel.core.constants import (
     MINT,
     MINT_DIM,
     TEXT,
-    TEXT_DIM,
     TEXT_FAINT,
 )
+from sentinel.ui.icons import get_icon
 from sentinel.ui.widgets.toggle_switch import ToggleSwitch
-from sentinel.utils.paths import assets_dir
-
-ASSETS_DIR = assets_dir()
 
 HEX_TO_COLOR_NAME = {
     "#1FE3A8": "mint",
@@ -42,15 +36,6 @@ HEX_TO_COLOR_NAME = {
     "#062017": "dark",
     "#FFFFFF": "white",
 }
-
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
 
 
 def make_calendar_icon(color_hex: str = TEXT, size: int = 20) -> QIcon:
@@ -312,7 +297,7 @@ class LogRow(QWidget):
         tag_lbl = QLabel(tag.upper())
         tag_lbl.setStyleSheet(
             f"background-color: {bg}; color: {fg}; border: 1px solid {fg}44; "
-            f"border-radius: 6px; padding: 2px 6px; "
+            "border-radius: 6px; padding: 2px 6px; "
             f"font-size: 10px; font-weight: 700; font-family: '{FONT_BODY}';"
         )
         tag_lbl.setFixedWidth(62)

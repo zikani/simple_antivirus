@@ -990,6 +990,39 @@ class RecoverableQuarantineService:
             and hashlib.sha256(decoded).hexdigest().lower() == entry.sha256
         )
 
+    def is_restore_eligible(self, entry_id: str) -> tuple[bool, str]:
+        """Return (eligible, reason) verifying state, vault containment, HMAC metadata, and AEAD/SHA-256."""
+        try:
+            self.verify_vault_security()
+        except QuarantineError as exc:
+            return False, f"Vault security check failed: {exc}"
+        entry = self.get_entry(entry_id)
+        if not entry:
+            return False, f"Quarantine entry not found: {entry_id}"
+        if entry.state not in (
+            QuarantineState.STORED,
+            QuarantineState.VERIFIED,
+            QuarantineState.RESTORE_PENDING,
+        ):
+            return False, f"Entry is in non-restorable state: {entry.state.value}"
+        try:
+            self._verify_entry_metadata(entry)
+            storage = Path(entry.storage_path)
+            self._assert_inside_vault(storage)
+        except QuarantineIntegrityError as exc:
+            return False, str(exc)
+        if not storage.exists() or not storage.is_file():
+            return False, f"Quarantined payload missing on disk: {storage.name}"
+        try:
+            decoded = self._decode_payload(storage.read_bytes(), entry.sha256, entry.encrypted)
+        except QuarantineIntegrityError as exc:
+            return False, str(exc)
+        if len(decoded) != entry.size_bytes:
+            return False, f"Stored payload size mismatch ({len(decoded)} != {entry.size_bytes})"
+        if hashlib.sha256(decoded).hexdigest().lower() != entry.sha256:
+            return False, "Stored payload SHA-256 mismatch"
+        return True, "Metadata HMAC, AEAD tag, and SHA-256 verified; eligible for restore."
+
     def _write_restored_payload(
         self,
         *,

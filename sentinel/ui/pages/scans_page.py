@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-import sys
 
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QCursor
@@ -28,18 +27,6 @@ from sentinel.core import ScanEngine, ScanType, ThreatItem
 from sentinel.core.constants import AMBER, AMBER_DIM, BLUE, BLUE_DIM, CORAL, MINT, MINT_DIM, TEXT, TEXT_DIM
 from sentinel.ui.widgets.common import make_calendar_icon
 from sentinel.ui.widgets.schedule_dialog import ScheduleScanDialog
-from sentinel.utils.paths import assets_dir
-
-ASSETS_DIR = assets_dir()
-
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
 
 
 class ScansPage(QWidget):
@@ -287,7 +274,13 @@ class ScansPage(QWidget):
         if folder:
             self._start_scan(ScanType.CUSTOM, custom_path=folder)
 
-    def _start_scan(self, scan_type: ScanType, custom_path: str = None):
+    def _start_scan(
+        self,
+        scan_type: ScanType,
+        custom_path: str = None,
+        *,
+        low_priority: bool | None = None,
+    ):
         if self.scanning:
             return
 
@@ -308,6 +301,7 @@ class ScansPage(QWidget):
             settings=self.main_window.settings,
             logger=self.main_window.logger,
             quarantine=self.main_window.quarantine,
+            low_priority=low_priority,
         )
         self.scan_engine.progress.connect(self._on_scan_progress, Qt.ConnectionType.QueuedConnection)
         self.scan_engine.threat_found.connect(self._on_threat_found, Qt.ConnectionType.QueuedConnection)
@@ -384,6 +378,13 @@ class ScansPage(QWidget):
 
     def _delete_threat(self, row: int, threat: ThreatItem):
         target = Path(threat.path)
+        if target.is_symlink():
+            QMessageBox.warning(
+                self,
+                "Delete Blocked",
+                f"Refusing to delete symbolic link target: {target.name}",
+            )
+            return
         reply = QMessageBox.question(
             self,
             "Delete Threat",
@@ -393,7 +394,7 @@ class ScansPage(QWidget):
         )
         if reply == QMessageBox.StandardButton.Yes:
             try:
-                if target.exists():
+                if target.exists() and not target.is_symlink():
                     target.unlink()
                 threat.action = "deleted"
                 self.main_window.logger.log("WARN", f"Deleted threat file {target.name}")
@@ -408,15 +409,37 @@ class ScansPage(QWidget):
         self.scanning = False
         summary = getattr(self.scan_engine, "last_summary", None) if self.scan_engine else None
         extra_notes = []
-        if summary is not None:
-            unscanned = summary.skipped + summary.inaccessible + summary.unsupported + summary.error
-            if unscanned > 0:
-                extra_notes.append(f"{unscanned:,} skipped/inaccessible")
-            if summary.cancelled > 0:
-                extra_notes.append(f"{summary.cancelled:,} cancelled")
+        skipped_cnt = (
+            (summary.skipped + summary.inaccessible + summary.unsupported + summary.error)
+            if summary is not None
+            else (
+                getattr(report, "skipped_files", 0)
+                + getattr(report, "inaccessible_files", 0)
+                + getattr(report, "error_files", 0)
+            )
+        )
+        cancelled_cnt = summary.cancelled if summary is not None else 0
+        if skipped_cnt > 0:
+            extra_notes.append(f"{skipped_cnt:,} skipped/inaccessible/error")
+        if cancelled_cnt > 0:
+            extra_notes.append(f"{cancelled_cnt:,} cancelled")
+        is_cancelled = bool(getattr(report, "cancelled", False))
+        is_complete = bool(getattr(report, "inspection_complete", True)) and not is_cancelled
+        cov_ratio = getattr(report, "coverage_ratio", None)
+        if cov_ratio is not None and float(cov_ratio) < 1.0:
+            extra_notes.append(f"coverage={float(cov_ratio):.0%}")
+        if not is_complete and not extra_notes:
+            inc = getattr(report, "incomplete_files", 0)
+            extra_notes.append(f"{inc:,} incomplete" if inc > 0 else getattr(report, "completeness", "partial"))
         suffix = f" ({', '.join(extra_notes)})" if extra_notes else ""
+        if is_cancelled:
+            prefix = "Scan cancelled"
+        elif not is_complete:
+            prefix = "Scan incomplete"
+        else:
+            prefix = "Scan completed"
         self.progress_title.setText(
-            f"Scan completed — {report.files_checked:,} files checked{suffix}, {report.threats_found} threat(s)"
+            f"{prefix} — {report.files_checked:,} files checked{suffix}, {report.threats_found} threat(s)"
         )
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(100)
@@ -444,6 +467,12 @@ class ScansPage(QWidget):
         quarantine_page = self.main_window.pages.get("quarantine")
         if quarantine_page and hasattr(quarantine_page, "_refresh_quarantine"):
             quarantine_page._refresh_quarantine()
+        if report.threats_found > 0 and hasattr(self.main_window, "notify_desktop"):
+            self.main_window.notify_desktop(
+                "Sentinel Threat Detected",
+                f"{report.threats_found} threat(s) detected. Click to open Quarantine.",
+                target_page="quarantine",
+            )
 
     def _refresh_history(self):
         history = self.main_window.db.get_scan_history(50)

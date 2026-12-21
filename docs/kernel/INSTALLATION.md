@@ -29,4 +29,4 @@
 ## Atomic Upgrade & Rollback
 
 - Stop `SentinelService` gracefully before unloading `sentinel_minifilter` (`fltmc unload sentinel_minifilter`).
-- Verify zero active handle references (`fltmc filters`), install the new signed `.sys`/`.cat`/`.inf` package, restart the service, and verify `health_report` `protocol_version == 1`. If health checks fail, revert to the previous signed package and restart `SentinelService`.
+- Verify zero active handle references (`fltmc filters`), install the new signed `.sys`/`.cat`/`.inf` package, restart the service, and verify `health_report` `protocol_version == 2`. If health checks fail, revert to the previous signed package and restart `SentinelService`.

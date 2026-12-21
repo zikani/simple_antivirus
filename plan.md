@@ -1,0 +1,493 @@
+# Sentinel Security Suite — Sentinel Core, Endpoint Expansion & Windows Native Protection Roadmap
+
+## Executive Summary
+
+Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint security suite featuring a **PyQt6 desktop application (`sentinel/ui/` & `sentinel/core/`)**, an **independent PyQt6-free Python scanning engine (`sentinel/engine/`)**, **headless CLI & loopback REST daemon (`sentinel/cli/`, `sentinel/service/`)**, and **native Windows service/minifilter foundations (`native/`)**. Sentinel is engineered **Windows-first** with **Linux (and macOS) secondary support**.
+
+- **Current Release Baseline**: `v1.3.3` App / `v1.3.4` Definitions DB (`60,000` verified SHA-256 definitions, `515` curated YARA rules, `433` contextual indicators, `10` static/imported-signature/heuristic/similarity detectors, async batch `mmap` worker pipeline, `USBMassStorageDaemon`, AV self-protection, Nuitka + Inno Setup 6 installer, CycloneDX 1.5 SBOM)
+- **Next Target Track**: `v1.4.0 – v2.0.0` (Staged Windows kernel enforcement: minifilter file controls, registry protection, process telemetry, and separately validated network controls; signed WDK releases and Microsoft HLK/attestation track)
+- **Kernel enforcement objective**: move from callback/telemetry foundations to narrowly scoped, policy-driven prevention on Windows. Enable each capability only after Windows VM validation, fail-safe behavior, rollback, performance, and false-positive gates pass.
+- **Primary Target**: Windows 10 / Windows 11 (x64; ARM64 post-x64 validation)
+- **Secondary Targets**: Desktop Linux (X11/Wayland + headless Xvfb/noVNC) and macOS
+- **Truthful Scope Boundary**: `v1.3.3` + `v1.3.4` DB delivers production user-mode inspection, USB auto-scan + BadUSB guard, 3.14x threat definitions + additional signature-format coverage, async batch `mmap` file processing, PBKDF2/SDDL self-protection, and K1–K5 user-mode/native C contract bridges (`AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard`, `ELAMBootStatusVerifier`). Live Windows `.sys` WDK Driver Verifier, HLK VM certification, COM AMSI registration, PPL launch, and Microsoft WHQL signing attestation remain gated behind Windows WDK/HLK runners.
+
+---
+
+## 1. Completed Baseline (Phases 0–11, `v1.0.0` → `v1.3.3`)
+
+- ✅ **M0 — Phase 0: Baseline & Definition Safety Cleanup (`data/signatures.json`)**
+  - Audited shipped definitions; eliminated placeholder tokens, trivial hashes, overly broad generic YARA rules, and benign OS process names; verified zero false positives on benign regression corpus.
+- ✅ **M1 — Phase 1: Standalone Engine API & Detector Contracts (`sentinel/engine/`)**
+  - Strictly PyQt6-free scanning engine (`EngineConfig` hard safety ceilings, `ScanRequest`, `ScanResult`, `DetectionEvidence`, `ProtectionHealth` state machine, deterministic `VerdictPolicy`, thread-safe detector registry/telemetry).
+- ✅ **M2 — Phase 2: Native SHA-256, EICAR, File Identity & YARA (`sentinel/engine/detection/`)**
+  - Streaming 64 KB SHA-256 matching, magic-byte file identity, `HashDetector` (`test_artifact` classification for EICAR), and isolated `YaraDetector` with per-rule hit counters and slow-rule latency tracking.
+- ✅ **M3 — Phase 3: Static PE/ELF/Document/Script, Similarity & Bounded Archive Stack**
+  - Bounds-checked PE parser (Authenticode `WIN_CERTIFICATE` validation, section RWX/entropy, IAT APIs, export table, overlay size), `SimilarityDetector` (PE ImpHash + bounded rolling fuzzy digest, strictly `WEAK_CONTEXT`), ELF/Document/Script analyzers, and unified plugin `ArchiveScanner` (`ZIP`, `7z`, `RAR4/5`, `TAR/GZIP/XZ/BZ2`, `CAB`, `APK`, `OOXML/OLE2`, `OneNote`, `PyInstaller`) with shared recursive `ResourceBudget`.
+- ✅ **M4 — Phase 4 & 5: Streaming Pipeline, Shared Cache & Recoverable Quarantine**
+  - Iterative `os.scandir(follow_symlinks=False)` traversal, bounded `queue.Queue` + `ThreadPoolExecutor`, SQLite `ScanCache`, and `RecoverableQuarantineService` (`AESGCM` `.quar` vaults, crash reconciliation, collision-safe restore, hash-chained audit logs).
+- ✅ **M5 — Phase 6: Debounced Real-Time Protection, CLI & Local REST Daemon**
+  - Lock-free debounced `watchdog` monitor with persistent lost-event recovery (`PersistentRecoveryStore`), plus zero-PyQt6 `sentinel.cli` (`version`, `status`, `scan`, `update --verify-only`, `quarantine`) and Bearer-authenticated `sentinel.service` daemon.
+- ✅ **M6 — Phase 7–9: Signed Intelligence Updates & Packaging**
+  - Ed25519 key rotation/revocation, `--verify-only` manifest validation, Nuitka + Inno Setup 6 installer/uninstaller wizard, and CI CycloneDX 1.5 SBOM generation.
+- ✅ **M7 — USB & Removable Media Protection (`v1.3.3`)**
+  - Added cross-platform `USBMassStorageDaemon` (`sentinel/engine/scanning/usb_monitor.py`), composite HID BadUSB alerting, `RealTimeProtection` wiring, CLI `sentinel usb`, and REST `/api/v1/usb/*` endpoints.
+- ✅ **M8 — Expanded Threat Definitions (`v1.3.4` DB: `60,000` SHA-256 / `515` YARA / `433` Contextual) & Expanded Signature Format Support**
+  - Expanded verified corpus (`3.14x` hashes over `19,069` seed / `3.20x` YARA over `161` seed) across URLhaus, MalwareBazaar, Unit42, Nextron signature-base, AmnestyTech, StrangerealIntel, and Botvrij.eu; implemented `imported-signature detector` + `.hdb`/`.hsb`/`.ndb`/`.ldb`/`.fp`/`.cvd` importer; and added `CHM`, `MSI`, `DEB`, `RPM`, `ARJ`, `LZH`, `ALZ`, `EGG`, `ACE`, `NSIS`, `Inno`, and PE SFX archive plugins.
+- ✅ **M9 — Async Batch `mmap` Engine & Memory Optimization (`v1.3.3`)**
+  - Eliminated CI `MemoryError` via shared immutable baseline/YARA caches and chunked SBOM hashing; added decoupled async I/O+CPU batch pipeline (`run_async_batch_pipeline`), single-pass `mmap` snapshots, magic-byte detector gating, and `scan_buffer()`.
+- 🔧 **M10 & M11 — Native-Integration K1–K5 Bridges & AV Self-Protection (`v1.3.3` Software Validated; WDK/WHQL Pending)**
+  - Added `TamperProtectionLock`, hardened SDDL ACLs, `SentinelRuntimeIntegrityManifest`, `ServiceWatchdogMonitor`, `AMSIScanBridge`, `WFPNetworkMonitorBridge`, `ProcessObProtectionGuard`, `ELAMBootStatusVerifier`, and native C K1–K5 protocol contracts; kernel `.sys` Driver Verifier / HLK / WHQL signing remain gated on Windows WDK/HLK runners.
+
+---
+
+## 2. Product Direction — Sentinel 2.0: Reliable Endpoint Protection
+
+The next release cycle should prioritize **trustworthy protection, recoverability, and operational reliability** over feature-count or superficial “native integration”. Sentinel already has substantial scanning, intelligence, quarantine, USB, CLI/API, and Windows integration foundations. The main product risk is now integration complexity: multiple paths to the same state, unclear capability readiness, and native features that can be mistaken for production enforcement before their platform validation is complete.
+
+### Product principles
+
+1. **Correctness before breadth.** A scan must report what it actually inspected. Inaccessible, skipped, timed-out, encrypted, unsupported, or changed-during-scan content must never silently become “clean”.
+2. **Conservative, explainable response.** Detection evidence must include provenance, detector identity/version, confidence, and a human-readable explanation. Weak contextual indicators alone must not trigger destructive remediation.
+3. **One authoritative engine.** `sentinel/engine/` remains the PyQt6-free source of truth. Desktop UI, CLI, and local daemon are clients/adapters, not competing implementations of scanning, definitions, policy, or quarantine.
+4. **Safe failure and recovery.** Updates, quarantine, service restart, database migration, and shutdown must be crash-safe, idempotent where possible, and recoverable after interruption or power loss.
+5. **Honest capability claims.** Distinguish implemented, platform-supported, enabled, running, healthy, and independently validated. A UI toggle or software bridge is not proof that a kernel capability is active.
+6. **Open core protection.** Keep essential local scanning, detection, real-time protection, quarantine, definition verification, CLI, and local administration open source. Monetize fleet management, enterprise workflows, support, deployment, and optional hosted intelligence—not basic safety controls.
+
+### Target architecture and ownership
+
+| Layer | Responsibility | Rule |
+|---|---|---|
+| `sentinel/engine/` | Scanning, detectors, verdicts, definitions, cache, quarantine services, policy, health, telemetry | PyQt-free and authoritative |
+| `sentinel/core/` | Desktop compatibility adapters and Qt signal translation | No second source of truth |
+| `sentinel/ui/` | Presentation, user workflows, explanations and notifications | Display real engine state; never invent protection status |
+| `sentinel/cli/` | Scriptable local administration and automation | Reuse the same engine/service contracts |
+| `sentinel/service/` | Authenticated loopback daemon, jobs and local API | Narrow attack surface; no public internet binding by default |
+| `native/` | OS-specific service, minifilter and platform bridges | Isolated from Python detection logic; validate independently |
+| Future management plane | Fleet, tenant, roles, central policy and reporting | Separate service and trust boundary; not required for local protection |
+
+### 2.1 P0 — Trust, correctness and recovery (next release gate)
+
+**Goal:** Make every security decision explainable, bounded, testable, and recoverable before adding more detection surfaces.
+
+- [ ] **Verdict and response policy**
+  - Audit `sentinel/engine/verdict.py` and all callers that can quarantine, block, or delete.
+  - Require structured evidence provenance, detector identity/version, confidence, and stable reason codes.
+  - Define explicit outcomes: clean, suspicious, malicious, test artifact, unsupported, incomplete, and error.
+  - Keep weak/context-only evidence non-destructive. Require a documented threshold and policy authorization for automatic quarantine.
+  - Add verdict explanations and regression tests for conflicting evidence, stale definitions, detector errors, and incomplete scans.
+- [ ] **Inspection completeness and result contracts**
+  - Review `sentinel/engine/models.py`, `orchestrator.py`, and scan adapters.
+  - Preserve per-file outcomes and scan completeness: skipped, denied, timed out, cancelled, changed during scan, encrypted, unsupported, and failed.
+  - Make summaries distinguish “no threats found” from “not fully inspected”.
+  - Ensure cancellation and timeout are represented as incomplete, never as clean.
+- [ ] **One authoritative intelligence store**
+  - Make `DefinitionStore` the only write authority for definitions.
+  - Inventory all consumers of legacy signature databases/files; migrate them and remove duplicate update paths.
+  - Add schema migrations, transactional imports, provenance, source/license metadata, expiry, revocation, supersession, and definition-set identifiers.
+  - Invalidate scan cache entries whenever definitions, YARA rules, detector versions, policy, or trust state changes.
+- [ ] **Quarantine integrity and recovery**
+  - Treat the engine quarantine service as authoritative; desktop databases are projections/views.
+  - Verify content hash and metadata before restore; re-scan or re-evaluate before allowing restore where policy requires.
+  - Add idempotent operation IDs, startup reconciliation, crash/power-loss tests, key-loss behavior, retention policy, and explicit restore eligibility.
+  - Do not automatically delete quarantined content as a normal scan side effect.
+- [ ] **Update and service reliability**
+  - Exercise signed update verification, anti-rollback, staging, activation, last-known-good recovery, and interrupted-update recovery.
+  - Keep signing private keys outside the application and endpoint.
+  - Add service startup/shutdown lifecycle tests, watchdog recovery tests, and deterministic resource cleanup.
+- [ ] **Local API hardening**
+  - Review every `sentinel/service/` route for strict request schemas, path validation, authorization scopes, size limits, timeouts, rate limits, and job ownership.
+  - Bind to loopback by default; require an explicit, documented secure deployment mode for any remote access.
+  - Prevent arbitrary filesystem access and privilege escalation through scan, quarantine, update, and USB endpoints.
+- [ ] **Release evidence**
+  - Add adversarial tests for malformed archives, parser crashes, symlinks/reparse points, cache tampering, database corruption, update rollback, API abuse, and concurrent operations.
+  - Maintain a labeled benign corpus and known-threat regression corpus. Track false positives and false negatives; do not claim “zero false positives” without publishing corpus scope and test method.
+  - Publish reproducible test results, dependency/license inventory, SBOM, and known limitations with each release.
+
+**P0 exit criteria:** all destructive actions are covered by verdict-policy tests; incomplete scans cannot report clean; one authoritative definition/quarantine path exists; update and quarantine recovery tests pass; local API security tests pass; no unresolved critical/high security defect ships.
+
+### 2.2 P1 — Maintainable detection and endpoint protection
+
+**Goal:** Improve useful protection without turning the engine into an unbounded collection of detectors.
+
+- [ ] **Detector contract and isolation**
+  - Extend `sentinel/engine/detection/base.py` with stable detector IDs, API version, trust level, declared capabilities, resource budgets, cancellation, structured diagnostics, and health.
+  - Define a versioned detector/plugin contract. Third-party or experimental detectors must not receive unrestricted filesystem, network, or process privileges.
+  - Apply per-detector time, memory, output-size, and concurrency budgets; isolate risky parsers where practical.
+- [ ] **Bounded scan orchestration**
+  - Preserve bounded queues and worker pools; add fairness, priority scheduling, backpressure, shared scan budgets, and per-stage telemetry.
+  - Add limits for total scan duration, files, bytes, directory count, archive expansion, nested depth, and detector CPU/time.
+  - Do not create a thread or process per file. Make cancellation and shutdown deterministic.
+- [ ] **File identity and traversal safety**
+  - Strengthen platform-specific identity checks, mutation detection, sparse-file handling, symlink/junction/reparse-point policies, network-share policy, and volume boundaries.
+  - Treat file type detection as a confidence-bearing inspection hint; magic bytes alone do not prove a valid or safe format.
+- [ ] **Detection quality**
+  - Keep hash and signed intelligence matching fast and provenance-aware.
+  - Add focused detectors only where there is a test corpus and a clear threat model: script abuse, masquerading, persistence, suspicious process behavior, ransomware-like file activity, and document threats.
+  - Separate weak contextual signals from strong evidence. Add per-detector false-positive/latency reporting and rule expiry/revocation.
+- [ ] **Cache correctness**
+  - Bind cache entries to file identity/content hash, engine version, detector versions, definition epoch, YARA package digest, scan profile, and policy revision.
+  - Never cache incomplete, failed, cancelled, or untrusted results as clean.
+  - Test corruption, key loss, concurrent access, and invalidation after updates.
+- [ ] **Real-time monitoring refactor**
+  - Reduce `sentinel/core/realtime.py` to a compatibility/UI adapter over engine-owned monitoring services.
+  - Separate event collection, debouncing, reconciliation, correlation, policy, and response.
+  - Persist recovery checkpoints and reconcile after missed events or service restarts; expose monitor health and event-loss indicators.
+- [ ] **Process and network visibility**
+  - Add process, persistence, and network telemetry only with explicit platform support, privacy controls, bounded collection, and evidence provenance.
+  - Correlate events using stable process identity (PID plus creation time) and revalidate file identity before response.
+  - Keep telemetry-only/audit-only modes until enforcement is independently validated.
+
+**P1 exit criteria:** detector contracts and budgets are tested; cache invalidation is reliable; real-time monitoring recovers from missed events; new detectors have documented threat models and regression corpora; process/network visibility is clearly labeled by platform and readiness.
+
+### 2.3 P1 — Windows native validation track (separate release gate)
+
+**Goal:** Complete native work safely without making kernel enforcement a dependency for the user-mode product.
+
+- [ ] Establish reproducible Windows WDK build runners and supported compiler/SDK versions.
+- [ ] Compile all native service, protocol, and minifilter projects with warnings treated as errors; run Static Driver Verifier and CodeQL where applicable.
+- [ ] Validate named-pipe ACLs, message schemas, size limits, version negotiation, sequence/replay handling, and fail-closed parsing.
+- [ ] Run isolated VM tests with Driver Verifier, crash/reboot/uninstall tests, load/unload stress, and performance impact measurements.
+- [ ] Validate minifilter altitude allocation and Microsoft signing/attestation requirements before distribution.
+- [ ] Keep minifilter behavior telemetry-first. Introduce narrowly scoped enforcement only after explicit threat-model review, deadline/fallback testing, rollback testing, and independent Windows validation.
+- [ ] Treat ELAM, PPL, AMSI provider registration, WFP callouts, process callbacks, and Security Center integration as separate capabilities with separate validation evidence. A bridge or contract stub is not a completed OS integration.
+
+**Windows gate:** no kernel enforcement or boot protection is advertised as production-ready until the relevant driver is built, signed, installed, stress-tested, and validated on supported Windows versions. Never put Python, YARA, archive parsing, or complex policy evaluation in kernel mode.
+
+### 2.4 P1 — Aggressive Windows kernel enforcement programme
+
+**Goal:** Deliver real-time prevention in the Windows kernel where Windows provides a supported, narrowly scoped callback or filter interface. “Aggressive” means broad, disciplined coverage and fast iteration—not complex detection logic in kernel mode, blocking unknown activity by default, or shipping unvalidated drivers.
+
+**Implementation boundary**
+- Keep parsing, YARA, hash intelligence, reputation, machine learning, correlation, and complex policy evaluation in the user-mode engine/service.
+- Kernel callbacks perform bounded operations only: validate request metadata, capture minimal event context, enforce an already-authorized narrow decision, and emit a versioned event to the service.
+- Define behavior for service unavailable, queue full, timeout, policy unavailable, malformed message, and driver restart. Each operation needs a documented fail-open/fail-closed decision based on its Windows callback contract; never wait indefinitely in a callback.
+- Never trust executable basename, PID alone, user-supplied paths, or a claimed signer as identity. Bind decisions to process generation (PID + creation time), kernel-observed object identity, and independently verified signer/file identity where available.
+- Roll out as **audit → alert → opt-in enforcement → staged default-on**. Maintain emergency disable, signed policy rollback, safe mode/uninstall, and a known-good driver recovery path.
+
+**Workstream A — Kernel minifilter file-system prevention**
+- [ ] Audit native minifilter source and inventory every registered operation, altitude requirement, IRQL/context restriction, and teardown path.
+- [ ] Implement a bounded pre-operation policy gate for a deliberately limited set of operations (initially create/write/set-information/rename/delete as supported); do not intercept every I/O path indiscriminately.
+- [ ] Add a user-mode decision protocol with strict versioning, request IDs, sequence numbers, bounded payloads, deadlines, and authenticated service identity. Cache only short-lived, policy-versioned decisions whose object and process identity remain valid.
+- [ ] Add protected-file and ransomware-style controls only with measured behavior and a documented allowlist model; avoid broad path-only rules and avoid blocking OS-critical boot/update activity.
+- [ ] Test paging I/O, cached I/O, re-entrancy, transactions, network/removable volumes, alternate data streams, reparse points, hard links, rename races, oplocks, and high-I/O workloads.
+- [ ] Ensure cancellation, cleanup, unload, service disconnect, and driver restart cannot strand I/O or leak references/resources.
+- [ ] Publish p50/p95/p99 added I/O latency, throughput impact, event loss, and deadlock/bugcheck results against a defined budget.
+
+**Workstream B — Registry persistence and security-setting protection**
+- [ ] Complete CmRegisterCallbackEx lifecycle and operation coverage; safely capture pre/post data and distinguish create/open/set/delete/rename/security operations.
+- [ ] Replace basename-based trusted-process exceptions with verified process identity and signer policy. A filename resembling a system executable is never proof of trust.
+- [ ] Implement narrow, versioned rules for high-risk persistence and security-control locations, with per-operation semantics and explicit exclusions for servicing, installers, and legitimate management tools.
+- [ ] Start in audit mode; enforce only selected high-confidence operations with an explainable block reason and tested restore/rollback.
+- [ ] Preserve original registry value/type and relevant security metadata before remediation. Make rollback idempotent and safe across reboot.
+- [ ] Test benign Windows workloads, software installation/update, service creation, scheduled tasks, policy refresh, accessibility tools, and security software interoperability.
+
+**Workstream C — Process and image-load controls**
+- [ ] Harden process-create, process-exit, and image-load callback registration, ordering, teardown, and health reporting.
+- [ ] Use callbacks for telemetry and narrowly justified controls only; perform signature/reputation analysis in user mode.
+- [ ] Add a decision handshake only for operations whose callback contract permits a bounded wait; otherwise record telemetry and respond asynchronously.
+- [ ] Revalidate process generation immediately before user-mode containment. PID + creation time being present is not proof that the process still exists or is the same instance.
+- [ ] Do not implement broad process termination or image-load denial until boot-critical, accessibility, anti-cheat, security-tool, and application compatibility tests pass.
+
+**Workstream D — Network enforcement (separate WFP driver/callout gate)**
+- [ ] Treat WFP as a separately versioned native component and capability; telemetry bridges do not constitute network blocking.
+- [ ] Specify supported layers, flow/context lifetime, classify rights, pend/complete behavior, injection handling, and resource cleanup before implementation.
+- [ ] Keep DNS/domain reputation and threat-intelligence lookups in user mode; kernel callouts consume compact, expiring, signed policy decisions only.
+- [ ] Test IPv4/IPv6, loopback, VPNs, DNS changes, sleep/resume, network transitions, high connection rates, and service/driver restart.
+- [ ] Require independent latency, packet-loss, throughput, and connectivity-recovery evidence before enabling enforcement.
+
+**Workstream E — Policy, IPC and response integration**
+- [ ] Make the capability registry the source of truth for implemented/supported/registered/running/healthy/enabled/validated state; expose exact enforcement scope and policy revision.
+- [ ] Normalize native events into the versioned event schema and correlate them with generation-aware process graph identities.
+- [ ] Use the shared policy engine and response coordinator; distinguish proposed, authorized, submitted, completed, and failed actions in APIs and UI.
+- [ ] Add bounded queues, backpressure, event IDs, replay protection, deduplication, event-loss counters, reconnect reconciliation, and authenticated named-pipe ACLs.
+- [ ] Every kernel block must have a stable reason code, event ID, policy revision, object/process identity, and durable audit record. Surface audit loss explicitly.
+
+**Workstream F — Verification, rollout and release gates**
+- [ ] Establish pinned WDK/SDK/toolchain builds for x64, then ARM64 after x64 stability; compile with warnings as errors and run Static Driver Verifier, CodeQL, and applicable driver analysis.
+- [ ] Run Driver Verifier in disposable Windows VMs, including Special Pool, pool tracking, I/O verification, deadlock detection, security checks, low-resource simulation, and stress cycles where supported.
+- [ ] Build a repeatable matrix for supported Windows versions and profiles; test clean install, upgrade, rollback, reboot, sleep/resume, service outage, driver unload, uninstall, and recovery.
+- [ ] Maintain signed test packages and a known-good rollback package. Never test experimental kernel drivers on a primary workstation.
+- [ ] Measure boot impact, CPU, nonpaged/paged pool, memory, I/O latency, throughput, network impact, event loss, false positives, bugcheck rate, and recovery time.
+- [ ] Stage deployment: internal lab → opt-in pilot → limited production cohort → broader default-on only after exit criteria and rollback drills pass.
+- [ ] Obtain the required Microsoft driver signing/attestation and HLK evidence for the distribution model; do not claim certification before it is granted.
+
+**Enforcement milestones**
+1. **K0 — Truthful telemetry:** callback registration, event delivery, attribution, health and loss metrics verified on real Windows VMs.
+2. **K1 — Safe blocking primitives:** narrowly scoped minifilter/registry test rules with deterministic allow/block outcomes, bounded latency, audit trail, and rollback.
+3. **K2 — Policy-backed prevention:** engine-authorized, signed/versioned policies drive selected file and registry blocks; identity and TOCTOU checks enforced.
+4. **K3 — Resilience and compatibility:** Driver Verifier, reboot/upgrade/uninstall, service outage, performance and benign application compatibility gates pass.
+5. **K4 — Network prevention:** WFP callout independently validated and rolled out separately, with its own emergency-disable path.
+6. **K5 — Production rollout:** signed release, pilot telemetry, rollback drill, supported OS matrix, and required Microsoft attestation evidence.
+
+**Hard release gates**
+- No unresolved critical/high driver security defect, reproducible bugcheck, deadlock, unbounded wait, or resource leak.
+- No enforcement based solely on basename, PID, path string, weak YARA/context signal, or unverified metadata.
+- No automatic destructive response from incomplete inspection or stale process identity.
+- Every enforcement rule has a threat model, benign regression corpus, false-positive budget, performance budget, audit reason, expiry/revocation path, and rollback test.
+- Driver/service failure behavior is documented and tested per operation; no blanket fail-closed policy that can make Windows unbootable or block essential I/O.
+- Enforcement remains opt-in until the specific capability passes its own validation gate. A successful build or unit test is not runtime validation.
+
+### 2.5 P2 — Product experience, administration and release engineering
+
+**Goal:** Make the existing protection understandable, supportable, and maintainable.
+
+- [ ] Add a capability registry that distinguishes implemented, supported-on-this-OS, enabled, running, healthy, and validated.
+- [ ] Make the status page report actual protection health, monitor health, definition freshness, last successful scan/update, event-loss state, and quarantine status.
+- [ ] Improve scan UX with stage, progress, resource usage, cancellation, completeness, and evidence explanations.
+- [ ] Improve quarantine UX with original path, hash, detection source, date, integrity, restore eligibility, and confirmation.
+- [ ] Organize settings into Protection, Scanning, Threat Intelligence, Quarantine, Exclusions, Notifications, Privacy, Advanced, and Diagnostics; show administrator-locked policy clearly.
+- [ ] Add incidents and reports only when backed by durable engine models and real data. Avoid fake live counters or nonfunctional premium toggles.
+- [ ] Make CLI and REST responses machine-readable and versioned; document exit codes, permissions, and safe automation patterns.
+- [ ] Add clean install, upgrade, downgrade/rollback, uninstall, data migration, and recovery tests on supported Windows and Linux environments.
+- [ ] Publish support diagnostics with secrets, tokens, personal paths, and sensitive file content redacted by default.
+
+### 2.6 P3 — Enterprise management and commercial readiness
+
+**Goal:** Build a sustainable commercial product without fragmenting essential endpoint protection.
+
+- [ ] Keep a single local engine and open-source endpoint protection baseline.
+- [ ] Build any future management server as a separate trust boundary with tenant isolation, device identity, authenticated enrollment, role-based access, signed policy delivery, audit history, and revocation.
+- [ ] Add fleet inventory, central policy, compliance/reporting, deployment controls, and administrative workflows only after local policy and capability models stabilize.
+- [ ] Offer paid value through fleet management, enterprise deployment, support/SLA, compliance workflows, and optional hosted threat intelligence.
+- [ ] Do not put basic scanning, local quarantine, signed definition verification, or essential real-time protection behind a paywall.
+- [ ] Complete legal review of GPL-3.0 obligations, installer/EULA wording, third-party license compatibility, trademark policy, contribution process, and any hosted/commercial service terms. Publish a clear root `LICENSE` and third-party notices.
+- [ ] Establish a vulnerability disclosure policy, security contact, supported-version policy, release signing, provenance/attestation, and incident response process.
+
+### Product editions (proposed; validate with users before committing)
+
+| Capability | Community | Professional | Enterprise |
+|---|---:|---:|---:|
+| Local scanning, signatures/YARA, quarantine | Yes | Yes | Yes |
+| Essential real-time protection and signed updates | Yes | Yes | Yes |
+| CLI and local API | Yes | Yes | Yes |
+| Advanced local reports and guided remediation | Basic | Enhanced | Enhanced |
+| Central fleet management and role-based administration | — | Optional/small team | Yes |
+| Enterprise deployment, compliance and support SLA | Community | Optional | Yes |
+| Hosted intelligence services | Optional | Optional | Managed |
+
+These are packaging hypotheses, not current capability claims. Do not expose a paid feature switch until the underlying feature exists, is tested, and its support boundary is documented.
+
+---
+
+## 2.7 Current Native Integration Status — PR #12
+
+**Tracking branch:** `feat/aggressive-native-integration-phase0`  
+**Pull request:** [#12 — Harden native callbacks and connect process lifecycle telemetry](https://github.com/zikani/simple_antivirus/pull/12)  
+**Historical snapshot:** 2026-12-17. PR #12 was subsequently merged; see the 2026-12-19 integration update below. Do not use this historical section as the current branch/PR state.
+
+The current PR implements the following integration groundwork:
+
+- Correct registry callback information structures for supported pre-operation classes and explicit registration-failure diagnostics for Object Manager, process, image-load, and registry callbacks.
+- A version-2 native wire contract carrying process creation time and parent PID.
+- Native process create, image-load, and exit event forwarding into a dedicated service IPC event and the Python process identity tracker.
+- PID-plus-creation-time process generation matching to protect against PID reuse and stale lifecycle events.
+- File I/O requestor process attribution using the requestor PID and creation timestamp, forwarded alongside file identity.
+- Bounded per-process image-load and file-activity histories, correlation counters, protocol documentation, and regression/source-contract tests.
+
+**Readiness is deliberately limited:** this is telemetry and correlation groundwork, not a complete behavioral detection or prevention pipeline. The PR's portable native contracts and compile/lint/security checks have passed on reported CI runs; the WDK build passed on a preceding head. The latest source-contract correction triggered a fresh CI run, so the complete latest-head Python/Windows matrix must be confirmed. Runtime installation, event ordering, registry behavior, service recovery, and Driver Verifier testing in disposable Windows VMs remain outstanding.
+
+Do not describe process-aware file protection, registry enforcement, process-memory scanning, or production kernel enforcement as complete based on this PR alone.
+
+### Next integration sequence after PR #12
+
+1. **Close the validation loop:** finish latest-head CI; review the exact C/Python ABI and message-size limits; test protocol mismatch rejection; then exercise install/load, create/image/exit ordering, PID reuse, file attribution, service disconnect/reconnect, unload, reboot, and Driver Verifier in disposable Windows VMs.
+2. **Complete event normalization:** add stable event IDs, monotonic sequence numbers, source and timestamp metadata, normalized file/process/registry event models, bounded queues, backpressure, loss counters, deduplication, and restart reconciliation.
+3. **Build the process graph:** retain parent-child relationships by process generation; resolve signer and image file identity in user mode; represent missing/protected metadata as unknown; correlate image loads, file writes, registry operations, and network events without trusting PID alone.
+4. **Integrate registry telemetry and policy:** implement an operation-specific, versioned registry event contract and rule schema; begin with audit-only rules for persistence and security-control tampering; test exact path/value matching, process attribution, benign workloads, and false positives.
+5. **Connect the authoritative policy engine:** route normalized events through engine-owned policy and evidence models; add deterministic precedence, explainable reason codes, policy revisions, and safe behavior when metadata or collectors are unavailable.
+6. **Add a response coordinator in stages:** observe, alert, recommend, then narrowly scoped quarantine/containment only after authorization, identity revalidation, rollback, and audit tests. No default kernel blocking.
+7. **Add bounded user-mode process-memory inspection:** separate acquisition from YARA scanning; enforce per-process byte/time limits, cancellation and access controls; report protected, unreadable, skipped, and partial regions as incomplete.
+8. **Expose truthful capability health:** publish registration, event-delivery, queue-loss, policy, response, and validation states consistently through service, CLI, and UI.
+9. **Release hardening:** measure performance and false positives; validate signed intelligence provenance, update rollback, driver signing/attestation requirements, clean install/upgrade/uninstall, and publish known limitations.
+
+## 3. Priority Engineering Backlog
+
+Work in this order unless a newly discovered critical vulnerability changes the priority:
+
+1. `sentinel/engine/verdict.py` — evidence policy, explanations, and destructive-action boundary.
+2. `sentinel/engine/models.py` — complete outcome and inspection-completeness contracts.
+3. `sentinel/engine/detection/base.py` — detector identity, trust, budgets, cancellation, health.
+4. `sentinel/engine/orchestrator.py` — bounded pipeline, completeness propagation, cancellation, telemetry.
+5. `sentinel/engine/api.py` — lifecycle ownership, stable public API, deterministic shutdown.
+6. `sentinel/engine/intelligence/definitions.py` and update modules — single source of truth, provenance, migration, rollback.
+7. `sentinel/engine/response/quarantine.py` — integrity, idempotency, recovery, restore policy.
+8. `sentinel/service/` — API authorization, schemas, rate limits, job lifecycle and recovery.
+9. `sentinel/core/realtime.py` — separate monitoring from Qt/UI and add event reconciliation.
+10. UI adapters and CLI — truthful capability state, complete outcomes, useful diagnostics.
+
+Each backlog item should be delivered as a small reviewable change with tests and documentation. Avoid combining broad refactors with new detection features in one release.
+
+## 4. Delivery and Validation Policy
+
+- Every roadmap item must use one status: **Not started**, **In progress**, **Implemented not validated**, **Validated**, **Blocked**, or **Deferred**. Record evidence and supported platform/version for every item marked Validated.
+- Every feature must state: threat model, user impact, failure mode, permissions required, resource budget, privacy impact, rollback path, and tests.
+- Security-sensitive changes require adversarial tests, not only happy-path unit tests.
+- A detection release must publish corpus scope, provenance, license/redistribution terms, false-positive results, and known limitations. Never inflate definition counts with duplicates, synthetic indicators, or unverified feeds.
+- A platform feature must not be marked supported merely because an import, bridge, mock, protocol schema, or UI control exists.
+- No kernel enforcement, PPL, ELAM, AMSI, WFP, or WHQL capability may be advertised as production-ready without its own platform validation evidence.
+- Release gates: required tests pass; no unresolved critical/high security issue; upgrade and recovery tests pass; signed artifacts and SBOM are published; docs and known limitations match the shipped build.
+
+## 5. Immediate Next Sprint — Native Integration Continuation (superseded by the 2026-12-19 update below)
+
+Execute these in order; do not skip Windows runtime validation to add more features.
+
+1. **Finish PR #12 validation:** confirm the latest-head Python matrix and Windows native jobs; inspect failures rather than treating infrastructure failures as passing tests. Keep the PR draft until review and validation are complete.
+2. **Windows VM acceptance:** test driver/service install and removal, callback registration and teardown, process create/image-load/exit ordering, PID reuse, file requestor attribution, service absence/reconnect, reboot, and Driver Verifier. Record OS build, WDK version, verifier settings, results, and crash artifacts.
+3. **Harden event transport:** verify v2 structure sizes and offsets across C and Python, protocol-version rejection, maximum payload/path lengths, malformed message handling, sequence/replay behavior, queue saturation, event loss accounting, and reconnect recovery.
+4. **Normalize and correlate events:** define stable event IDs and normalized file/process/registry records; build a bounded process graph keyed by PID plus creation time; correlate parent-child, image-load, and file activity with explicit unknown states for missing metadata.
+5. **Implement registry audit policy:** add an operation-specific registry rule schema and connect native observations to the engine in audit-only mode. Start with carefully scoped persistence and security-control-tampering rules; add benign regression workloads before any enforcement.
+6. **Unify policy and response:** route native and user-mode events through the authoritative engine verdict/evidence path. Add reason codes, policy revision, identity revalidation, durable audit, and reversible response tests.
+7. **Prototype bounded memory YARA:** user-mode acquisition only, with access controls, byte/time budgets, cancellation, partial-read reporting, and a benign memory corpus.
+8. **Publish capability health:** expose registration state, event delivery/loss, correlation coverage, policy status, response mode, and validation evidence in CLI/service/UI without claiming untested protection.
+
+**Sprint exit criteria:** latest-head CI is green or every blocker is documented; native runtime scenarios pass in isolated VMs; no unresolved critical driver defect; process/file events are correlated only on matching process generations; registry policy remains audit-only until its false-positive, rollback, and performance gates pass.
+
+**Legacy implementation notes:** The previous expansion roadmap's detailed K1–K5, USB, imported signature formats, and performance work remains useful as a backlog/reference, but its items must be re-evaluated against the current repository before being treated as unfinished work. The completed-baseline section above is the release snapshot; do not infer that every historical roadmap item is complete merely because a related bridge, importer, or contract exists.
+
+---
+
+## 6. Integration Update — 2026-12-19 (Current Planning Snapshot)
+
+This section supersedes older snapshot statements and sprint ordering above where they conflict. It records repository integration progress, not proof of production runtime protection.
+
+### 6.1 Recently integrated work
+
+The following changes are present in the recent repository history and should be treated as implemented integration work, subject to the validation gates below:
+
+- **PR #12:** merged native callback/process lifecycle telemetry work. Its historical description above is retained for context only; it is no longer an outstanding draft.
+- **Commit `693c08c`:** CI, security-policy, test-signing and documentation updates.
+- **Commit `d5b9020`:** WFP support in CI and installer packaging.
+- **Commit `98113c8`:** registry snapshots, rollback commands and process-trust hardening.
+- **Commit `20b6c25`:** WFP IOCTL client integration into the Windows service, with corresponding engine/API/CLI/UI management path.
+
+These changes materially advance the native control plane. They do **not**, by themselves, establish that registry callbacks block operations correctly, that the WFP callout enforces packets on supported Windows builds, or that the minifilter is production-safe.
+
+### 6.2 Current readiness ledger
+
+| Capability | Repository status | Required evidence before marking validated |
+|---|---|---|
+| Process lifecycle and image-load telemetry | Implemented integration | Windows VM event ordering, attribution, PID reuse, loss/reconnect and teardown tests |
+| Registry snapshots and rollback | Implemented integration | Exact operation semantics, callback runtime tests, restore correctness and benign workload tests |
+| WFP service/IOCTL management path | Implemented integration | Driver/callout runtime tests, IPv4/IPv6 filtering, restart/recovery and connectivity tests |
+| WFP network enforcement | Not yet proven | Demonstrate actual classify/block behavior and performance in disposable Windows VMs |
+| Minifilter enforcement | Not yet proven | Verify operation coverage, identity checks, callback safety, rollback and Driver Verifier |
+| Process trust hardening | Implemented integration | Validate signer/file identity, stale identity handling and adversarial cases |
+| Driver signing / HLK / attestation | Pending | Reproducible signed build and required Microsoft validation evidence |
+
+Use the roadmap status vocabulary consistently: **Not started**, **In progress**, **Implemented not validated**, **Validated**, **Blocked**, or **Deferred**. Do not upgrade an item to Validated from source presence, mocks, protocol tests, or a successful compile alone.
+
+### 6.3 Immediate priority order
+
+1. **Restore a green, reproducible CI baseline.** Inspect the latest commit checks and fix genuine failures. Separate infrastructure failures from code failures and record the exact commit, job, and result. No new enforcement scope should be layered onto a failing baseline.
+2. **Validate the WFP path end-to-end.** Confirm the packaged driver and service communicate using the intended IOCTL contract; verify driver load/unload, authorization, malformed requests, policy lifecycle, restart behavior and clean uninstall. In an isolated Windows VM, demonstrate actual IPv4/IPv6 classify and block outcomes, then measure throughput, latency, packet loss and recovery. Keep enforcement disabled by default until these gates pass.
+3. **Validate registry callbacks and rollback.** Exercise registration and deregistration, supported pre-operation classes, operation-specific matching, value/type/security metadata preservation, rollback across reboot, and service-unavailable behavior. Keep rules audit-only until false-positive and compatibility tests pass.
+4. **Validate minifilter behavior.** Test create/write/rename/delete and relevant metadata operations, requestor identity, reparse points, paging I/O, cancellation, teardown and service outage. Run Driver Verifier in disposable VMs; never use a primary workstation for experimental drivers.
+5. **Unify native events and policy.** Normalize process, image, file, registry and network events with stable event IDs, monotonic sequence numbers, process generation identity, bounded queues, backpressure, loss counters and reconnect reconciliation. Feed events into the authoritative engine policy/response coordinator.
+6. **Complete containment safely.** Implement observe → alert → recommend → opt-in containment. Require fresh process/file identity, authorized policy, durable audit records, explicit action states and tested rollback. Do not add broad process termination or default-deny behavior.
+7. **Measure detection quality and compatibility.** Establish labeled benign and malicious corpora; measure false positives, false negatives, scan overhead, event loss, CPU/memory, boot impact and application compatibility. Add PE ML only after a reproducible dataset, feature pipeline, model provenance and evaluation protocol are available.
+8. **Release and distribution gates.** Complete clean install/upgrade/rollback/uninstall tests, driver signing and applicable Microsoft attestation/HLK work, SBOM and provenance publication, and clear documentation of supported Windows builds and limitations.
+
+### 6.4 Definition of the next milestone
+
+**Milestone N1 — Validated Windows Native Control Plane**
+
+N1 is complete only when:
+
+- CI is green on the exact release candidate commit, with failures triaged and recorded.
+- WFP, registry and minifilter components build reproducibly and their runtime scenarios pass in disposable Windows VMs.
+- Driver Verifier and relevant stress/reboot/uninstall scenarios produce no unresolved critical driver defects, reproducible bugchecks, deadlocks or resource leaks.
+- WFP enforcement is demonstrated with controlled IPv4/IPv6 test traffic and documented recovery behavior.
+- Registry and file enforcement tests demonstrate deterministic allow/block decisions, audit reason codes and rollback.
+- Native event delivery, identity correlation, queue-loss reporting and service/driver restart recovery are measured.
+- Performance and benign compatibility results are documented; enforcement remains opt-in until each capability independently passes its release gate.
+
+**Explicit non-goals for N1:** adding more signature feeds, expanding archive formats, shipping broad default-deny rules, claiming ELAM/PPL/AMSI production integration, or treating a bridge/IOCTL/API/UI control as proof of active protection.
+
+### 6.5 Competitive parity work after N1
+
+Once native runtime reliability is established, close remaining product gaps in this order:
+
+- **Detection depth:** reproducible PE feature extraction and optional ONNX inference, with model provenance and measured false-positive/false-negative rates.
+- **Behavioral prevention:** ransomware-like file activity, persistence changes, suspicious process chains and network correlation, with explainable evidence and conservative response.
+- **Threat intelligence operations:** signed source provenance, deduplication, expiry/revocation, license review, update freshness and cache invalidation.
+- **Engine maturity:** detector isolation/resource budgets, complete scan accounting, archive/parser fuzzing and robust recovery.
+- **Commercial readiness:** GPL-3.0 compliance, third-party notices, vulnerability disclosure, release signing, support policy and optional fleet-management trust boundary.
+
+Parity estimates in discussion are directional only; do not encode them as release metrics. Use reproducible functional tests and independent detection/compatibility benchmarks instead.
+
+
+## 7. File-by-File Competitive Review and Integration Plan — 2026-12-19
+
+The detailed source mapping and phased implementation gates are maintained in [docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md](docs/FILE_BY_FILE_COMPETITIVE_REVIEW.md). This review compares Sentinel's current source tree with independently reviewed reference architectures, separates source-level capability from runtime proof, and prioritizes Windows event-pipeline validation before widening enforcement. The required sequence is: evidence baseline; native event pipeline; registry; file-system enforcement; process/memory; WFP network; detection parity; commercial readiness. Do not infer protection from a driver, service, bridge, rule count, or UI control existing in source. All enforcement remains gated on isolated Windows VM evidence.
+
+
+## 8. Commit `7697abf` — Filesystem Contracts and YARA Reliability Update
+
+The 2026-12-19 update adds seven filesystem operation contracts (create, write, set-information, rename, delete, cleanup and image-execution intent), namespaced YARA rule loading with per-rule failure accounting, stronger process reputation inputs, safer WFP attribution, and additional incident correlation. Treat filesystem contracts as **implemented, not runtime validated**: they describe policy/operation expectations but do not prove that the minifilter callbacks deliver every event or enforce a decision.
+
+### Required follow-up gates
+
+1. Restore green CI on the exact head: fix lint failures, investigate pytest failures across supported Python/OS jobs, and repair the WFP WDK build.
+2. Map every filesystem contract to a real minifilter pre/post callback and document unsupported operations explicitly.
+3. Prove native event delivery from callback to service to engine, including process-generation and file identity, queue-loss accounting, backpressure and reconnect recovery.
+4. Keep filesystem policy audit-only until Windows VM tests cover create/write/rename/delete/image execution, paging I/O, reparse points, alternate streams, service outage and timeout behaviour.
+5. Validate YARA source/compiled rule loading, namespace isolation, failed-rule reporting, update provenance and process-memory coverage.
+6. Run Driver Verifier, stress, reboot, upgrade and uninstall tests in disposable Windows VMs before enabling blocking.
+
+**Next implementation target:** fix CI first, then connect the filesystem operation contracts to actual minifilter callbacks and the native service event pipeline. Do not widen kernel enforcement until the end-to-end path is demonstrated and recoverable.
+
+
+## 9. Implementation Update — Native Integration P0/P1
+
+**Working branch:** `feat/native-integration-p0-ci-and-fs-pipeline`  
+**Base:** commit `7697abf`  
+**Status:** implementation in progress; CI/runtime validation pending.
+
+### Completed in this implementation branch
+
+- Fixed `ProcessReputation.to_dict()` by importing `dataclasses.asdict`; added a regression assertion covering serialized process identity and reasons.
+- Fixed the WFP driver's callout GUID definitions by including `initguid.h` before the WFP kernel headers. The prior CI link failure reported unresolved V4/V6 callout GUID symbols.
+- Added a distinct minifilter write operation identifier without renumbering existing protocol values.
+- Added a post-write callback that emits bounded write telemetry only after successful writes with non-zero byte counts; existing pre-write self-protection remains in place.
+- Updated the minifilter operation registration to pair the write pre/post callbacks.
+- Updated event normalization to classify native `write` operations as file modifications.
+
+### Remaining gates before merge
+
+1. Run Ruff and the targeted process-reputation tests.
+2. Run native minifilter contract tests and WDK builds; confirm WFP GUID link fix on the Windows runner.
+3. Run the full Python matrix. The previous run also crashed in the Qt sidebar animation test on Linux and failed during the corresponding UI test path on Windows; investigate separately rather than masking it.
+4. Verify native event mapping for operation value 11 from driver protocol through service IPC to `NormalizedEventType.FILE_MODIFIED`.
+5. In a disposable Windows VM, verify write events for ordinary files, paging I/O exclusion, service disconnect, ring overflow and teardown. Keep enforcement audit-only.
+
+**Do not claim production write enforcement.** This change adds write telemetry, not a new block decision path. No kernel runtime test has yet been performed by this branch.
+
+
+## 10. CI Remediation — PR #13
+
+The first CI run for the native write-telemetry integration exposed the following defects, now addressed in the branch:
+
+- Added a forward declaration for the minifilter metadata recorder so the write post-operation callback compiles with the WDK's strict C diagnostics.
+- Scoped the WFP metrics test variable to the non-Windows branch where it is exercised, avoiding MSVC C4101 under warnings-as-errors.
+- Marked temporary-directory path strings as security-analysis indicators (not filesystem destinations) for Bandit's B108 rule; no temporary file creation behavior was changed.
+
+Remaining verification:
+- Re-run both Python versions on Linux and Windows; the initial Linux runs terminated in a Qt-related native segmentation fault after the signature database tests, so this remains an open failure until reproduced and resolved.
+- Re-run the WDK build and full Bandit scan to confirm the source-level fixes.
+- Keep the PR open and do not claim CI green until every required job completes successfully.
+
+
+### CI follow-up — Linux/Windows matrix
+
+- Corrected the process-reputation temporary-path indicator expression so the Bandit suppression is a trailing comment on the generator clause, not a colon/statement terminator.
+- The prior CI attempt was cancelled while the Windows WDK dependency restore was running; that cancellation is not a build result.
+- Revalidation must cover Linux and Windows Python 3.11/3.12, native service/minifilter contracts on both operating systems, the WDK driver build, Ruff, and Bandit. No platform is considered green until its current-head job completes successfully.
+
+
+## 11. CI Remediation — Sidebar Qt crash
+
+- Removed the QPropertyAnimation-based sidebar width transition after the latest Linux and Windows Python 3.11/3.12 jobs all reproduced a native Qt segmentation fault while processing sidebar resize events.
+- Sidebar collapse/expand now applies the target width synchronously and restores labels in the same transition. This deliberately trades the cosmetic 220 ms animation for deterministic cross-platform behavior; no animation is reported as active.
+- Updated the sidebar regression test to assert immediate collapsed/expanded widths and navigation-label state instead of pumping Qt's animation event loop.
+- Latest validation before this change: Linux Python 3.12 passed; Linux Python 3.11 and both Windows Python versions failed in the sidebar animation test. Native service/minifilter contracts, both WDK driver builds/packages, Ruff, Bandit, definitions validation, and SBOM generation passed.
+- **Pending:** rerun the complete Linux/Windows matrix against this fix. Do not mark PR #13 CI-green until all required jobs pass.

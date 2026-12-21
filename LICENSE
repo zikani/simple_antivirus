@@ -1,0 +1,35 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+Copyright (C) 2024-2026 Sentinel Security Suite Contributors
+
+Sentinel Security Suite is free, open-source software: you may redistribute
+it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful, WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this distribution (see https://www.gnu.org/licenses/gpl-3.0.html and
+packaging/installer/EULA.txt).
+
+Core Protection & Anti-Paywall Guarantee
+----------------------------------------
+Essential local scanning, YARA rule evaluation, real-time monitoring,
+recoverable quarantine, cryptographic definition signature verification, CLI,
+and local administration remain free and open source under GPL-3.0.
+
+Third-Party & Threat Intelligence Notices
+-----------------------------------------
+- See `NOTICE` for open-source clean-room attribution, including MIT-licensed
+  KicomAV (`hanul93/kicomav`) design patterns and strict exclusion of
+  non-OSI / source-available codebases.
+- Runtime dependencies and versions are declared in requirements.txt and
+  packaging/installer/requirements_build.txt, and exported in CycloneDX 1.5
+  SBOM artifacts during release packaging.
+- Bundled threat intelligence sources, feed provenance, and license attribution
+  are maintained in data/signatures.json and verified via
+  scripts/validate_definitions.py --check-docs.

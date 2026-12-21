@@ -99,6 +99,40 @@ class DefinitionUpdater:
             dns_resolver=self._dns_resolver,
             max_redirects=MAX_REDIRECT_HOPS,
         )
+        self.reconcile_interrupted_updates()
+
+    def _verify_sqlite_integrity(self, db_path: Path) -> None:
+        try:
+            with closing(sqlite3.connect(str(db_path), timeout=10.0)) as conn:
+                row = conn.execute("PRAGMA quick_check").fetchone()
+            if not row or str(row[0]).lower() != "ok":
+                raise UpdateError(f"SQLite integrity check failed for {db_path.name}: {row}")
+        except UpdateError:
+            raise
+        except Exception as exc:
+            raise UpdateError(f"SQLite integrity verification error for {db_path.name}: {exc}") from exc
+
+    def reconcile_interrupted_updates(self) -> int:
+        """Remove leftover temp files from interrupted staging/LKG operations without touching active DBs."""
+        removed = 0
+        patterns = (
+            (self.store.db_path.parent, "sentinel_stage_*.db*"),
+            (self.store.db_path.parent, f"{self.store.db_path.stem}.restore*"),
+            (self.backup_dir, "definitions-lkg-*.tmp*"),
+        )
+        for directory, pattern in patterns:
+            if not directory.exists():
+                continue
+            for candidate in directory.glob(pattern):
+                if candidate == self.store.db_path or candidate == self.lkg_path:
+                    continue
+                if candidate.is_file() and not candidate.is_symlink():
+                    try:
+                        candidate.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+        return removed
 
     def _resolve_verification_key(self, key_id: str) -> Optional[Ed25519PublicKey]:
         if self._trusted_keys:
@@ -384,6 +418,7 @@ class DefinitionUpdater:
                     f"revoked {len(manifest.revoked_entries) + len(manifest.revoked_rules)} indicators"
                 ),
             )
+            self._verify_sqlite_integrity(staged_path)
             self._replace_database(staged_path, self.store.db_path)
             self.store.clear_caches()
         except Exception as exc:
@@ -441,11 +476,14 @@ class DefinitionUpdater:
 
     def restore_last_known_good(self) -> bool:
         """Restore the last-known-good snapshot if active store is corrupted or broken."""
+        self.reconcile_interrupted_updates()
         if not self.lkg_path.exists():
             return False
+        self._verify_sqlite_integrity(self.lkg_path)
         previous_version = self.store.version if self.store.db_path.exists() else "unknown"
         tmp_restore = self.store.db_path.with_suffix(".restore")
         self._snapshot_database(self.lkg_path, tmp_restore)
+        self._verify_sqlite_integrity(tmp_restore)
         self._replace_database(tmp_restore, self.store.db_path)
         self.store.clear_caches()
         restored_version = self.store.version

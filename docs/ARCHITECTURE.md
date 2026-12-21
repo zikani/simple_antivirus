@@ -31,12 +31,12 @@ Scan pipeline
                                   workers, USB monitor, archive plugin registry
         +--> behavioral/           Runtime behavior telemetry engine
         +--> intelligence/         DefinitionStore, signed updates, manifests,
-                                  transport, ClamAV import, family classifier,
+                                  transport, imported signature formats, family classifier,
                                   auto-updater
         +--> response/             Recoverable quarantine, tamper guard,
                                   watchdog, audit log, recovery reconciliation
         +--> integrations/         Windows service bridge, event correlator,
-                                  policy engine, Defender-parity manager,
+                                  policy engine, native-integration manager,
                                   Security Center registration
         |
         v
@@ -57,12 +57,12 @@ Persistence & native components
 | `sentinel/cli/` | `python -m sentinel.cli` commands for version/status/scan/update/quarantine/USB/tamper/Windows/kernel workflows. |
 | `sentinel/service/` | Local REST API server and asynchronous scan job manager. |
 | `sentinel/engine/` | Framework-independent scanning and protection engine. |
-| `sentinel/engine/detection/` | Detector implementations: hash, YARA, ClamAV, PE, ELF, script, document, heuristic, signature indicators, similarity. |
+| `sentinel/engine/detection/` | Detector implementations: hash, YARA, imported signature format, PE, ELF, script, document, heuristic, signature indicators, similarity. |
 | `sentinel/engine/scanning/` | Target traversal, file snapshots/identity, bounded workers, scan cache, USB monitor, and archive/container plugins. |
 | `sentinel/engine/behavioral/` | Process/file/network behavior monitoring and alert generation. |
-| `sentinel/engine/intelligence/` | Authoritative SQLite definition store, signed update pipeline, manifest verification, HTTPS transport, ClamAV import, family classification, auto-updater. |
+| `sentinel/engine/intelligence/` | Authoritative SQLite definition store, signed update pipeline, manifest verification, HTTPS transport, imported signature formats, family classification, auto-updater. |
 | `sentinel/engine/response/` | Recoverable quarantine vault, tamper protection, watchdog, audit log, recovery reconciliation. |
-| `sentinel/engine/integrations/` | Windows service bridge, named-pipe transport, event correlator, policy engine, Defender-parity checks, Security Center registration. |
+| `sentinel/engine/integrations/` | Windows service bridge, named-pipe transport, event correlator, policy engine, native-integration checks, Security Center registration. |
 | `native/` | Windows service SCM host and `sentinel_minifilter` WDK driver source. |
 | `protocol/` | Versioned schemas for native service / engine IPC. |
 | `config/` | `default_config.json` shipped with source and packaged builds. |
@@ -84,7 +84,7 @@ Persistence & native components
 - detector registry and detector health telemetry
 - `ScanOrchestrator`
 - tamper lock and service watchdog
-- optional Windows defender-parity manager
+- optional Windows native capability manager
 
 Core methods include `scan()`, `scan_file()`, `scan_buffer()`, detector registration/removal, `reload_definitions()`, signed definition update helpers, `create_usb_monitor()`, `create_behavioral_monitor()`, integrity verification, and protection-health reporting.
 
@@ -129,7 +129,7 @@ Default detectors registered by `SentinelEngine`:
 | `ELFStaticAnalyzer` | ELF header/section/symbol analysis. |
 | `DocumentStaticAnalyzer` | PDF/OLE/Office/document risk indicators. |
 | `ScriptStaticAnalyzer` | Script content and obfuscation indicators. |
-| `ClamAVDetector` | Optional ClamAV signature-set integration when available/configured. |
+| `imported-signature detector` | Optional imported signature format signature-set integration when available/configured. |
 
 Detectors implement the `Detector` protocol or `BaseDetector` lifecycle (`initialize`, `reload`, `cleanup`, `health`, `inspect`). The orchestrator records detector ID/version/capabilities, call counts, detections, errors, timeouts, and latency.
 
@@ -157,7 +157,7 @@ All archive inspection is bounded by configured depth, entry count, expanded byt
 - contextual indicators
 - update history and revoked keys
 
-`data/signatures.json` is the bundled baseline seed. It is imported/synced into SQLite on engine startup; `signatures.db` remains a legacy compatibility store used by desktop adapters.
+`data/signatures.json` is the bundled baseline seed (`v1.3.4`, `60,000` verified SHA-256 definitions, `515` YARA rules, and `433` contextual indicators). It is imported/synced into SQLite on engine startup; `signatures.db` remains a legacy compatibility store used by desktop adapters.
 
 `DefinitionUpdater` and `AutomatedDefinitionUpdater` implement signed manifest/package verification, trusted Ed25519 keys, revoked-key checks, HTTPS transport, anti-rollback version checks, atomic activation, `definitions_lkg/` backups, and update audit history.
 
@@ -193,7 +193,7 @@ Windows-specific code is isolated under `native/`, `protocol/`, and `sentinel/en
 - `native/sentinel_service/` — Windows SCM host and named-pipe protocol endpoint.
 - `native/sentinel_minifilter/` — WDK minifilter source for telemetry/enforcement hooks; production `.sys` builds require a Windows WDK environment.
 - `windows_service.py` — `WindowsServiceBridge`, named-pipe transport, AMSI scan bridge, WFP network monitor bridge, process/obfuscation protection guard, ELAM boot-status verifier.
-- `windows_events.py` — `WindowsEventCorrelator`, `WindowsPolicyEngine`, process/obfuscation checks, and `WindowsDefenderParityManager`.
+- `windows_events.py` — `WindowsEventCorrelator`, `WindowsPolicyEngine`, process/obfuscation checks, and `Windowsbuilt-in Windows protectionParityManager`.
 - `windows_security_center.py` — Windows Security Center provider registration helpers.
 
 The engine treats native components as optional integrations. User-mode scanning, USB monitoring, behavioral telemetry, quarantine, updates, and desktop/CLI/service workflows remain usable when kernel/service components are unavailable.

@@ -35,7 +35,11 @@
         "error",
         "event_poll",
         "event_empty",
+<<<<<<< HEAD
         "verdict_update"
+=======
+        "process_event"
+>>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
       ]
     },
     "payload_length": {

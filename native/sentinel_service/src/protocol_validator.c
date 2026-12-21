@@ -51,7 +51,7 @@ static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_emp
 
 static int is_valid_message_type(uint32_t message_type) {
     return message_type >= SENTINEL_MSG_FILE_EVENT &&
-           message_type <= SENTINEL_MSG_EVENT_EMPTY;
+           message_type <= SENTINEL_MSG_PROCESS_EVENT;
 }
 
 static int is_valid_status_code(uint32_t status_code) {
@@ -124,6 +124,11 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
         return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
 
+    if (msg->header.message_type == SENTINEL_MSG_PROCESS_EVENT &&
+        msg->header.payload_length == 0u) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+
     if (msg->header.message_type == SENTINEL_MSG_POLICY_SNAPSHOT_PUSH &&
         msg->header.payload_length != (uint32_t)sizeof(SentinelPolicySnapshot)) {
         return SENTINEL_STATUS_INVALID_LENGTH;
@@ -189,7 +194,7 @@ SentinelStatusCode sentinel_validate_driver_record(
         return SENTINEL_STATUS_INVALID_VERSION;
     }
     if (record->operation < SENTINEL_DRV_OP_CREATE ||
-        record->operation > SENTINEL_DRV_OP_WFP_NETWORK) {
+        record->operation > SENTINEL_DRV_OP_PROCESS_EXIT) {
         return SENTINEL_STATUS_INVALID_TYPE;
     }
     if ((record->flags & ~SENTINEL_EVENT_FLAGS_MASK) != 0u || record->reserved != 0u) {
@@ -206,7 +211,19 @@ SentinelStatusCode sentinel_validate_driver_record(
     }
     for (i = 0u; i < record->path_chars; ++i) {
         uint16_t ch = record->path_utf16[i];
-        if (ch < 0x20u || ch == 0x7Fu) {
+        if (ch < 0x20u || ch == 0x7Fu || ch == 0xFFFEu || ch == 0xFFFFu) {
+            return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+        }
+        if (ch >= 0xD800u && ch <= 0xDBFFu) {
+            uint16_t low;
+            if ((uint32_t)i + 1u >= (uint32_t)record->path_chars) {
+                return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+            }
+            low = record->path_utf16[++i];
+            if (low < 0xDC00u || low > 0xDFFFu) {
+                return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+            }
+        } else if (ch >= 0xDC00u && ch <= 0xDFFFu) {
             return SENTINEL_STATUS_MALFORMED_PAYLOAD;
         }
     }
@@ -253,6 +270,9 @@ SentinelStatusCode sentinel_validate_amsi_request(const SentinelAmsiInspectReque
     }
     if (req->content_size == 0u || req->content_size > (64u * 1024u * 1024u)) {
         return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    if (req->reserved[0] != 0u || req->reserved[1] != 0u || req->reserved[2] != 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
     }
     if (!has_valid_bounded_cstr(req->app_name, sizeof(req->app_name), 0) ||
         !has_valid_bounded_cstr(req->content_name, sizeof(req->content_name), 1) ||

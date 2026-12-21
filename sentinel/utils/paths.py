@@ -19,7 +19,18 @@ def _has_bundled_resources(candidate: Path) -> bool:
     return (
         (candidate / "data" / "signatures.json").exists()
         or (candidate / "config" / "default_config.json").exists()
+        or (candidate / "assets" / "png").is_dir()
+        or (candidate / "assets" / "icons").is_dir()
+        or (candidate / "assets" / "manifest.json").exists()
         or (candidate / "assets").is_dir()
+    )
+
+
+def _has_icon_assets(assets_candidate: Path) -> bool:
+    return (
+        (assets_candidate / "png").is_dir()
+        or (assets_candidate / "icons").is_dir()
+        or (assets_candidate / "manifest.json").exists()
     )
 
 
@@ -42,6 +53,11 @@ def _candidate_resource_roots() -> list[Path]:
         exe_dir = Path(sys.executable).resolve().parent
         candidates.append(exe_dir)
         candidates.append(exe_dir / "_internal")
+        if sys.argv and sys.argv[0]:
+            try:
+                candidates.append(Path(sys.argv[0]).resolve().parent)
+            except OSError:
+                pass
         candidates.append(Path(__file__).resolve().parent.parent.parent)
     else:
         candidates.append(Path(__file__).resolve().parent.parent.parent)
@@ -62,6 +78,10 @@ def project_root() -> Path:
 
 
 def assets_dir() -> Path:
+    for candidate in _candidate_resource_roots():
+        asset_root = candidate / "assets"
+        if _has_icon_assets(asset_root):
+            return asset_root
     return project_root() / "assets"
 
 

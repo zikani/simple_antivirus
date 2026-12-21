@@ -1,0 +1,1762 @@
+Run python -m pytest -v --junitxml=test-results-Windows-py3.12.xml --cov=sentinel --cov-report=xml:coverage-Windows-py3.12.xml --cov-report=term-missing
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe
+cachedir: .pytest_cache
+rootdir: D:\a\simple_antivirus\simple_antivirus
+configfile: pytest.ini
+testpaths: tests
+plugins: platformdirs-4.14.9, cov-7.1.0
+collecting ... collected 234 items
+
+tests/behavioral/test_behavioral_detection.py::test_process_lineage_and_recovery_inhibition_detection PASSED [  0%]
+tests/behavioral/test_behavioral_detection.py::test_registry_and_filesystem_persistence_detection PASSED [  0%]
+tests/behavioral/test_behavioral_detection.py::test_ransomware_burst_entropy_renames_and_canary_tripwire PASSED [  1%]
+tests/behavioral/test_behavioral_detection.py::test_network_correlator_and_live_psutil_cycle PASSED [  1%]
+tests/detection/test_corpus_and_credibility.py::test_independent_synthetic_malware_corpus_detection PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_false_positive_regression_suite_across_benign_artifacts PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_yara_ruleset_precision_recall_and_latency PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_500_file_batch_performance_benchmark PASSED [  3%]
+tests/detection/test_expanded_analyzers.py::test_pe_iat_rwx_and_packer_detection PASSED [  3%]
+tests/detection/test_expanded_analyzers.py::test_elf_parser_and_evasive_detection PASSED [  4%]
+tests/detection/test_expanded_analyzers.py::test_document_analyzer_macros_external_rels_and_obfuscated_pdf PASSED [  4%]
+tests/detection/test_expanded_analyzers.py::test_script_analyzer_base64_decode_and_backtick_obfuscation PASSED [  5%]
+tests/detection/test_expanded_analyzers.py::test_yara_detector_externals_and_family_metadata PASSED [  5%]
+tests/detection/test_hash_and_yara.py::test_verified_sha256_match_with_provenance PASSED [  5%]
+tests/detection/test_hash_and_yara.py::test_rejects_malformed_and_trivial_hashes PASSED [  6%]
+tests/detection/test_hash_and_yara.py::test_eicar_classified_strictly_as_test_artifact PASSED [  6%]
+tests/detection/test_hash_and_yara.py::test_streaming_large_file_hash PASSED [  7%]
+tests/detection/test_hash_and_yara.py::test_unreadable_file_reported_as_inaccessible SKIPPED [  7%]
+tests/detection/test_hash_and_yara.py::test_yara_detector_isolates_invalid_and_disabled_rules PASSED [  8%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_valid_unsigned_vs_signed PASSED [  8%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_handles_malformed_and_truncated_gracefully PASSED [  8%]
+tests/detection/test_heuristic_and_static.py::test_double_extension_masquerade_pe_is_suspicious_not_malicious PASSED [  9%]
+tests/detection/test_heuristic_and_static.py::test_script_analyzer_ordinary_vs_obfuscated_cradle PASSED [  9%]
+tests/engine/test_deep_plan_v131_features.py::test_similarity_imphash_and_fuzzy_never_sole_malicious PASSED [ 10%]
+tests/engine/test_deep_plan_v131_features.py::test_pe_static_analyzer_authenticode_and_overlay PASSED [ 10%]
+tests/engine/test_deep_plan_v131_features.py::test_yara_detector_per_rule_telemetry PASSED [ 11%]
+tests/engine/test_deep_plan_v131_features.py::test_verify_only_update_and_protection_health PASSED [ 11%]
+tests/engine/test_engine_api.py::test_engine_imports_and_scans_without_pyqt6 PASSED [ 11%]
+tests/engine/test_engine_api.py::test_request_enforces_hard_safety_ceilings PASSED [ 12%]
+tests/engine/test_engine_api.py::test_pluggable_detector_registration_without_modifying_orchestrator PASSED [ 12%]
+tests/engine/test_engine_api.py::test_benign_corpus_zero_false_positives PASSED [ 13%]
+tests/engine/test_workstream_a_contracts.py::test_builtin_detectors_declare_ids_capabilities_and_attribution PASSED [ 13%]
+tests/engine/test_workstream_a_contracts.py::test_detector_timeout_never_claims_clean_and_records_telemetry PASSED [ 14%]
+tests/engine/test_workstream_a_contracts.py::test_failed_detector_init_prevents_silent_clean PASSED [ 14%]
+tests/engine/test_workstream_a_contracts.py::test_cancellation_mid_detector_loop_cannot_produce_clean PASSED [ 14%]
+tests/engine/test_workstream_a_contracts.py::test_concurrent_detector_register_remove_and_reload_during_active_scan PASSED [ 15%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_cache_invalidation_on_yara_digest_profile_and_archive_mode PASSED [ 15%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_cache_recovers_automatically_from_corrupt_sqlite_file PASSED [ 16%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_benchmark_runner_produces_bounded_reproducible_metrics PASSED [ 16%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_debouncing_queue_overflow_and_clean_shutdown PASSED [ 17%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_skips_deleted_file_and_detects_eicar PASSED [ 17%]
+tests/integration/test_realtime_and_benchmarks.py::test_streaming_scan_throughput_benchmark PASSED [ 17%]
+tests/integration/test_windows_kernel_pipeline.py::test_integrations_package_has_zero_pyqt6_or_ui_imports PASSED [ 18%]
+tests/integration/test_windows_kernel_pipeline.py::test_mock_event_pipeline_clean_eicar_and_known_malicious_audit_vs_enforce PASSED [ 18%]
+tests/integration/test_windows_kernel_pipeline.py::test_event_coalescing_toctou_replacement_and_reparse_handling PASSED [ 19%]
+tests/integration/test_windows_kernel_pipeline.py::test_deadline_timeout_fallback_and_queue_overload_visibility PASSED [ 19%]
+tests/integration/test_windows_kernel_pipeline.py::test_live_native_c_service_to_python_engine_ipc_transport SKIPPED [ 20%]
+tests/intelligence/test_definitions_and_updater.py::test_signed_ed25519_manifest_applies_and_updates_store PASSED [ 20%]
+tests/intelligence/test_definitions_and_updater.py::test_tampered_and_unsigned_manifests_rejected PASSED [ 20%]
+tests/intelligence/test_definitions_and_updater.py::test_expired_rollback_and_lkg_recovery PASSED [ 21%]
+tests/intelligence/test_definitions_and_updater.py::test_updater_enforces_https_transport PASSED [ 21%]
+tests/intelligence/test_definitions_and_updater.py::test_fetch_and_apply_https_manifest_and_rejects_unsafe_redirect PASSED [ 22%]
+tests/intelligence/test_definitions_and_updater.py::test_definition_store_auto_upgrades_newer_json_baseline PASSED [ 22%]
+tests/intelligence/test_definitions_and_updater.py::test_engine_update_from_file_reloads_detectors_and_invalidates_cache PASSED [ 23%]
+tests/intelligence/test_definitions_and_updater.py::test_updater_recovers_from_permission_error_during_replace PASSED [ 23%]
+tests/intelligence/test_definitions_and_updater.py::test_provenance_validation_and_yara_metadata_parsing PASSED [ 23%]
+tests/intelligence/test_definitions_and_updater.py::test_automated_definition_updater_local_sync_and_lkg_rollback_on_reload_failure PASSED [ 24%]
+tests/intelligence/test_definitions_and_updater.py::test_classify_evidence_family_prefers_definitive_and_yara_family PASSED [ 24%]
+tests/intelligence/test_false_positive_regression.py::test_all_shipped_yara_rules_have_verified_provenance_and_compile PASSED [ 25%]
+tests/intelligence/test_false_positive_regression.py::test_false_positive_regression_on_benign_corpus PASSED [ 25%]
+tests/intelligence/test_false_positive_regression.py::test_curated_yara_family_rules_detect_controlled_patterns PASSED [ 26%]
+tests/intelligence/test_transport_hardening.py::test_assert_public_ip_rejects_private_loopback_and_link_local PASSED [ 26%]
+tests/intelligence/test_transport_hardening.py::test_pinned_https_connection_connects_to_pinned_ip_not_hostname PASSED [ 26%]
+tests/intelligence/test_transport_hardening.py::test_transport_rejects_bad_scheme_ports_and_private_redirects PASSED [ 27%]
+tests/intelligence/test_transport_hardening.py::test_transport_enforces_response_size_and_redirect_loop_limits PASSED [ 27%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_key_rotation_and_emergency_key_revocation PASSED [ 28%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_definition_expiry_revocation_and_quality_audit PASSED [ 28%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_legacy_signature_db_migration_and_compatibility_bridge PASSED [ 29%]
+tests/response/test_quarantine_recovery.py::test_isolate_encrypts_defangs_and_restores_exact_bytes PASSED [ 29%]
+tests/response/test_quarantine_recovery.py::test_restore_blocks_silent_collision_unless_overwrite PASSED [ 29%]
+tests/response/test_quarantine_recovery.py::test_integrity_mismatch_and_confirmed_delete PASSED [ 30%]
+tests/response/test_quarantine_recovery.py::test_startup_recovery_reconciles_interrupted_operations PASSED [ 30%]
+tests/response/test_quarantine_recovery.py::test_quarantine_manager_facade_compatibility PASSED [ 31%]
+tests/response/test_quarantine_recovery.py::test_quarantine_and_recovery_handle_large_unsigned_file_ids PASSED [ 31%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_windows_dacl_and_owner_verification_mocked PASSED [ 32%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_posix_weak_permissions_fail_closed SKIPPED [ 32%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_metadata_hmac_verification_and_unverified_restore PASSED [ 32%]
+tests/response/test_quarantine_security_and_integrity.py::test_legacy_quarantine_manager_refuses_unverified_restore_by_default PASSED [ 33%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_normal_nested_and_eicar_detection PASSED [ 33%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_blocks_zip_slip_and_symlinks PASSED [ 34%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_enforces_ratio_entry_and_corrupt_limits PASSED [ 34%]
+tests/scanning/test_archive_and_pipeline.py::test_encrypted_zip_reported_unsupported_never_clean PASSED [ 35%]
+tests/scanning/test_archive_and_pipeline.py::test_pipeline_cancellation_worker_isolation_and_summary PASSED [ 35%]
+tests/scanning/test_archive_and_pipeline.py::test_scan_cache_invalidation_and_error_exclusion PASSED [ 35%]
+tests/scanning/test_rar_and_7z_archives.py::test_7z_lzma2_archive_detects_eicar_end_to_end FAILED [ 36%]
+tests/scanning/test_rar_and_7z_archives.py::test_7z_rejects_path_traversal_and_enforces_size_limit PASSED [ 36%]
+tests/scanning/test_rar_and_7z_archives.py::test_rar4_and_rar5_stored_detection_and_compressed_unsupported FAILED [ 37%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_shared_snapshot_and_post_scan_mutation_fail_closed PASSED [ 37%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_evidence_hash_mismatch_rejected PASSED [ 38%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_rejects_tampered_row_hmac PASSED [ 38%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_eocd_preflight_blocks_header_flood_and_propagates_partial PASSED [ 38%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_live_ratio_bomb_propagates_partial_result PASSED [ 39%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_handles_unsigned_64bit_and_128bit_file_ids PASSED [ 39%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_heterogeneous_nested_targz_zip_detection_and_unified_budget FAILED [ 40%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_tar_symlink_traversal_and_gzip_bomb_guarantees FAILED [ 40%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_apk_ooxml_and_ole2_containers FAILED [ 41%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_cab_onenote_and_pyinstaller_plugins_and_temp_cleanup FAILED [ 41%]
+tests/security/test_hardening_phases.py::test_windows_vault_sddl_builder_grants_strict_principals_only PASSED [ 41%]
+tests/security/test_hardening_phases.py::test_quarantine_identity_swap_aborts_source_deletion PASSED [ 42%]
+tests/security/test_hardening_phases.py::test_legacy_quarantine_restore_rejects_vault_escape_and_symlinks PASSED [ 42%]
+tests/security/test_hardening_phases.py::test_updater_blocks_dns_ssrf_non_443_ports_and_redirect_rebinding PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_detector_error_fails_closed_and_is_never_cached_clean PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_archive_metadata_cap_size_mismatch_and_member_error_propagation PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_pe_malformed_headers_and_overlapping_sections_detected PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_traversal_streaming_and_cyclic_symlink_safety PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_cache_invalidates_on_ttl_and_definition_counts PASSED [ 45%]
+tests/security/test_hardening_phases.py::test_realtime_health_states_dirty_recovery_and_startup_reconcile FAILED [ 45%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_database_and_sqlite_sidecars_are_ignored_by_watcher FAILED [ 46%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_persistent_recovery_large_dir_bounded_batches_and_restart FAILED [ 46%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_generation_invalidation_fences_stale_jobs PASSED [ 47%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_coverage_failed_roots_startup_reconcile_and_honest_ui ERROR [ 47%]
+tests/test_cli_and_service.py::test_cli_zero_pyqt_import_check FAILED    [ 47%]
+tests/test_cli_and_service.py::test_cli_scan_exit_codes_update_and_quarantine FAILED [ 48%]
+tests/test_cli_and_service.py::test_local_service_auth_scans_definitions_and_quarantine FAILED [ 48%]
+tests/test_packaging_nuitka_inno.py::test_frozen_resource_resolution_for_nuitka PASSED [ 49%]
+tests/test_packaging_nuitka_inno.py::test_resource_root_env_override PASSED [ 49%]
+tests/test_packaging_nuitka_inno.py::test_parse_numeric_version_and_targets PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_build_nuitka_commands_windows PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_stage_installer_payload_assembles_expected_layout PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_inno_setup_script_and_uninstall_wizard_contracts PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_build_installer_dry_run_and_checksums PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_readme_and_workflows_consistency FAILED [ 52%]
+tests/test_packaging_nuitka_inno.py::test_workflow_validation_runs_without_pyyaml FAILED [ 52%]
+tests/test_packaging_nuitka_inno.py::test_generate_sbom_cyclonedx FAILED [ 52%]
+tests/test_realtime.py::TestRealTimeProtection::test_realtime_initialization FAILED [ 53%]
+tests/test_realtime.py::TestRealTimeProtection::test_enable_disable FAILED [ 53%]
+tests/test_realtime.py::TestRealTimeProtection::test_add_watch_path FAILED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_remove_watch_path FAILED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_watched_paths FAILED [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_clean ERROR [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_eicar ERROR [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file ERROR [ 56%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file_large ERROR [ 56%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_statistics FAILED [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_engine_initialization PASSED [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_collect_files_with_priority PASSED [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_priority_value PASSED    [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_clean PASSED   [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_eicar PASSED   [ 59%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_size_limit FAILED [ 59%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_quick PASSED [ 60%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_custom PASSED [ 60%]
+tests/test_scan_engine.py::TestScanEngine::test_stop_scan PASSED         [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_scheduled_scan_initialization PASSED [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_daily PASSED [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_hourly PASSED [ 62%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_once PASSED [ 62%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run PASSED       [ 63%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run_disabled PASSED [ 63%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_once PASSED [ 64%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_recurring PASSED [ 64%]
+tests/test_scheduler.py::TestScheduledScan::test_to_dict PASSED          [ 64%]
+tests/test_scheduler.py::TestScheduledScan::test_from_dict PASSED        [ 65%]
+tests/test_scheduler.py::TestScanScheduler::test_scheduler_initialization PASSED [ 65%]
+tests/test_scheduler.py::TestScanScheduler::test_add_schedule PASSED     [ 66%]
+tests/test_scheduler.py::TestScanScheduler::test_remove_schedule PASSED  [ 66%]
+tests/test_scheduler.py::TestScanScheduler::test_enable_disable_schedule PASSED [ 67%]
+tests/test_scheduler.py::TestScanScheduler::test_get_schedule PASSED     [ 67%]
+tests/test_scheduler.py::TestScanScheduler::test_get_all_schedules PASSED [ 67%]
+tests/test_scheduler.py::TestScanScheduler::test_get_upcoming_scans PASSED [ 68%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar ERROR [ 68%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar_clean_file ERROR [ 69%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_suspicious_extension ERROR [ 69%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_double_extension ERROR [ 70%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_hash ERROR [ 70%]
+tests/test_signature_checker.py::TestSignatureChecker::test_get_file_priority ERROR [ 70%]
+tests/test_signature_checker.py::TestSignatureChecker::test_cache_functionality ERROR [ 71%]
+tests/test_signature_checker.py::TestSignatureChecker::test_clear_cache ERROR [ 71%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_eicar ERROR [ 72%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_clean ERROR [ 72%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_with_cache_disabled ERROR [ 73%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_behavioral_signature ERROR [ 73%]
+tests/test_signature_db.py::TestSignatureDatabase::test_database_initialization ERROR [ 73%]
+tests/test_signature_db.py::TestSignatureDatabase::test_set_version ERROR [ 74%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_hash ERROR   [ 74%]
+tests/test_signature_db.py::TestSignatureDatabase::test_remove_hash ERROR [ 75%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_suspicious_extension ERROR [ 75%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_double_extension_pattern ERROR [ 76%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_folder ERROR [ 76%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_extension ERROR [ 76%]
+tests/test_signature_db.py::TestSignatureDatabase::test_file_type_priorities ERROR [ 77%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_known_malware_hash ERROR [ 77%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_behavioral_signature ERROR [ 78%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_yara_rule ERROR [ 78%]
+tests/test_signature_db.py::TestSignatureDatabase::test_import_from_json ERROR [ 79%]
+tests/test_signature_db.py::TestSignatureDatabase::test_sync_with_definition_store ERROR [ 79%]
+tests/test_turn4_features.py::test_main_window_has_no_os_titlebar_and_is_not_frameless ERROR [ 79%]
+tests/test_turn4_features.py::test_sidebar_animated_collapse_and_expand ERROR [ 80%]
+tests/test_turn4_features.py::test_enlarged_icons_across_ui ERROR        [ 80%]
+tests/test_turn4_features.py::test_modern_ui_buttons_cards_and_sidebar ERROR [ 81%]
+tests/test_turn4_features.py::test_general_and_advanced_settings_ui_and_persistence ERROR [ 81%]
+tests/test_turn4_features.py::test_heuristic_sensitivity_and_yara_flags FAILED [ 82%]
+tests/test_turn4_features.py::test_performance_monitor_non_blocking_health PASSED [ 82%]
+tests/test_turn4_features.py::test_status_page_log_list_bounded ERROR    [ 82%]
+tests/test_turn4_features.py::test_privacy_page_async_trace_scan ERROR   [ 83%]
+tests/test_turn4_features.py::test_toggle_switch_click_and_animation PASSED [ 83%]
+tests/test_turn4_features.py::test_status_ring_animations PASSED         [ 84%]
+tests/test_turn4_features.py::test_settings_page_definition_update_and_lkg_restore ERROR [ 84%]
+tests/test_ui_scans.py::TestScansPageUI::test_scans_page_initialization SKIPPEDenvironment) [ 85%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_buttons_exist SKIPPEDenvironment) [ 85%]
+tests/test_ui_scans.py::TestScansPageUI::test_progress_section_exists SKIPPEDenvironment) [ 85%]
+tests/test_ui_scans.py::TestScansPageUI::test_results_table_exists SKIPPEDenvironment) [ 86%]
+tests/test_ui_scans.py::TestScansPageUI::test_history_table_exists SKIPPEDenvironment) [ 86%]
+tests/test_ui_scans.py::TestScansPageUI::test_start_quick_scan SKIPPED
+environment)                                                             [ 87%]
+tests/test_ui_scans.py::TestScansPageUI::test_stop_scan SKIPPED (UI
+tests require full Qt application context and are unstable in test
+environment)                                                             [ 87%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_progress_updates SKIPPEDenvironment) [ 88%]
+tests/test_ui_scans.py::TestScansPageUI::test_results_table_updates_on_threat SKIPPEDenvironment) [ 88%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_finished_updates_ui SKIPPEDenvironment) [ 88%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_initialization SKIPPEDenvironment) [ 89%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_topbar SKIPPEDenvironment) [ 89%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_general_section SKIPPEDenvironment) [ 90%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_excluded_folders_section SKIPPEDenvironment) [ 90%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_virus_definitions_section SKIPPEDenvironment) [ 91%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_about_section SKIPPEDenvironment) [ 91%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_checkboxes SKIPPEDenvironment) [ 91%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_buttons SKIPPEDenvironment) [ 92%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_text_inputs SKIPPEDenvironment) [ 92%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_initialization SKIPPEDenvironment) [ 93%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_topbar SKIPPEDenvironment) [ 93%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_hero_section SKIPPEDenvironment) [ 94%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_quick_cards SKIPPEDenvironment) [ 94%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_displays_protection_status SKIPPEDenvironment) [ 94%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_module_grid SKIPPEDenvironment) [ 95%]
+tests/windows/test_ipc_and_enforcement.py::test_win32_pipe_busy_retry_fail_closed_set_state_and_correlation PASSED [ 95%]
+tests/windows/test_ipc_and_enforcement.py::test_audit_log_hash_chain_detects_tamper_and_deletion PASSED [ 96%]
+tests/windows/test_ipc_and_enforcement.py::test_tamper_guard_detects_and_repairs_corrupted_definitions_lkg PASSED [ 96%]
+tests/windows/test_protocol_and_policy.py::test_protocol_schemas_and_kernel_docs_present PASSED [ 97%]
+tests/windows/test_protocol_and_policy.py::test_binary_protocol_codec_roundtrip PASSED [ 97%]
+tests/windows/test_protocol_and_policy.py::test_win32_named_pipe_transport_64bit_signatures_and_recovery PASSED [ 97%]
+tests/windows/test_protocol_and_policy.py::test_protocol_validator_rejects_malformed_and_oversized_messages PASSED [ 98%]
+tests/windows/test_protocol_and_policy.py::test_frame_roundtrip_and_truncation_rejection PASSED [ 98%]
+tests/windows/test_protocol_and_policy.py::test_service_bridge_auth_overflow_disconnect_and_restart PASSED [ 99%]
+tests/windows/test_protocol_and_policy.py::test_policy_snapshot_anti_rollback_bounds_and_modes PASSED [ 99%]
+tests/windows/test_protocol_and_policy.py::test_native_c_service_and_minifilter_contract_suite_compiles_and_passes FAILED [100%]
+
+=================================== ERRORS ====================================
+_ ERROR at setup of test_coverage_failed_roots_startup_reconcile_and_honest_ui _
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+______ ERROR at setup of TestRealTimeProtection.test_scan_file_now_clean ______
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:74: in protection
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+______ ERROR at setup of TestRealTimeProtection.test_scan_file_now_eicar ______
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:74: in protection
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_______ ERROR at setup of TestRealTimeProtection.test_should_scan_file ________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:74: in protection
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+____ ERROR at setup of TestRealTimeProtection.test_should_scan_file_large _____
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:74: in protection
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+___________ ERROR at setup of TestSignatureChecker.test_check_eicar ___________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+_____ ERROR at setup of TestSignatureChecker.test_check_eicar_clean_file ______
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+___ ERROR at setup of TestSignatureChecker.test_check_suspicious_extension ____
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+_____ ERROR at setup of TestSignatureChecker.test_check_double_extension ______
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+___________ ERROR at setup of TestSignatureChecker.test_check_hash ____________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+________ ERROR at setup of TestSignatureChecker.test_get_file_priority ________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+_______ ERROR at setup of TestSignatureChecker.test_cache_functionality _______
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+___________ ERROR at setup of TestSignatureChecker.test_clear_cache ___________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+______ ERROR at setup of TestSignatureChecker.test_classify_threat_eicar ______
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+______ ERROR at setup of TestSignatureChecker.test_classify_threat_clean ______
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+_ ERROR at setup of TestSignatureChecker.test_classify_threat_with_cache_disabled _
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+___ ERROR at setup of TestSignatureChecker.test_check_behavioral_signature ____
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+____ ERROR at setup of TestSignatureDatabase.test_database_initialization _____
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+__________ ERROR at setup of TestSignatureDatabase.test_set_version ___________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+____________ ERROR at setup of TestSignatureDatabase.test_add_hash ____________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+__________ ERROR at setup of TestSignatureDatabase.test_remove_hash ___________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+____ ERROR at setup of TestSignatureDatabase.test_add_suspicious_extension ____
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+__ ERROR at setup of TestSignatureDatabase.test_add_double_extension_pattern __
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+______ ERROR at setup of TestSignatureDatabase.test_add_heuristic_folder ______
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+____ ERROR at setup of TestSignatureDatabase.test_add_heuristic_extension _____
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+______ ERROR at setup of TestSignatureDatabase.test_file_type_priorities ______
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+_____ ERROR at setup of TestSignatureDatabase.test_add_known_malware_hash _____
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+____ ERROR at setup of TestSignatureDatabase.test_add_behavioral_signature ____
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+_________ ERROR at setup of TestSignatureDatabase.test_add_yara_rule __________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+________ ERROR at setup of TestSignatureDatabase.test_import_from_json ________
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+___ ERROR at setup of TestSignatureDatabase.test_sync_with_definition_store ___
+tests\conftest.py:60: in signature_db
+    db = SignatureDatabase(temp_db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+_ ERROR at setup of test_main_window_has_no_os_titlebar_and_is_not_frameless __
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_________ ERROR at setup of test_sidebar_animated_collapse_and_expand _________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_______________ ERROR at setup of test_enlarged_icons_across_ui _______________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_________ ERROR at setup of test_modern_ui_buttons_cards_and_sidebar __________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+___ ERROR at setup of test_general_and_advanced_settings_ui_and_persistence ___
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_____________ ERROR at setup of test_status_page_log_list_bounded _____________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+____________ ERROR at setup of test_privacy_page_async_trace_scan _____________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+___ ERROR at setup of test_settings_page_definition_update_and_lkg_restore ____
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\conftest.py:119: in main_window
+    window = MainWindow()
+             ^^^^^^^^^^^^
+sentinel\ui\main_window.py:171: in __init__
+    self.realtime = RealTimeProtection(self.settings, self.logger, self.quarantine)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+================================== FAILURES ===================================
+_______________ test_7z_lzma2_archive_detects_eicar_end_to_end ________________
+sentinel\engine\intelligence\definitions.py:630: in import_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\scanning\test_rar_and_7z_archives.py:154: in test_7z_lzma2_archive_detects_eicar_end_to_end
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:111: in default
+    store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:90: in __init__
+    self.import_json_baseline(json_seed_path)
+sentinel\engine\intelligence\definitions.py:632: in import_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_______ test_rar4_and_rar5_stored_detection_and_compressed_unsupported ________
+sentinel\engine\intelligence\definitions.py:630: in import_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\scanning\test_rar_and_7z_archives.py:178: in test_rar4_and_rar5_stored_detection_and_compressed_unsupported
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:111: in default
+    store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:90: in __init__
+    self.import_json_baseline(json_seed_path)
+sentinel\engine\intelligence\definitions.py:632: in import_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+______ test_heterogeneous_nested_targz_zip_detection_and_unified_budget _______
+sentinel\engine\intelligence\definitions.py:630: in import_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\scanning\test_workstream_d_archive_plugins.py:134: in test_heterogeneous_nested_targz_zip_detection_and_unified_budget
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:111: in default
+    store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:90: in __init__
+    self.import_json_baseline(json_seed_path)
+sentinel\engine\intelligence\definitions.py:632: in import_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_____________ test_tar_symlink_traversal_and_gzip_bomb_guarantees _____________
+tests\scanning\test_workstream_d_archive_plugins.py:197: in test_tar_symlink_traversal_and_gzip_bomb_guarantees
+    bomb_xz.write_bytes(lzma.compress(b"\x00" * (1024 * 1024)))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\lzma.py:327: in compress
+    comp = LZMACompressor(format, check, preset, filters)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   MemoryError
+_____________________ test_apk_ooxml_and_ole2_containers ______________________
+sentinel\engine\intelligence\definitions.py:630: in import_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\scanning\test_workstream_d_archive_plugins.py:207: in test_apk_ooxml_and_ole2_containers
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:111: in default
+    store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:90: in __init__
+    self.import_json_baseline(json_seed_path)
+sentinel\engine\intelligence\definitions.py:632: in import_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+__________ test_cab_onenote_and_pyinstaller_plugins_and_temp_cleanup __________
+sentinel\engine\intelligence\definitions.py:630: in import_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\scanning\test_workstream_d_archive_plugins.py:229: in test_cab_onenote_and_pyinstaller_plugins_and_temp_cleanup
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:111: in default
+    store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:90: in __init__
+    self.import_json_baseline(json_seed_path)
+sentinel\engine\intelligence\definitions.py:632: in import_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+______ test_realtime_health_states_dirty_recovery_and_startup_reconcile _______
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\security\test_hardening_phases.py:332: in test_realtime_health_states_dirty_recovery_and_startup_reconcile
+    rt = RealTimeProtection(
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+______ test_recovery_database_and_sqlite_sidecars_are_ignored_by_watcher ______
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\security\test_patch_01_07_realtime_and_ui.py:19: in test_recovery_database_and_sqlite_sidecars_are_ignored_by_watcher
+    rt = RealTimeProtection(
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_______ test_persistent_recovery_large_dir_bounded_batches_and_restart ________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\security\test_patch_01_07_realtime_and_ui.py:49: in test_persistent_recovery_large_dir_bounded_batches_and_restart
+    rt1 = RealTimeProtection(
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_______________________ test_cli_zero_pyqt_import_check _______________________
+tests\test_cli_and_service.py:62: in test_cli_zero_pyqt_import_check
+    assert proc.returncode == EXIT_CLEAN, proc.stderr
+E   AssertionError: Fatal error: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json: 
+E     
+E   assert 3 == 0
+E    +  where 3 = CompletedProcess(args=['C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe', '-c', "import sys; from sentinel.cli.main import main; rc = main(['--definitions-db', 'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_cli_zero_pyqt_import_chec0\\\\defs.db', '--cache-db', 'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_cli_zero_pyqt_import_chec0\\\\cache.db', 'scan', 'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_cli_zero_pyqt_import_chec0\\\\note.txt', '--json']); assert 'PyQt6' not in sys.modules and 'sentinel.ui' not in sys.modules; raise SystemExit(rc)"], returncode=3, stdout='', stderr='Fatal error: Failed to read definitions JSON D:\\a\\simple_antivirus\\simple_antivirus\\data\\signatures.json: \n').returncode
+_______________ test_cli_scan_exit_codes_update_and_quarantine ________________
+tests\test_cli_and_service.py:75: in test_cli_scan_exit_codes_update_and_quarantine
+    assert cli_main(["--definitions-db", str(defs_db), "--cache-db", str(cache_db), "--vault-dir", str(vault_dir), "version", "--json"]) == EXIT_CLEAN
+E   AssertionError: assert 3 == 0
+E    +  where 3 = cli_main(['--definitions-db', 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_cli_scan_exit_codes_updat0\\defs.db', '--cache-db', 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_cli_scan_exit_codes_updat0\\cache.db', '--vault-dir', 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_cli_scan_exit_codes_updat0\\vault', 'version', '--json'])
+---------------------------- Captured stderr call -----------------------------
+Fatal error: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json: 
+__________ test_local_service_auth_scans_definitions_and_quarantine ___________
+sentinel\engine\intelligence\definitions.py:630: in import_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\test_cli_and_service.py:172: in test_local_service_auth_scans_definitions_and_quarantine
+    engine = SentinelEngine.default(
+sentinel\engine\api.py:111: in default
+    store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:90: in __init__
+    self.import_json_baseline(json_seed_path)
+sentinel\engine\intelligence\definitions.py:632: in import_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+____________________ test_readme_and_workflows_consistency ____________________
+tests\test_packaging_nuitka_inno.py:260: in test_readme_and_workflows_consistency
+    sig_meta = json.loads((repo_root / "data" / "signatures.json").read_text(encoding="utf-8"))
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+<frozen codecs>:322: in decode
+    ???
+E   MemoryError
+________________ test_workflow_validation_runs_without_pyyaml _________________
+tests\test_packaging_nuitka_inno.py:315: in test_workflow_validation_runs_without_pyyaml
+    test_readme_and_workflows_consistency()
+tests\test_packaging_nuitka_inno.py:260: in test_readme_and_workflows_consistency
+    sig_meta = json.loads((repo_root / "data" / "signatures.json").read_text(encoding="utf-8"))
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+________________________ test_generate_sbom_cyclonedx _________________________
+tests\test_packaging_nuitka_inno.py:323: in test_generate_sbom_cyclonedx
+    exit_code = generate_sbom.main(["--output", str(out_path)])
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\generate_sbom.py:156: in main
+    sbom = build_cyclonedx_sbom()
+           ^^^^^^^^^^^^^^^^^^^^^^
+scripts\generate_sbom.py:114: in build_cyclonedx_sbom
+    sig_bytes = sig_path.read_bytes()
+                ^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1020: in read_bytes
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+_____________ TestRealTimeProtection.test_realtime_initialization _____________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\test_realtime.py:14: in test_realtime_initialization
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_________________ TestRealTimeProtection.test_enable_disable __________________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\test_realtime.py:20: in test_enable_disable
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_________________ TestRealTimeProtection.test_add_watch_path __________________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\test_realtime.py:34: in test_add_watch_path
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+________________ TestRealTimeProtection.test_remove_watch_path ________________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\test_realtime.py:48: in test_remove_watch_path
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+________________ TestRealTimeProtection.test_get_watched_paths ________________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\test_realtime.py:59: in test_get_watched_paths
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+_________________ TestRealTimeProtection.test_get_statistics __________________
+sentinel\engine\intelligence\definitions.py:850: in sync_from_json_baseline
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\pathlib.py:1028: in read_text
+    return f.read()
+           ^^^^^^^^
+E   MemoryError
+
+The above exception was the direct cause of the following exception:
+tests\test_realtime.py:107: in test_get_statistics
+    protection = RealTimeProtection()
+                 ^^^^^^^^^^^^^^^^^^^^
+sentinel\core\realtime.py:328: in __init__
+    self._engine = SentinelEngine.default()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:114: in default
+    return cls(definition_store=store, cache=cache)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\engine\api.py:62: in __init__
+    self.definition_store = DefinitionStore(
+sentinel\engine\intelligence\definitions.py:92: in __init__
+    self.sync_from_json_baseline(json_seed_path, force=False)
+sentinel\engine\intelligence\definitions.py:852: in sync_from_json_baseline
+    raise DefinitionError(f"Failed to read definitions JSON {json_path}: {exc}") from exc
+E   sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+__________________ TestScanEngine.test_scan_file_size_limit ___________________
+tests\test_scan_engine.py:72: in test_scan_file_size_limit
+    large_file.write_text("x" * 20 * 1024 * 1024)  # 20 MB
+                          ^^^^^^^^^^^^^^^^^^^^^^
+E   MemoryError
+__________________ test_heuristic_sensitivity_and_yara_flags __________________
+tests\test_turn4_features.py:149: in test_heuristic_sensitivity_and_yara_flags
+    db = SignatureDatabase(db_path)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+sentinel\core\signature_db.py:59: in __init__
+    self._initialize_db(auto_seed=auto_seed)
+sentinel\core\signature_db.py:171: in _initialize_db
+    self.import_from_json(seed_file)
+sentinel\core\signature_db.py:511: in import_from_json
+    data = json.load(f)
+           ^^^^^^^^^^^^
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\json\__init__.py:293: in load
+    return loads(fp.read(),
+                 ^^^^^^^^^
+E   MemoryError
+___ test_native_c_service_and_minifilter_contract_suite_compiles_and_passes ___
+tests\windows\test_protocol_and_policy.py:417: in test_native_c_service_and_minifilter_contract_suite_compiles_and_passes
+    subprocess.run([cmake, "-S", str(src_dir), "-B", str(build_dir)], check=True)
+C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\subprocess.py:571: in run
+    raise CalledProcessError(retcode, process.args,
+E   subprocess.CalledProcessError: Command '['C:\\Program Files\\CMake\\bin\\cmake.EXE', '-S', 'D:\\a\\simple_antivirus\\simple_antivirus\\native\\sentinel_service', '-B', 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpwwk2an21\\build_svc']' returned non-zero exit status 1.
+---------------------------- Captured stdout call -----------------------------
+-- Building for: Visual Studio 18 2026
+-- Configuring incomplete, errors occurred!
+---------------------------- Captured stderr call -----------------------------
+CMake Error at CMakeLists.txt:2 (project):
+  Failed to run MSBuild command:
+
+    C:/Program Files/Microsoft Visual Studio/18/Enterprise/MSBuild/Current/Bin/amd64/MSBuild.exe
+
+  to get the value of VCTargetsPath:
+
+    MSBuild version 18.12.3-1.26559.12+8df097b6f for .NET Framework
+
+    Build started 12/4/2026 7:57:49 PM.
+
+    
+
+    Project "C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj" on node 1 (default targets).
+
+    PrepareForBuild:
+
+      Creating directory "VCTargetsPath\x64\Debug\".
+
+      Structured output is enabled. The formatting of compiler diagnostics will reflect the error hierarchy. See https://aka.ms/cpp/structured-output for more details.
+
+      Creating directory "C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\x64\Debug\".
+
+      Creating directory "VCTargetsPath\x64\Debug\VCTargetsPath.tlog\".
+
+    InitializeBuildStatus:
+
+      Creating "VCTargetsPath\x64\Debug\VCTargetsPath.tlog\unsuccessfulbuild" because "AlwaysCreate" was specified.
+
+      Touching "VCTargetsPath\x64\Debug\VCTargetsPath.tlog\unsuccessfulbuild".
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018: The "GetOutOfDateItems" task failed unexpectedly. [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018: System.OutOfMemoryException: Exception of type 'System.OutOfMemoryException' was thrown. [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018:    at Microsoft.Build.CPPTasks.GetOutOfDateItems.Execute() [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018:    at Microsoft.Build.BackEnd.TaskExecutionHost.Execute() [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018:    at Microsoft.Build.BackEnd.TaskBuilder.<ExecuteInstantiatedTask>d__26.MoveNext() [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    Done Building Project "C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj" (default targets) -- FAILED.
+
+    
+
+    Build FAILED.
+
+    
+
+    "C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj" (default target) (1) ->
+
+    (CustomBuild target) -> 
+
+      C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018: The "GetOutOfDateItems" task failed unexpectedly. [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018: System.OutOfMemoryException: Exception of type 'System.OutOfMemoryException' was thrown. [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018:    at Microsoft.Build.CPPTasks.GetOutOfDateItems.Execute() [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018:    at Microsoft.Build.BackEnd.TaskExecutionHost.Execute() [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    C:\Program Files\Microsoft Visual Studio\18\Enterprise\MSBuild\Microsoft\VC\v180\Microsoft.CppCommon.targets(203,5): error MSB4018:    at Microsoft.Build.BackEnd.TaskBuilder.<ExecuteInstantiatedTask>d__26.MoveNext() [C:\Users\runneradmin\AppData\Local\Temp\tmpwwk2an21\build_svc\CMakeFiles\4.5.0\VCTargetsPath.vcxproj]
+
+    
+
+        0 Warning(s)
+
+        1 Error(s)
+
+    
+
+    Time Elapsed 00:00:02.80
+
+    MSBUILD : error MSB1025: An internal failure occurred while running MSBuild.
+
+    System.IO.FileLoadException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.11, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51' or one of its dependencies. The paging file is too small for this operation to complete. (Exception from HRESULT: 0x800705AF)
+
+    File name: 'System.Text.Json, Version=9.0.0.11, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51'
+
+       at Microsoft.Build.TelemetryInfra.TasksDetailsTelemetry.GetTasksDetailsProperties(IWorkerNodeTelemetryData telemetryData)
+
+       at Microsoft.Build.Execution.BuildManager.EndBuild()
+
+       at Microsoft.Build.CommandLine.MSBuildApp.BuildProject(String projectFile, String[] targets, String toolsVersion, Dictionary`2 globalProperties, Dictionary`2 restoreProperties, ILogger[] loggers, LoggerVerbosity verbosity, DistributedLoggerRecord[] distributedLoggerRecords, Boolean needToValidateProject, String schemaFile, Int32 cpuCount, Boolean multiThreaded, Boolean enableNodeReuse, TextWriter preprocessWriter, TextWriter targetsWriter, Boolean detailedSummary, ISet`1 warningsAsErrors, ISet`1 warningsNotAsErrors, ISet`1 warningsAsMessages, Boolean enableRestore, ProfilerLogger profilerLogger, Boolean enableProfiler, Boolean interactive, ProjectIsolationMode isolateProjects, GraphBuildOptions graphBuildOptions, Boolean lowPriority, Boolean question, Boolean isTaskAndTargetItemLoggingRequired, Boolean isBuildCheckEnabled, String[] inputResultsCaches, String outputResultsCache, Boolean saveProjectResult, BuildResult& result, Boolean reportFileAccesses, String[] commandLine)
+
+    
+
+    WRN: Assembly binding logging is turned OFF.
+
+    To enable assembly bind failure logging, set the registry value [HKLM\Software\Microsoft\Fusion!EnableLog] (DWORD) to 1.
+
+    Note: There is some performance penalty associated with assembly bind failure logging.
+
+    To turn this feature off, remove the registry value [HKLM\Software\Microsoft\Fusion!EnableLog].
+
+    
+
+    
+
+    MSBUILD : error MSB1025: An internal failure occurred while running MSBuild.
+
+    System.IO.FileLoadException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.11, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51' or one of its dependencies. The paging file is too small for this operation to complete. (Exception from HRESULT: 0x800705AF)
+
+    File name: 'System.Text.Json, Version=9.0.0.11, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51'
+
+       at Microsoft.Build.CommandLine.MSBuildApp.BuildProject(String projectFile, String[] targets, String toolsVersion, Dictionary`2 globalProperties, Dictionary`2 restoreProperties, ILogger[] loggers, LoggerVerbosity verbosity, DistributedLoggerRecord[] distributedLoggerRecords, Boolean needToValidateProject, String schemaFile, Int32 cpuCount, Boolean multiThreaded, Boolean enableNodeReuse, TextWriter preprocessWriter, TextWriter targetsWriter, Boolean detailedSummary, ISet`1 warningsAsErrors, ISet`1 warningsNotAsErrors, ISet`1 warningsAsMessages, Boolean enableRestore, ProfilerLogger profilerLogger, Boolean enableProfiler, Boolean interactive, ProjectIsolationMode isolateProjects, GraphBuildOptions graphBuildOptions, Boolean lowPriority, Boolean question, Boolean isTaskAndTargetItemLoggingRequired, Boolean isBuildCheckEnabled, String[] inputResultsCaches, String outputResultsCache, Boolean saveProjectResult, BuildResult& result, Boolean reportFileAccesses, String[] commandLine)
+
+       at Microsoft.Build.CommandLine.MSBuildApp.Execute(String[] commandLine, CommandLineSwitches preGatheredSwitchesFromAutoResponseFile, CommandLineSwitches preGatheredSwitchesNotFromAutoResponseFile)
+
+    
+
+    WRN: Assembly binding logging is turned OFF.
+
+    To enable assembly bind failure logging, set the registry value [HKLM\Software\Microsoft\Fusion!EnableLog] (DWORD) to 1.
+
+    Note: There is some performance penalty associated with assembly bind failure logging.
+
+    To turn this feature off, remove the registry value [HKLM\Software\Microsoft\Fusion!EnableLog].
+
+    
+
+    
+    Unhandled Exception: System.IO.FileLoadException: Could not load file or assembly 'System.Text.Json, Version=9.0.0.11, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51' or one of its dependencies. The paging file is too small for this operation to complete. (Exception from HRESULT: 0x800705AF)
+
+       at Microsoft.Build.CommandLine.MSBuildApp.BuildProject(String projectFile, String[] targets, String toolsVersion, Dictionary`2 globalProperties, Dictionary`2 restoreProperties, ILogger[] loggers, LoggerVerbosity verbosity, DistributedLoggerRecord[] distributedLoggerRecords, Boolean needToValidateProject, String schemaFile, Int32 cpuCount, Boolean multiThreaded, Boolean enableNodeReuse, TextWriter preprocessWriter, TextWriter targetsWriter, Boolean detailedSummary, ISet`1 warningsAsErrors, ISet`1 warningsNotAsErrors, ISet`1 warningsAsMessages, Boolean enableRestore, ProfilerLogger profilerLogger, Boolean enableProfiler, Boolean interactive, ProjectIsolationMode isolateProjects, GraphBuildOptions graphBuildOptions, Boolean lowPriority, Boolean question, Boolean isTaskAndTargetItemLoggingRequired, Boolean isBuildCheckEnabled, String[] inputResultsCaches, String outputResultsCache, Boolean saveProjectResult, BuildResult& result, Boolean reportFileAccesses, String[] commandLine)
+
+       at Microsoft.Build.CommandLine.MSBuildApp.Execute(String[] commandLine, CommandLineSwitches preGatheredSwitchesFromAutoResponseFile, CommandLineSwitches preGatheredSwitchesNotFromAutoResponseFile)
+
+       at Microsoft.Build.CommandLine.MSBuildApp.Main(String[] args)
+    
+
+  Exit code: -532462766
+
+
+
+- generated xml file: D:\a\simple_antivirus\simple_antivirus\test-results-Windows-py3.12.xml -
+=============================== tests coverage ================================
+______________ coverage: platform win32, python 3.12.10-final-0 _______________
+
+Name                                                     Stmts   Miss  Cover   Missing
+--------------------------------------------------------------------------------------
+sentinel\__init__.py                                         1      0   100%
+sentinel\app.py                                             39     39     0%   3-53
+sentinel\cli\__init__.py                                     2      0   100%
+sentinel\cli\__main__.py                                     5      5     0%   3-10
+sentinel\cli\main.py                                       225    104    54%   39, 45-63, 82-83, 100-107, 114-164, 185, 192-235, 240, 247-282, 286-319, 388, 391
+sentinel\core\__init__.py                                   14      0   100%
+sentinel\core\constants.py                                  27      0   100%
+sentinel\core\database.py                                  143     82    43%   76, 88-95, 98-103, 123-140, 143-147, 161-170, 203-205, 220-222, 247-255, 258-261, 264-275, 291-302, 306-311, 325-327, 331-333, 355-371, 375-380, 384-386, 390, 394-398
+sentinel\core\logger.py                                     45     25    44%   18, 21-22, 25-36, 39, 42, 45-50, 53, 56, 59, 62, 65-66
+sentinel\core\models.py                                     56      0   100%
+sentinel\core\modules.py                                    45     25    44%   17, 20-21, 24, 27-32, 35, 38, 41, 44-47, 51-59, 62-65, 68, 71
+sentinel\core\performance.py                               349    278    20%   58-59, 96, 98, 100, 104-107, 111-139, 143-181, 185-210, 214-256, 260-293, 297-319, 323-345, 349-364, 368-370, 374-436, 440-452, 456-537, 541-545
+sentinel\core\quarantine.py                                169     75    56%   37-38, 51, 70-77, 85, 88, 96-101, 114, 116-117, 119, 130-150, 162, 165, 169-180, 186-188, 190, 192, 194, 198, 203-204, 208, 211, 215-221, 229-235, 238, 241
+sentinel\core\realtime.py                                  849    293    65%   203-207, 225, 229, 292-293, 386, 394-398, 402-404, 411, 417, 425-427, 430, 432, 438, 442, 449, 451, 453, 459, 485-497, 519, 525-530, 533-547, 590-592, 597, 599-601, 608-610, 617-624, 631, 653-654, 658, 660, 665, 667, 679-684, 688-700, 703-709, 714, 722, 734-738, 747-749, 751-754, 756-758, 766-770, 782-784, 788, 802-806, 837-838, 849, 863-864, 873-874, 889-890, 900, 906, 912, 917, 921, 935-946, 949, 967, 980, 988-997, 1004, 1006, 1008, 1014-1024, 1034, 1036-1037, 1044, 1058, 1066, 1078-1153, 1161, 1165-1168, 1178-1179, 1189-1190, 1192, 1196, 1199, 1203, 1211, 1216, 1236, 1243, 1250-1253, 1258, 1266-1272, 1275, 1278-1285, 1294-1298
+sentinel\core\scanner.py                                   140     63    55%   37-61, 101-169, 172-190, 196, 199, 215, 219, 230, 254, 261-262, 264-267
+sentinel\core\scheduler.py                                 170     42    75%   65, 77, 81-88, 91-106, 113, 179-182, 194-195, 243, 251, 263-271, 275-277, 281-282
+sentinel\core\settings.py                                  194     81    58%   30, 45-46, 50-52, 56-68, 78-79, 83, 87-88, 92, 96-97, 101, 105-106, 110, 114-115, 121, 125-126, 134-135, 144-146, 154-155, 163-164, 172-173, 177, 181-182, 189-192, 195-198, 206-216, 220, 223-224, 228, 232-233, 237, 241-242, 245, 248-249, 252
+sentinel\core\signature_db.py                              376     79    79%   17-19, 184, 188, 213, 223-224, 229, 240, 246-248, 259-264, 270-272, 295-297, 311-314, 341-346, 357-362, 373-378, 392, 411-414, 484-499, 508, 531-532, 559, 611-634, 638-639, 643-648, 696, 701, 706, 715-717, 722-723
+sentinel\core\signatures.py                                179     66    63%   35-36, 42, 56, 58-60, 67, 74, 95-107, 116, 123-130, 142, 150-151, 160-164, 168-172, 186, 197-200, 205-208, 213-216, 220-223, 227-230, 236-239
+sentinel\engine\__init__.py                                  5      0   100%
+sentinel\engine\api.py                                     150     27    82%   150-154, 191-203, 242, 285, 290-291, 293-294, 296-297, 299-300, 318-325, 359, 400-401
+sentinel\engine\behavioral\__init__.py                       7      0   100%
+sentinel\engine\behavioral\engine.py                       102     14    86%   73-74, 84, 118-120, 126, 150-152, 155-158
+sentinel\engine\behavioral\models.py                        87      0   100%
+sentinel\engine\behavioral\network_correlator.py           101     10    90%   51-52, 81, 115, 142, 162, 186, 192-193, 202
+sentinel\engine\behavioral\persistence_monitor.py          109     17    84%   69, 93, 133, 142-147, 154, 180, 183-184, 200, 203-204, 237
+sentinel\engine\behavioral\process_monitor.py               99      7    93%   122-123, 227, 245, 264-265, 276
+sentinel\engine\behavioral\ransomware_detector.py           63      3    95%   75-76, 141
+sentinel\engine\config.py                                   37      0   100%
+sentinel\engine\detection\__init__.py                       11      0   100%
+sentinel\engine\detection\base.py                           67      7    90%   50, 52, 54, 56, 66, 71-72
+sentinel\engine\detection\document_analyzer.py             132     26    80%   52, 54-55, 77, 101, 107, 117, 147, 181-182, 196-231, 241, 245, 279, 297-306
+sentinel\engine\detection\elf_analyzer.py                  121     37    69%   50, 55, 57, 64, 88, 105, 121, 136, 144, 153-201, 237-248, 277, 317
+sentinel\engine\detection\hash_engine.py                    23      0   100%
+sentinel\engine\detection\heuristic_engine.py               30      2    93%   45, 70
+sentinel\engine\detection\script_analyzer.py                96     14    85%   73, 86, 89, 93-94, 96, 101, 124, 129, 149, 151, 153, 155, 215
+sentinel\engine\detection\signature_engine.py               33      1    97%   36
+sentinel\engine\detection\similarity.py                    165     19    88%   42, 81, 95, 99-100, 106, 108, 128-129, 133-137, 160-162, 187-188
+sentinel\engine\detection\static_analyzer.py               295     40    86%   86, 101, 104, 114, 116, 123, 135, 148, 165, 170, 175-178, 181, 203, 212, 247, 266, 272, 290, 306, 338, 357-363, 387-393, 519, 537, 606
+sentinel\engine\detection\yara_engine.py                   219     25    89%   79, 81, 100-105, 123-128, 152, 219-220, 243, 279, 285, 303, 339-340, 352-353
+sentinel\engine\errors.py                                   14      0   100%
+sentinel\engine\integrations\__init__.py                     3      0   100%
+sentinel\engine\integrations\windows_events.py             308     66    79%   98, 107-108, 122-131, 148-150, 188, 200, 243-253, 259, 264-271, 288-289, 325, 338, 344-347, 352, 378-381, 402-405, 495-500, 520-524, 540-543
+sentinel\engine\integrations\windows_service.py            852    243    71%   271-273, 283, 288, 294, 301, 319, 325, 332, 350, 356, 363, 409, 420, 424-425, 431, 438, 476, 481, 486, 492, 511-512, 528, 533, 546, 555, 561, 591, 599, 604, 614-615, 666, 854, 904, 919, 924, 934-952, 957, 963, 967, 973, 979, 985, 992-993, 1002-1003, 1016, 1022-1025, 1041-1048, 1080, 1083, 1086, 1100-1128, 1131-1142, 1145-1179, 1244-1245, 1279-1281, 1286, 1289, 1315, 1318, 1337, 1341, 1382-1385, 1388-1401, 1404-1410, 1413-1434, 1443-1447, 1460, 1478-1482, 1488, 1511-1512, 1531-1532, 1543-1555, 1575-1577, 1580-1596, 1601, 1611-1621, 1625-1639, 1650-1656
+sentinel\engine\intelligence\__init__.py                     7      0   100%
+sentinel\engine\intelligence\auto_updater.py               114     31    73%   83-92, 95-100, 103-112, 116, 135-149, 155, 157-160
+sentinel\engine\intelligence\definitions.py                479     63    87%   31, 34-36, 179, 194, 312-313, 342, 537-557, 562, 646-664, 667-669, 674-677, 691, 819, 827, 840-844, 848, 875, 898-899, 916-917, 932-933, 949-954, 1013, 1018, 1021-1022, 1061, 1069-1070, 1073-1074, 1082, 1088-1089, 1092-1093
+sentinel\engine\intelligence\family_classifier.py           24      5    79%   28, 60-69
+sentinel\engine\intelligence\manifest.py                   123     21    83%   56, 58, 69, 71, 84, 88-89, 92, 99, 106, 137-138, 143, 152, 155, 158, 173, 175, 177, 183, 187
+sentinel\engine\intelligence\transport.py                  246     77    69%   46, 48, 50, 72-80, 131, 135, 178, 180, 188, 191-192, 198, 204, 208, 226, 233, 253-254, 256, 267, 276-294, 303-334, 348, 350, 387-391, 402, 410, 422-423, 428-429, 431-436
+sentinel\engine\intelligence\updater.py                    221     40    82%   41, 53-54, 56, 116-118, 144-145, 149-150, 174-175, 210, 223, 231, 263-264, 307-311, 338-341, 371, 373, 389-400, 429-430, 445
+sentinel\engine\intelligence\validator.py                  113     17    85%   46, 63, 80, 82, 87, 92, 95, 102-103, 109, 112, 128-129, 136, 158, 160, 162
+sentinel\engine\models.py                                  298     17    94%   169, 255-256, 298, 336, 443, 447, 455, 471-477, 480, 521
+sentinel\engine\orchestrator.py                            492     65    87%   102, 177-178, 182-186, 231-232, 243, 251-259, 278-279, 285, 287, 289, 327-328, 353, 391-392, 472, 474, 496, 498-500, 523, 540-545, 573-574, 593-594, 615, 748, 752, 756, 760, 762, 765-769, 785-788, 828, 844-846, 858, 1000-1001
+sentinel\engine\response\__init__.py                         5      0   100%
+sentinel\engine\response\audit.py                           76      6    92%   75, 174, 189, 194-198
+sentinel\engine\response\quarantine.py                     582    112    81%   171, 176, 194, 225, 231, 239, 250, 272, 295, 301, 313, 319, 328, 330, 336, 338, 361-362, 365, 367, 369, 372-379, 395, 423, 435, 439, 466, 488-489, 491, 495, 505-509, 523-525, 540-545, 566, 574, 598, 605-610, 658, 690, 694, 699-700, 743, 756, 764, 766, 795, 800-801, 806, 808, 820, 832, 838-839, 845-846, 848, 925, 953-954, 966-967, 970, 975, 980-981, 983, 986-987, 1005, 1009, 1038-1046, 1053, 1059, 1066, 1070, 1078, 1083, 1116, 1118, 1123, 1129, 1147
+sentinel\engine\response\recovery.py                        64     26    59%   54-55, 70-73, 87, 90-109
+sentinel\engine\response\tamper.py                          99     22    78%   62, 69, 87, 91, 114-115, 130-138, 151-165, 173, 179, 185, 193
+sentinel\engine\scanning\__init__.py                         6      0   100%
+sentinel\engine\scanning\archive\__init__.py                14      0   100%
+sentinel\engine\scanning\archive\apk_plugin.py              36     10    72%   31, 42-66
+sentinel\engine\scanning\archive\base.py                   120     19    84%   25, 28, 37-38, 56, 63, 69, 72, 75, 90-98, 183
+sentinel\engine\scanning\archive\cab_plugin.py             172    151    12%   42-231, 235-241, 245
+sentinel\engine\scanning\archive\limits.py                  67      8    88%   70, 75, 80, 87, 96, 101, 107, 110
+sentinel\engine\scanning\archive\office_plugin.py          181    137    24%   48, 50, 66-69, 72, 80, 84-241
+sentinel\engine\scanning\archive\onenote_plugin.py          83     66    20%   35-118
+sentinel\engine\scanning\archive\pyinstaller_plugin.py     130     97    25%   32, 38-45, 61, 67, 70-71, 74-182
+sentinel\engine\scanning\archive\rar_plugin.py             244    225     8%   40-68, 73-207, 212-327
+sentinel\engine\scanning\archive\registry.py                56      6    89%   26-27, 46, 49, 63-64
+sentinel\engine\scanning\archive\result.py                  57      4    93%   61, 65, 67, 69
+sentinel\engine\scanning\archive\sevenzip_plugin.py        370    183    51%   39, 44-67, 87, 94-103, 107, 110, 113, 117, 126-127, 132, 136, 140, 147-190, 214-215, 220-223, 228-231, 235-238, 242-244, 246-249, 254-257, 261, 264-287, 290-293, 309-314, 327-329, 340-342, 346, 355, 361, 364, 377-380, 383-386, 392-396, 404-406, 409-412, 434-435, 447-448, 456-481
+sentinel\engine\scanning\archive\tar_plugin.py             194    126    35%   50, 52, 61-62, 67-71, 76-94, 104-180, 194-197, 200-203, 206-207, 210, 232-235, 239-241, 249-280
+sentinel\engine\scanning\archive\zip_plugin.py             171     48    72%   50-51, 65, 96-97, 116-119, 123-126, 130-131, 134, 137-138, 151-157, 224-227, 235-238, 240-246, 251-258, 278-285
+sentinel\engine\scanning\archive_scanner.py                 37      4    89%   38, 149-155
+sentinel\engine\scanning\cache.py                          256     54    79%   77-79, 86-87, 144-149, 158-162, 221, 227, 239-245, 276-282, 299-300, 328-329, 332, 370-373, 406-407, 412, 414-418, 436-438, 486, 574-576
+sentinel\engine\scanning\file_identity.py                   65     13    80%   59, 65, 68, 71, 74, 77, 80, 83, 86, 92, 95, 117-118
+sentinel\engine\scanning\file_reader.py                    107     46    57%   54, 57, 80-81, 92-94, 98, 136-137, 152-181, 191-202, 207-208, 213
+sentinel\engine\scanning\traversal.py                      116     35    70%   32-33, 78-84, 87, 90-95, 98-103, 107-116, 127-132, 142, 145-150, 155, 162, 166-171, 179-182, 186, 188-193, 196-205, 213-225
+sentinel\engine\scanning\workers.py                         66     13    80%   37, 40, 44-45, 54-56, 75-78, 92, 99
+sentinel\engine\verdict.py                                  47      0   100%
+sentinel\service\__init__.py                                 3      0   100%
+sentinel\service\__main__.py                                21     21     0%   3-34
+sentinel\service\job_manager.py                            151    100    34%   59, 88-102, 114-148, 151-152, 155-163, 166-167, 174-175, 178-179, 186-194, 197-260, 263-271
+sentinel\service\server.py                                 248    211    15%   36-232, 256-267, 271-273, 276-286, 289-300, 303-304, 307, 310, 321-322, 341-346, 349-392
+sentinel\ui\__init__.py                                      0      0   100%
+sentinel\ui\main_window.py                                 548    467    15%   52-55, 75-109, 112-117, 120-129, 132-139, 142-143, 146-150, 172-215, 218-223, 226-371, 374-395, 398-418, 422, 425-445, 448-460, 463-491, 494-501, 505-519, 523-549, 552-561, 567-570, 573-576, 580-583, 587-588, 592-596, 600-616, 620-628, 637-641, 645-690, 694-703, 707-720, 723
+sentinel\ui\pages\__init__.py                                0      0   100%
+sentinel\ui\pages\firewall_page.py                         304    304     0%   3-426
+sentinel\ui\pages\performance_page.py                      450    450     0%   3-659
+sentinel\ui\pages\privacy_page.py                          287    287     0%   3-418
+sentinel\ui\pages\quarantine_page.py                       149    149     0%   3-227
+sentinel\ui\pages\scans_page.py                            327    327     0%   3-468
+sentinel\ui\pages\settings_page.py                         593    593     0%   3-926
+sentinel\ui\pages\status_page.py                           533    533     0%   3-802
+sentinel\ui\pages\vpn_page.py                              238    238     0%   3-323
+sentinel\ui\styles.py                                       10      0   100%
+sentinel\ui\widgets\__init__.py                              0      0   100%
+sentinel\ui\widgets\common.py                              212    181    15%   50-53, 58-81, 85-90, 94-107, 111-116, 121-140, 150-180, 183-184, 189-237, 240-243, 246-271, 274-276, 279-280, 297-327
+sentinel\ui\widgets\placeholder_page.py                     30     30     0%   3-40
+sentinel\ui\widgets\schedule_dialog.py                     180    180     0%   3-261
+sentinel\ui\widgets\status_ring.py                         203     32    84%   19-22, 131-132, 150, 153-155, 161-164, 166-169, 176-186, 195-198
+sentinel\ui\widgets\toggle_switch.py                        59      5    92%   28, 31, 44-46
+sentinel\utils\__init__.py                                   2      0   100%
+sentinel\utils\headless_display.py                          99     99     0%   3-258
+sentinel\utils\paths.py                                     72      8    89%   33, 61, 115-120
+sentinel\version.py                                          1      0   100%
+--------------------------------------------------------------------------------------
+TOTAL                                                    16415   7777    53%
+Coverage XML written to file coverage-Windows-py3.12.xml
+=========================== short test summary info ===========================
+FAILED tests/scanning/test_rar_and_7z_archives.py::test_7z_lzma2_archive_detects_eicar_end_to_end - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/scanning/test_rar_and_7z_archives.py::test_rar4_and_rar5_stored_detection_and_compressed_unsupported - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/scanning/test_workstream_d_archive_plugins.py::test_heterogeneous_nested_targz_zip_detection_and_unified_budget - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/scanning/test_workstream_d_archive_plugins.py::test_tar_symlink_traversal_and_gzip_bomb_guarantees - MemoryError
+FAILED tests/scanning/test_workstream_d_archive_plugins.py::test_apk_ooxml_and_ole2_containers - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/scanning/test_workstream_d_archive_plugins.py::test_cab_onenote_and_pyinstaller_plugins_and_temp_cleanup - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/security/test_hardening_phases.py::test_realtime_health_states_dirty_recovery_and_startup_reconcile - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_database_and_sqlite_sidecars_are_ignored_by_watcher - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/security/test_patch_01_07_realtime_and_ui.py::test_persistent_recovery_large_dir_bounded_batches_and_restart - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_cli_and_service.py::test_cli_zero_pyqt_import_check - AssertionError: Fatal error: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json: 
+  
+assert 3 == 0
+ +  where 3 = CompletedProcess(args=['C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe', '-c', "import sys; from sentinel.cli.main import main; rc = main(['--definitions-db', 'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_cli_zero_pyqt_import_chec0\\\\defs.db', '--cache-db', 'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_cli_zero_pyqt_import_chec0\\\\cache.db', 'scan', 'C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local\\\\Temp\\\\pytest-of-runneradmin\\\\pytest-0\\\\test_cli_zero_pyqt_import_chec0\\\\note.txt', '--json']); assert 'PyQt6' not in sys.modules and 'sentinel.ui' not in sys.modules; raise SystemExit(rc)"], returncode=3, stdout='', stderr='Fatal error: Failed to read definitions JSON D:\\a\\simple_antivirus\\simple_antivirus\\data\\signatures.json: \n').returncode
+FAILED tests/test_cli_and_service.py::test_cli_scan_exit_codes_update_and_quarantine - AssertionError: assert 3 == 0
+ +  where 3 = cli_main(['--definitions-db', 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_cli_scan_exit_codes_updat0\\defs.db', '--cache-db', 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_cli_scan_exit_codes_updat0\\cache.db', '--vault-dir', 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_cli_scan_exit_codes_updat0\\vault', 'version', '--json'])
+FAILED tests/test_cli_and_service.py::test_local_service_auth_scans_definitions_and_quarantine - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_packaging_nuitka_inno.py::test_readme_and_workflows_consistency - MemoryError
+FAILED tests/test_packaging_nuitka_inno.py::test_workflow_validation_runs_without_pyyaml - MemoryError
+FAILED tests/test_packaging_nuitka_inno.py::test_generate_sbom_cyclonedx - MemoryError
+FAILED tests/test_realtime.py::TestRealTimeProtection::test_realtime_initialization - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_realtime.py::TestRealTimeProtection::test_enable_disable - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_realtime.py::TestRealTimeProtection::test_add_watch_path - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_realtime.py::TestRealTimeProtection::test_remove_watch_path - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_realtime.py::TestRealTimeProtection::test_get_watched_paths - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_realtime.py::TestRealTimeProtection::test_get_statistics - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+FAILED tests/test_scan_engine.py::TestScanEngine::test_scan_file_size_limit - MemoryError
+FAILED tests/test_turn4_features.py::test_heuristic_sensitivity_and_yara_flags - MemoryError
+FAILED tests/windows/test_protocol_and_policy.py::test_native_c_service_and_minifilter_contract_suite_compiles_and_passes - subprocess.CalledProcessError: Command '['C:\\Program Files\\CMake\\bin\\cmake.EXE', '-S', 'D:\\a\\simple_antivirus\\simple_antivirus\\native\\sentinel_service', '-B', 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpwwk2an21\\build_svc']' returned non-zero exit status 1.
+ERROR tests/security/test_patch_01_07_realtime_and_ui.py::test_coverage_failed_roots_startup_reconcile_and_honest_ui - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_clean - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_eicar - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file_large - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar_clean_file - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_check_suspicious_extension - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_check_double_extension - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_check_hash - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_get_file_priority - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_cache_functionality - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_clear_cache - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_eicar - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_clean - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_with_cache_disabled - MemoryError
+ERROR tests/test_signature_checker.py::TestSignatureChecker::test_check_behavioral_signature - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_database_initialization - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_set_version - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_hash - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_remove_hash - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_suspicious_extension - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_double_extension_pattern - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_folder - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_extension - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_file_type_priorities - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_known_malware_hash - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_behavioral_signature - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_add_yara_rule - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_import_from_json - MemoryError
+ERROR tests/test_signature_db.py::TestSignatureDatabase::test_sync_with_definition_store - MemoryError
+ERROR tests/test_turn4_features.py::test_main_window_has_no_os_titlebar_and_is_not_frameless - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_turn4_features.py::test_sidebar_animated_collapse_and_expand - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_turn4_features.py::test_enlarged_icons_across_ui - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_turn4_features.py::test_modern_ui_buttons_cards_and_sidebar - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_turn4_features.py::test_general_and_advanced_settings_ui_and_persistence - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_turn4_features.py::test_status_page_log_list_bounded - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_turn4_features.py::test_privacy_page_async_trace_scan - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+ERROR tests/test_turn4_features.py::test_settings_page_definition_update_and_lkg_restore - sentinel.engine.errors.DefinitionError: Failed to read definitions JSON D:\a\simple_antivirus\simple_antivirus\data\signatures.json:
+====== 24 failed, 143 passed, 28 skipped, 39 errors in 118.68s (0:01:58) ======
+Error: Process completed with exit code 1.

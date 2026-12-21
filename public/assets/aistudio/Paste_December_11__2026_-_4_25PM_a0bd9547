@@ -1,0 +1,473 @@
+Run python -m pytest -v --junitxml=test-results-Windows-py3.11.xml --cov=sentinel --cov-report=xml:coverage-Windows-py3.11.xml --cov-report=term-missing
+============================= test session starts =============================
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- C:\hostedtoolcache\windows\Python\3.11.9\x64\python.exe
+cachedir: .pytest_cache
+rootdir: D:\a\simple_antivirus\simple_antivirus
+configfile: pytest.ini
+testpaths: tests
+plugins: cov-7.1.0
+collecting ... collected 270 items
+
+tests/behavioral/test_behavioral_detection.py::test_process_lineage_and_recovery_inhibition_detection PASSED [  0%]
+tests/behavioral/test_behavioral_detection.py::test_registry_and_filesystem_persistence_detection PASSED [  0%]
+tests/behavioral/test_behavioral_detection.py::test_ransomware_burst_entropy_renames_and_canary_tripwire PASSED [  1%]
+tests/behavioral/test_behavioral_detection.py::test_network_correlator_and_live_psutil_cycle PASSED [  1%]
+tests/detection/test_clamav_and_kicomav_parity.py::test_clamav_importer_formats_cvd_and_detector PASSED [  1%]
+tests/detection/test_clamav_and_kicomav_parity.py::test_kicomav_container_plugins_deb_chm_arj_lzh_alz_and_sfx PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_independent_synthetic_malware_corpus_detection PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_false_positive_regression_suite_across_benign_artifacts PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_yara_ruleset_precision_recall_and_latency PASSED [  3%]
+tests/detection/test_corpus_and_credibility.py::test_500_file_batch_performance_benchmark PASSED [  3%]
+tests/detection/test_expanded_analyzers.py::test_pe_iat_rwx_and_packer_detection PASSED [  4%]
+tests/detection/test_expanded_analyzers.py::test_elf_parser_and_evasive_detection PASSED [  4%]
+tests/detection/test_expanded_analyzers.py::test_document_analyzer_macros_external_rels_and_obfuscated_pdf PASSED [  4%]
+tests/detection/test_expanded_analyzers.py::test_script_analyzer_base64_decode_and_backtick_obfuscation PASSED [  5%]
+tests/detection/test_expanded_analyzers.py::test_yara_detector_externals_and_family_metadata PASSED [  5%]
+tests/detection/test_hash_and_yara.py::test_verified_sha256_match_with_provenance PASSED [  5%]
+tests/detection/test_hash_and_yara.py::test_rejects_malformed_and_trivial_hashes PASSED [  6%]
+tests/detection/test_hash_and_yara.py::test_eicar_classified_strictly_as_test_artifact PASSED [  6%]
+tests/detection/test_hash_and_yara.py::test_streaming_large_file_hash PASSED [  7%]
+tests/detection/test_hash_and_yara.py::test_unreadable_file_reported_as_inaccessible SKIPPED [  7%]
+tests/detection/test_hash_and_yara.py::test_yara_detector_isolates_invalid_and_disabled_rules PASSED [  7%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_valid_unsigned_vs_signed PASSED [  8%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_handles_malformed_and_truncated_gracefully PASSED [  8%]
+tests/detection/test_heuristic_and_static.py::test_double_extension_masquerade_pe_is_suspicious_not_malicious PASSED [  8%]
+tests/detection/test_heuristic_and_static.py::test_script_analyzer_ordinary_vs_obfuscated_cradle PASSED [  9%]
+tests/engine/test_deep_plan_v131_features.py::test_similarity_imphash_and_fuzzy_never_sole_malicious PASSED [  9%]
+tests/engine/test_deep_plan_v131_features.py::test_pe_static_analyzer_authenticode_and_overlay PASSED [ 10%]
+tests/engine/test_deep_plan_v131_features.py::test_yara_detector_per_rule_telemetry PASSED [ 10%]
+tests/engine/test_deep_plan_v131_features.py::test_verify_only_update_and_protection_health FAILED [ 10%]
+tests/engine/test_engine_api.py::test_engine_imports_and_scans_without_pyqt6 PASSED [ 11%]
+tests/engine/test_engine_api.py::test_request_enforces_hard_safety_ceilings PASSED [ 11%]
+tests/engine/test_engine_api.py::test_pluggable_detector_registration_without_modifying_orchestrator PASSED [ 11%]
+tests/engine/test_engine_api.py::test_benign_corpus_zero_false_positives PASSED [ 12%]
+tests/engine/test_workstream_a_contracts.py::test_builtin_detectors_declare_ids_capabilities_and_attribution PASSED [ 12%]
+tests/engine/test_workstream_a_contracts.py::test_detector_timeout_never_claims_clean_and_records_telemetry PASSED [ 12%]
+tests/engine/test_workstream_a_contracts.py::test_failed_detector_init_prevents_silent_clean PASSED [ 13%]
+tests/engine/test_workstream_a_contracts.py::test_cancellation_mid_detector_loop_cannot_produce_clean PASSED [ 13%]
+tests/engine/test_workstream_a_contracts.py::test_concurrent_detector_register_remove_and_reload_during_active_scan PASSED [ 14%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_cache_invalidation_on_yara_digest_profile_and_archive_mode PASSED [ 14%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_cache_recovers_automatically_from_corrupt_sqlite_file PASSED [ 14%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_benchmark_runner_produces_bounded_reproducible_metrics PASSED [ 15%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_debouncing_queue_overflow_and_clean_shutdown PASSED [ 15%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_skips_deleted_file_and_detects_eicar PASSED [ 15%]
+tests/integration/test_realtime_and_benchmarks.py::test_streaming_scan_throughput_benchmark PASSED [ 16%]
+tests/integration/test_windows_kernel_pipeline.py::test_integrations_package_has_zero_pyqt6_or_ui_imports PASSED [ 16%]
+tests/integration/test_windows_kernel_pipeline.py::test_mock_event_pipeline_clean_eicar_and_known_malicious_audit_vs_enforce PASSED [ 17%]
+tests/integration/test_windows_kernel_pipeline.py::test_event_coalescing_toctou_replacement_and_reparse_handling PASSED [ 17%]
+tests/integration/test_windows_kernel_pipeline.py::test_deadline_timeout_fallback_and_queue_overload_visibility PASSED [ 17%]
+tests/integration/test_windows_kernel_pipeline.py::test_live_native_c_service_to_python_engine_ipc_transport SKIPPED [ 18%]
+tests/intelligence/test_definitions_and_updater.py::test_signed_ed25519_manifest_applies_and_updates_store PASSED [ 18%]
+tests/intelligence/test_definitions_and_updater.py::test_tampered_and_unsigned_manifests_rejected PASSED [ 18%]
+tests/intelligence/test_definitions_and_updater.py::test_expired_rollback_and_lkg_recovery PASSED [ 19%]
+tests/intelligence/test_definitions_and_updater.py::test_updater_enforces_https_transport PASSED [ 19%]
+tests/intelligence/test_definitions_and_updater.py::test_fetch_and_apply_https_manifest_and_rejects_unsafe_redirect PASSED [ 20%]
+tests/intelligence/test_definitions_and_updater.py::test_definition_store_auto_upgrades_newer_json_baseline PASSED [ 20%]
+tests/intelligence/test_definitions_and_updater.py::test_engine_update_from_file_reloads_detectors_and_invalidates_cache PASSED [ 20%]
+tests/intelligence/test_definitions_and_updater.py::test_updater_recovers_from_permission_error_during_replace PASSED [ 21%]
+tests/intelligence/test_definitions_and_updater.py::test_provenance_validation_and_yara_metadata_parsing PASSED [ 21%]
+tests/intelligence/test_definitions_and_updater.py::test_automated_definition_updater_local_sync_and_lkg_rollback_on_reload_failure PASSED [ 21%]
+tests/intelligence/test_definitions_and_updater.py::test_classify_evidence_family_prefers_definitive_and_yara_family PASSED [ 22%]
+tests/intelligence/test_false_positive_regression.py::test_all_shipped_yara_rules_have_verified_provenance_and_compile FAILED [ 22%]
+tests/intelligence/test_false_positive_regression.py::test_false_positive_regression_on_benign_corpus PASSED [ 22%]
+tests/intelligence/test_false_positive_regression.py::test_curated_yara_family_rules_detect_controlled_patterns PASSED [ 23%]
+tests/intelligence/test_transport_hardening.py::test_assert_public_ip_rejects_private_loopback_and_link_local PASSED [ 23%]
+tests/intelligence/test_transport_hardening.py::test_pinned_https_connection_connects_to_pinned_ip_not_hostname PASSED [ 24%]
+tests/intelligence/test_transport_hardening.py::test_transport_rejects_bad_scheme_ports_and_private_redirects PASSED [ 24%]
+tests/intelligence/test_transport_hardening.py::test_transport_enforces_response_size_and_redirect_loop_limits PASSED [ 24%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_key_rotation_and_emergency_key_revocation PASSED [ 25%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_definition_expiry_revocation_and_quality_audit PASSED [ 25%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_legacy_signature_db_migration_and_compatibility_bridge PASSED [ 25%]
+tests/response/test_quarantine_recovery.py::test_isolate_encrypts_defangs_and_restores_exact_bytes PASSED [ 26%]
+tests/response/test_quarantine_recovery.py::test_restore_blocks_silent_collision_unless_overwrite PASSED [ 26%]
+tests/response/test_quarantine_recovery.py::test_integrity_mismatch_and_confirmed_delete PASSED [ 27%]
+tests/response/test_quarantine_recovery.py::test_startup_recovery_reconciles_interrupted_operations PASSED [ 27%]
+tests/response/test_quarantine_recovery.py::test_quarantine_manager_facade_compatibility PASSED [ 27%]
+tests/response/test_quarantine_recovery.py::test_quarantine_and_recovery_handle_large_unsigned_file_ids PASSED [ 28%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_windows_dacl_and_owner_verification_mocked PASSED [ 28%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_posix_weak_permissions_fail_closed SKIPPED [ 28%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_metadata_hmac_verification_and_unverified_restore PASSED [ 29%]
+tests/response/test_quarantine_security_and_integrity.py::test_legacy_quarantine_manager_refuses_unverified_restore_by_default PASSED [ 29%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_normal_nested_and_eicar_detection PASSED [ 30%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_blocks_zip_slip_and_symlinks PASSED [ 30%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_enforces_ratio_entry_and_corrupt_limits PASSED [ 30%]
+tests/scanning/test_archive_and_pipeline.py::test_encrypted_zip_reported_unsupported_never_clean PASSED [ 31%]
+tests/scanning/test_archive_and_pipeline.py::test_pipeline_cancellation_worker_isolation_and_summary PASSED [ 31%]
+tests/scanning/test_archive_and_pipeline.py::test_scan_cache_invalidation_and_error_exclusion PASSED [ 31%]
+tests/scanning/test_async_pipeline_and_usb.py::test_async_batch_pipeline_decoupled_and_cancellable PASSED [ 32%]
+tests/scanning/test_async_pipeline_and_usb.py::test_mmap_snapshot_reader_for_large_file PASSED [ 32%]
+tests/scanning/test_async_pipeline_and_usb.py::test_magic_byte_detector_gating_and_scan_buffer PASSED [ 32%]
+tests/scanning/test_async_pipeline_and_usb.py::test_usb_mass_storage_daemon_auto_scan_badusb_and_allowlist PASSED [ 33%]
+tests/scanning/test_async_pipeline_and_usb.py::test_usb_and_buffer_endpoints_in_cli_and_service PASSED [ 33%]
+tests/scanning/test_rar_and_7z_archives.py::test_7z_lzma2_archive_detects_eicar_end_to_end PASSED [ 34%]
+tests/scanning/test_rar_and_7z_archives.py::test_7z_rejects_path_traversal_and_enforces_size_limit PASSED [ 34%]
+tests/scanning/test_rar_and_7z_archives.py::test_rar4_and_rar5_stored_detection_and_compressed_unsupported PASSED [ 34%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_shared_snapshot_and_post_scan_mutation_fail_closed PASSED [ 35%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_evidence_hash_mismatch_rejected PASSED [ 35%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_rejects_tampered_row_hmac PASSED [ 35%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_eocd_preflight_blocks_header_flood_and_propagates_partial PASSED [ 36%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_live_ratio_bomb_propagates_partial_result PASSED [ 36%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_handles_unsigned_64bit_and_128bit_file_ids PASSED [ 37%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_heterogeneous_nested_targz_zip_detection_and_unified_budget PASSED [ 37%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_tar_symlink_traversal_and_gzip_bomb_guarantees PASSED [ 37%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_apk_ooxml_and_ole2_containers PASSED [ 38%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_cab_onenote_and_pyinstaller_plugins_and_temp_cleanup PASSED [ 38%]
+tests/security/test_audit_remediation.py::test_sa01_bounded_executor_admission_hung_short_circuit_and_recovery PASSED [ 38%]
+tests/security/test_audit_remediation.py::test_sa01_single_hung_detector_preserves_healthy_workers_and_never_returns_clean PASSED [ 39%]
+tests/security/test_audit_remediation.py::test_sa01_process_isolated_detector_is_killed_on_timeout_and_stays_usable PASSED [ 39%]
+tests/security/test_audit_remediation.py::test_sa02_bounded_shutdown_stuck_telemetry_and_repeated_cycle_cap PASSED [ 40%]
+tests/security/test_audit_remediation.py::test_sa03_definitions_validator_checks_schema_uniqueness_provenance_and_docs FAILED [ 40%]
+tests/security/test_audit_remediation.py::test_quarantine_recovery_failure_injection_matrix PASSED [ 40%]
+tests/security/test_audit_remediation.py::test_incomplete_scan_verdict_matrix_never_returns_clean PASSED [ 41%]
+tests/security/test_audit_remediation.py::test_http_service_hardening_auth_methods_bounds_and_schema PASSED [ 41%]
+tests/security/test_audit_remediation.py::test_signed_updater_adversarial_rotation_rollback_revocation_and_interrupted_activation PASSED [ 41%]
+tests/security/test_hardening_phases.py::test_windows_vault_sddl_builder_grants_strict_principals_only PASSED [ 42%]
+tests/security/test_hardening_phases.py::test_quarantine_identity_swap_aborts_source_deletion PASSED [ 42%]
+tests/security/test_hardening_phases.py::test_legacy_quarantine_restore_rejects_vault_escape_and_symlinks PASSED [ 42%]
+tests/security/test_hardening_phases.py::test_updater_blocks_dns_ssrf_non_443_ports_and_redirect_rebinding PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_detector_error_fails_closed_and_is_never_cached_clean PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_archive_metadata_cap_size_mismatch_and_member_error_propagation PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_pe_malformed_headers_and_overlapping_sections_detected PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_traversal_streaming_and_cyclic_symlink_safety PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_cache_invalidates_on_ttl_and_definition_counts PASSED [ 45%]
+tests/security/test_hardening_phases.py::test_realtime_health_states_dirty_recovery_and_startup_reconcile PASSED [ 45%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_database_and_sqlite_sidecars_are_ignored_by_watcher PASSED [ 45%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_persistent_recovery_large_dir_bounded_batches_and_restart PASSED [ 46%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_generation_invalidation_fences_stale_jobs PASSED [ 46%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_coverage_failed_roots_startup_reconcile_and_honest_ui PASSED [ 47%]
+tests/security/test_self_defense_and_defender_parity.py::test_tamper_lock_sddl_manifest_and_watchdog PASSED [ 47%]
+tests/security/test_self_defense_and_defender_parity.py::test_defender_parity_k1_to_k5_bridges_and_ob_cm_guards PASSED [ 47%]
+tests/security/test_self_defense_and_defender_parity.py::test_tamper_cli_and_rest_security_endpoints PASSED [ 48%]
+tests/test_cli_and_service.py::test_cli_zero_pyqt_import_check PASSED    [ 48%]
+tests/test_cli_and_service.py::test_cli_scan_exit_codes_update_and_quarantine PASSED [ 48%]
+tests/test_cli_and_service.py::test_local_service_auth_scans_definitions_and_quarantine PASSED [ 49%]
+tests/test_packaging_nuitka_inno.py::test_frozen_resource_resolution_for_nuitka PASSED [ 49%]
+tests/test_packaging_nuitka_inno.py::test_resource_root_env_override PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_parse_numeric_version_and_targets PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_build_nuitka_commands_windows PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_stage_installer_payload_assembles_expected_layout PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_inno_setup_script_and_uninstall_wizard_contracts PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_build_installer_dry_run_and_checksums PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_readme_and_workflows_consistency FAILED [ 52%]
+tests/test_packaging_nuitka_inno.py::test_workflow_validation_runs_without_pyyaml FAILED [ 52%]
+tests/test_packaging_nuitka_inno.py::test_generate_sbom_cyclonedx PASSED [ 52%]
+tests/test_realtime.py::TestRealTimeProtection::test_realtime_initialization PASSED [ 53%]
+tests/test_realtime.py::TestRealTimeProtection::test_enable_disable PASSED [ 53%]
+tests/test_realtime.py::TestRealTimeProtection::test_add_watch_path PASSED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_remove_watch_path PASSED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_watched_paths PASSED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_clean PASSED [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_eicar PASSED [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file PASSED [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file_large PASSED [ 56%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_statistics PASSED [ 56%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_engine_initialization PASSED [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_collect_files_with_priority PASSED [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_priority_value PASSED    [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_clean PASSED   [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_eicar PASSED   [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_size_limit PASSED [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_quick PASSED [ 59%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_custom PASSED [ 59%]
+tests/test_scan_engine.py::TestScanEngine::test_stop_scan PASSED         [ 60%]
+tests/test_scheduler.py::TestScheduledScan::test_scheduled_scan_initialization PASSED [ 60%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_daily PASSED [ 60%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_hourly PASSED [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_once PASSED [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run PASSED       [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run_disabled PASSED [ 62%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_once PASSED [ 62%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_recurring PASSED [ 62%]
+tests/test_scheduler.py::TestScheduledScan::test_to_dict PASSED          [ 63%]
+tests/test_scheduler.py::TestScheduledScan::test_from_dict PASSED        [ 63%]
+tests/test_scheduler.py::TestScanScheduler::test_scheduler_initialization PASSED [ 64%]
+tests/test_scheduler.py::TestScanScheduler::test_add_schedule PASSED     [ 64%]
+tests/test_scheduler.py::TestScanScheduler::test_remove_schedule PASSED  [ 64%]
+tests/test_scheduler.py::TestScanScheduler::test_enable_disable_schedule PASSED [ 65%]
+tests/test_scheduler.py::TestScanScheduler::test_get_schedule PASSED     [ 65%]
+tests/test_scheduler.py::TestScanScheduler::test_get_all_schedules PASSED [ 65%]
+tests/test_scheduler.py::TestScanScheduler::test_get_upcoming_scans PASSED [ 66%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar PASSED [ 66%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar_clean_file PASSED [ 67%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_suspicious_extension PASSED [ 67%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_double_extension PASSED [ 67%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_hash PASSED [ 68%]
+tests/test_signature_checker.py::TestSignatureChecker::test_get_file_priority PASSED [ 68%]
+tests/test_signature_checker.py::TestSignatureChecker::test_cache_functionality PASSED [ 68%]
+tests/test_signature_checker.py::TestSignatureChecker::test_clear_cache PASSED [ 69%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_eicar PASSED [ 69%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_clean PASSED [ 70%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_with_cache_disabled PASSED [ 70%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_behavioral_signature PASSED [ 70%]
+tests/test_signature_db.py::TestSignatureDatabase::test_database_initialization PASSED [ 71%]
+tests/test_signature_db.py::TestSignatureDatabase::test_set_version PASSED [ 71%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_hash PASSED  [ 71%]
+tests/test_signature_db.py::TestSignatureDatabase::test_remove_hash PASSED [ 72%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_suspicious_extension PASSED [ 72%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_double_extension_pattern PASSED [ 72%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_folder PASSED [ 73%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_extension PASSED [ 73%]
+tests/test_signature_db.py::TestSignatureDatabase::test_file_type_priorities PASSED [ 74%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_known_malware_hash PASSED [ 74%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_behavioral_signature PASSED [ 74%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_yara_rule PASSED [ 75%]
+tests/test_signature_db.py::TestSignatureDatabase::test_import_from_json PASSED [ 75%]
+tests/test_signature_db.py::TestSignatureDatabase::test_sync_with_definition_store PASSED [ 75%]
+tests/test_turn4_features.py::test_main_window_has_no_os_titlebar_and_is_not_frameless PASSED [ 76%]
+tests/test_turn4_features.py::test_sidebar_animated_collapse_and_expand PASSED [ 76%]
+tests/test_turn4_features.py::test_enlarged_icons_across_ui PASSED       [ 77%]
+tests/test_turn4_features.py::test_modern_ui_buttons_cards_and_sidebar PASSED [ 77%]
+tests/test_turn4_features.py::test_general_and_advanced_settings_ui_and_persistence PASSED [ 77%]
+tests/test_turn4_features.py::test_heuristic_sensitivity_and_yara_flags PASSED [ 78%]
+tests/test_turn4_features.py::test_performance_monitor_non_blocking_health PASSED [ 78%]
+tests/test_turn4_features.py::test_status_page_log_list_bounded PASSED   [ 78%]
+tests/test_turn4_features.py::test_privacy_page_async_trace_scan PASSED  [ 79%]
+tests/test_turn4_features.py::test_toggle_switch_click_and_animation PASSED [ 79%]
+tests/test_turn4_features.py::test_status_ring_animations PASSED         [ 80%]
+tests/test_turn4_features.py::test_settings_page_definition_update_and_lkg_restore PASSED [ 80%]
+tests/test_ui_scans.py::TestScansPageUI::test_scans_page_initialization SKIPPEDenvironment) [ 80%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_buttons_exist SKIPPEDenvironment) [ 81%]
+tests/test_ui_scans.py::TestScansPageUI::test_progress_section_exists SKIPPEDenvironment) [ 81%]
+tests/test_ui_scans.py::TestScansPageUI::test_results_table_exists SKIPPEDenvironment) [ 81%]
+tests/test_ui_scans.py::TestScansPageUI::test_history_table_exists SKIPPEDenvironment) [ 82%]
+tests/test_ui_scans.py::TestScansPageUI::test_start_quick_scan SKIPPED
+environment)                                                             [ 82%]
+tests/test_ui_scans.py::TestScansPageUI::test_stop_scan SKIPPED (UI
+tests require full Qt application context and are unstable in test
+environment)                                                             [ 82%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_progress_updates SKIPPEDenvironment) [ 83%]
+tests/test_ui_scans.py::TestScansPageUI::test_results_table_updates_on_threat SKIPPEDenvironment) [ 83%]
+tests/test_ui_scans.py::TestScansPageUI::test_scan_finished_updates_ui SKIPPEDenvironment) [ 84%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_initialization SKIPPEDenvironment) [ 84%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_topbar SKIPPEDenvironment) [ 84%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_general_section SKIPPEDenvironment) [ 85%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_excluded_folders_section SKIPPEDenvironment) [ 85%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_virus_definitions_section SKIPPEDenvironment) [ 85%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_about_section SKIPPEDenvironment) [ 86%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_checkboxes SKIPPEDenvironment) [ 86%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_buttons SKIPPEDenvironment) [ 87%]
+tests/test_ui_settings.py::TestSettingsPageUI::test_settings_page_has_text_inputs SKIPPEDenvironment) [ 87%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_initialization SKIPPEDenvironment) [ 87%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_topbar SKIPPEDenvironment) [ 88%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_hero_section SKIPPEDenvironment) [ 88%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_quick_cards SKIPPEDenvironment) [ 88%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_displays_protection_status SKIPPEDenvironment) [ 89%]
+tests/test_ui_status.py::TestStatusPageUI::test_status_page_has_module_grid SKIPPEDenvironment) [ 89%]
+tests/windows/test_ipc_and_enforcement.py::test_win32_pipe_busy_retry_fail_closed_set_state_and_correlation PASSED [ 90%]
+tests/windows/test_ipc_and_enforcement.py::test_audit_log_hash_chain_detects_tamper_and_deletion PASSED [ 90%]
+tests/windows/test_ipc_and_enforcement.py::test_tamper_guard_detects_and_repairs_corrupted_definitions_lkg PASSED [ 90%]
+tests/windows/test_kernel_lifecycle_and_parity.py::test_native_component_manager_query_status_parses_scm_and_fltmc PASSED [ 91%]
+tests/windows/test_kernel_lifecycle_and_parity.py::test_native_component_manager_install_uninstall_flow PASSED [ 91%]
+tests/windows/test_kernel_lifecycle_and_parity.py::test_native_component_manager_requires_elevation PASSED [ 91%]
+tests/windows/test_kernel_lifecycle_and_parity.py::test_native_component_manager_driver_load_failure_is_honest PASSED [ 92%]
+tests/windows/test_kernel_lifecycle_and_parity.py::test_engine_realtime_protection_lifecycle_and_health PASSED [ 92%]
+tests/windows/test_kernel_lifecycle_and_parity.py::test_engine_parity_status_endpoint_shape PASSED [ 92%]
+tests/windows/test_protocol_and_policy.py::test_protocol_schemas_and_kernel_docs_present PASSED [ 93%]
+tests/windows/test_protocol_and_policy.py::test_binary_protocol_codec_roundtrip PASSED [ 93%]
+tests/windows/test_protocol_and_policy.py::test_win32_named_pipe_transport_64bit_signatures_and_recovery PASSED [ 94%]
+tests/windows/test_protocol_and_policy.py::test_protocol_validator_rejects_malformed_and_oversized_messages PASSED [ 94%]
+tests/windows/test_protocol_and_policy.py::test_frame_roundtrip_and_truncation_rejection PASSED [ 94%]
+tests/windows/test_protocol_and_policy.py::test_service_bridge_auth_overflow_disconnect_and_restart PASSED [ 95%]
+tests/windows/test_protocol_and_policy.py::test_policy_snapshot_anti_rollback_bounds_and_modes PASSED [ 95%]
+tests/windows/test_protocol_and_policy.py::test_native_c_service_and_minifilter_contract_suite_compiles_and_passes PASSED [ 95%]
+tests/windows/test_security_center.py::test_status_on_non_windows_reports_unavailable PASSED [ 96%]
+tests/windows/test_security_center.py::test_wmi_query_parses_products_and_defender_state PASSED [ 96%]
+tests/windows/test_security_center.py::test_register_writes_provider_keys_and_reports_status PASSED [ 97%]
+tests/windows/test_security_center.py::test_register_disabled_writes_disabled_state PASSED [ 97%]
+tests/windows/test_security_center.py::test_register_requires_elevation PASSED [ 97%]
+tests/windows/test_security_center.py::test_register_requires_windows PASSED [ 98%]
+tests/windows/test_security_center.py::test_unregister_removes_provider_keys_and_wmi_instances PASSED [ 98%]
+tests/windows/test_security_center.py::test_request_default_av_reports_tamper_protection_block PASSED [ 98%]
+tests/windows/test_security_center.py::test_request_default_av_success_path PASSED [ 99%]
+tests/windows/test_security_center.py::test_wmi_query_malformed_json_degrades_to_note PASSED [ 99%]
+tests/windows/test_security_center.py::test_provider_key_detection_reads_product_name PASSED [100%]
+
+================================== FAILURES ===================================
+________________ test_verify_only_update_and_protection_health ________________
+tests\engine\test_deep_plan_v131_features.py:158: in test_verify_only_update_and_protection_health
+    assert ph.definition_version == "1.3.4"
+E   AssertionError: assert '1.3.3' == '1.3.4'
+E     
+E     - 1.3.4
+E     ?     ^
+E     + 1.3.3
+E     ?     ^
+______ test_all_shipped_yara_rules_have_verified_provenance_and_compile _______
+tests\intelligence\test_false_positive_regression.py:87: in test_all_shipped_yara_rules_have_verified_provenance_and_compile
+    report = validate_definitions_file(
+scripts\validate_definitions.py:188: in validate_definitions_file
+    raise ValidationError(
+E   sentinel.engine.errors.ValidationError: Version mismatch in data\signatures.json: expected '1.3.4', found '1.3.3'.
+_ test_sa03_definitions_validator_checks_schema_uniqueness_provenance_and_docs _
+tests\security\test_audit_remediation.py:391: in test_sa03_definitions_validator_checks_schema_uniqueness_provenance_and_docs
+    report = validate_definitions_file(
+scripts\validate_definitions.py:188: in validate_definitions_file
+    raise ValidationError(
+E   sentinel.engine.errors.ValidationError: Version mismatch in data\signatures.json: expected '1.3.4', found '1.3.3'.
+____________________ test_readme_and_workflows_consistency ____________________
+tests\test_packaging_nuitka_inno.py:261: in test_readme_and_workflows_consistency
+    assert sig_meta["version"] == "1.3.4"
+E   AssertionError: assert '1.3.3' == '1.3.4'
+E     
+E     - 1.3.4
+E     ?     ^
+E     + 1.3.3
+E     ?     ^
+________________ test_workflow_validation_runs_without_pyyaml _________________
+tests\test_packaging_nuitka_inno.py:316: in test_workflow_validation_runs_without_pyyaml
+    test_readme_and_workflows_consistency()
+tests\test_packaging_nuitka_inno.py:261: in test_readme_and_workflows_consistency
+    assert sig_meta["version"] == "1.3.4"
+E   AssertionError: assert '1.3.3' == '1.3.4'
+E     
+E     - 1.3.4
+E     ?     ^
+E     + 1.3.3
+E     ?     ^
+- generated xml file: D:\a\simple_antivirus\simple_antivirus\test-results-Windows-py3.11.xml -
+=============================== tests coverage ================================
+_______________ coverage: platform win32, python 3.11.9-final-0 _______________
+
+Name                                                      Stmts   Miss  Cover   Missing
+---------------------------------------------------------------------------------------
+sentinel\__init__.py                                          1      0   100%
+sentinel\app.py                                              39     39     0%   3-53
+sentinel\cli\__init__.py                                      2      0   100%
+sentinel\cli\__main__.py                                      5      5     0%   3-10
+sentinel\cli\main.py                                        438    163    63%   40, 57, 83-84, 101-108, 121, 137-138, 144-154, 176-191, 199-216, 231, 237-242, 270-273, 278-283, 291, 307, 309-320, 332-334, 364-367, 370-372, 386-390, 398, 414, 420, 423, 428, 434, 441-488, 492-537, 692, 694-698
+sentinel\core\__init__.py                                    14      0   100%
+sentinel\core\constants.py                                   27      0   100%
+sentinel\core\database.py                                   143     36    75%   76, 123-140, 166-170, 247-255, 271-274, 306-311, 325-327, 355-371, 375-380, 384-386, 390, 395, 397
+sentinel\core\logger.py                                      45     15    67%   21-22, 33-34, 42, 45-50, 53, 56, 59, 65-66
+sentinel\core\models.py                                      56      0   100%
+sentinel\core\modules.py                                     45     20    56%   17, 20-21, 27-32, 41, 44-47, 51-59, 62-65
+sentinel\core\performance.py                                349    246    30%   58-59, 96, 98, 100, 104-107, 111-139, 143-181, 185-210, 214-256, 260-293, 297-319, 323-345, 349-364, 402-434, 445, 450, 456-537, 545
+sentinel\core\quarantine.py                                 169     73    57%   37-38, 51, 70-77, 85, 88, 96-101, 114, 116-117, 119, 130-150, 162, 165, 169-180, 186-188, 190, 192, 194, 198, 203-204, 208, 211, 215-221, 229-235
+sentinel\core\realtime.py                                   882    213    76%   93-94, 97-99, 222-226, 244, 311-312, 401-429, 442, 473, 481-483, 486, 494, 507, 515, 541-553, 575, 581-586, 589-603, 646-648, 653, 655-657, 664-666, 673-680, 687, 709-710, 723, 745-757, 762-766, 792-796, 805-807, 814-816, 824-828, 840-842, 846, 860-864, 903, 906-907, 918, 932-933, 942-943, 958-959, 975, 981, 990, 1004-1015, 1018, 1036, 1049, 1057-1066, 1075, 1077, 1083-1093, 1103, 1105-1106, 1113, 1127, 1163-1164, 1166, 1170-1171, 1190, 1196-1197, 1215-1218, 1230, 1234-1237, 1247-1248, 1258-1259, 1261, 1265, 1272, 1305, 1312, 1319-1322, 1327, 1335-1341, 1344, 1349-1354
+sentinel\core\scanner.py                                    140     62    56%   37-61, 101-169, 172-190, 196, 199, 215, 219, 254, 261-262, 264-267
+sentinel\core\scheduler.py                                  170     42    75%   65, 77, 81-88, 91-106, 113, 179-182, 194-195, 243, 251, 263-271, 275-277, 281-282
+sentinel\core\settings.py                                   194     31    84%   30, 59, 78-79, 87-88, 105-106, 114-115, 125-126, 154-155, 163-164, 172-173, 181-182, 189-192, 195-198, 210, 248-249
+sentinel\core\signature_db.py                               375     52    86%   17-19, 170-171, 216, 226-227, 233-269, 274-275, 395, 414-417, 511, 640-641, 645-650
+sentinel\core\signatures.py                                 179     41    77%   35-36, 42, 58-60, 100, 104-105, 122, 128-129, 142, 150-151, 160-164, 171-172, 186, 197-200, 207, 213-216, 220-223, 227-230, 238
+sentinel\engine\__init__.py                                   5      0   100%
+sentinel\engine\api.py                                      233     33    86%   158-159, 249-253, 290-302, 315-323, 341, 389, 392-393, 398-399, 401-402, 404-405, 418-419, 425, 466-473, 594-595
+sentinel\engine\behavioral\__init__.py                        7      0   100%
+sentinel\engine\behavioral\engine.py                        102     14    86%   73-74, 84, 118-120, 126, 150-152, 155-158
+sentinel\engine\behavioral\models.py                         87      0   100%
+sentinel\engine\behavioral\network_correlator.py            101      9    91%   51-52, 115, 142, 162, 186, 192-193, 202
+sentinel\engine\behavioral\persistence_monitor.py           109     17    84%   69, 93, 133, 142-147, 154, 180, 183-184, 200, 203-204, 237
+sentinel\engine\behavioral\process_monitor.py                99      7    93%   123-124, 228, 246, 265-266, 277
+sentinel\engine\behavioral\ransomware_detector.py            63      3    95%   75-76, 141
+sentinel\engine\config.py                                    37      0   100%
+sentinel\engine\detection\__init__.py                        12      0   100%
+sentinel\engine\detection\base.py                            67      7    90%   50, 52, 54, 56, 66, 71-72
+sentinel\engine\detection\clamav_engine.py                  149     32    79%   45, 51-53, 72, 81, 91, 118-119, 128-132, 155, 189-192, 197, 215-220, 239, 242-245, 263
+sentinel\engine\detection\document_analyzer.py              132     16    88%   52, 54-55, 101, 107, 117, 147, 181-182, 205, 220, 241, 245, 279, 297-306
+sentinel\engine\detection\elf_analyzer.py                   121     38    69%   50, 55, 57, 64, 88, 105, 121, 136, 144, 153-201, 230, 237-248, 277, 317
+sentinel\engine\detection\hash_engine.py                     23      0   100%
+sentinel\engine\detection\heuristic_engine.py                30      1    97%   70
+sentinel\engine\detection\script_analyzer.py                 96     14    85%   73, 86, 89, 93-94, 96, 101, 124, 129, 149, 151, 153, 155, 215
+sentinel\engine\detection\signature_engine.py                33      1    97%   36
+sentinel\engine\detection\similarity.py                     165     19    88%   42, 81, 95, 99-100, 106, 108, 128-129, 133-137, 160-162, 187-188
+sentinel\engine\detection\static_analyzer.py                295     36    88%   86, 101, 104, 114, 116, 123, 135, 165, 170, 175-178, 181, 203, 247, 266, 272, 290, 306, 357-363, 387-393, 537, 606
+sentinel\engine\detection\yara_engine.py                    260     38    85%   85, 87, 106-111, 129-134, 221-223, 234, 271-272, 295, 331, 337, 391-392, 400-412
+sentinel\engine\errors.py                                    14      0   100%
+sentinel\engine\integrations\__init__.py                      4      0   100%
+sentinel\engine\integrations\windows_events.py              396     60    85%   123, 135-136, 150-159, 176-178, 216, 228, 273, 296-297, 321-322, 358, 371, 377-380, 385, 412, 414, 416, 418, 421-424, 445-448, 538-543, 563-567, 583-586, 656, 685, 691
+sentinel\engine\integrations\windows_security_center.py     283     33    88%   67, 87, 150-151, 168-169, 186, 194, 196, 200, 211-212, 227-228, 248, 263, 276, 279-280, 286-289, 317-318, 338, 354, 426, 437, 453, 466, 521-522
+sentinel\engine\integrations\windows_service.py            1174    249    79%   277-279, 289, 294, 300, 307, 325, 331, 338, 356, 362, 369, 415, 426, 430-431, 437, 444, 482, 487, 492, 498, 517-518, 534, 539, 552, 561, 567, 597, 605, 610, 620-621, 672, 860, 910, 925, 940-958, 963, 969, 973, 979, 985, 991, 998-999, 1008-1009, 1022, 1028-1031, 1053-1054, 1086, 1089, 1092, 1118-1123, 1125, 1134, 1137-1148, 1163, 1168, 1254-1255, 1291, 1297, 1300, 1329, 1348, 1352, 1374-1378, 1402-1405, 1408-1421, 1424-1430, 1433-1454, 1463-1467, 1480, 1531-1532, 1551-1552, 1563-1575, 1595-1597, 1600-1616, 1621, 1631-1641, 1652, 1656-1659, 1674-1676, 1717, 1761, 1794, 1822-1823, 1835, 1907-1908, 1921, 1923, 1925-1927, 1975, 2024, 2033-2043, 2047, 2069-2070, 2076, 2102-2105, 2113-2115, 2118, 2140, 2153, 2168, 2177-2180, 2187-2190, 2213-2216, 2248-2249
+sentinel\engine\intelligence\__init__.py                      7      0   100%
+sentinel\engine\intelligence\auto_updater.py                114     31    73%   83-92, 95-100, 103-112, 116, 135-149, 155, 157-160
+sentinel\engine\intelligence\clamav_importer.py             254     57    78%   80, 83, 95, 98, 100, 103, 110, 113-114, 128, 131-132, 141-143, 149, 157, 165, 178, 181-182, 186-188, 193-194, 216, 219-220, 227-230, 238-239, 246, 250, 253-254, 258-259, 282, 287, 292, 302, 313, 319, 322, 329-332, 381-382, 389-392
+sentinel\engine\intelligence\definitions.py                 579     84    85%   35, 38-40, 143-161, 164-166, 171-174, 189, 221-222, 224-227, 247, 255, 387, 402, 521, 526, 553, 567, 590, 609, 611, 613, 781-801, 806, 875-878, 982-986, 990, 993-994, 1017, 1040-1041, 1058-1059, 1074-1075, 1091-1096, 1155, 1160, 1163-1164, 1253-1254, 1263, 1269-1270, 1272, 1280-1287
+sentinel\engine\intelligence\family_classifier.py            24      5    79%   28, 60-69
+sentinel\engine\intelligence\manifest.py                    123     19    85%   56, 58, 69, 71, 84, 88-89, 99, 106, 137-138, 143, 152, 155, 158, 173, 175, 177, 183
+sentinel\engine\intelligence\transport.py                   246     77    69%   46, 48, 50, 72-80, 131, 135, 178, 180, 188, 191-192, 198, 204, 208, 226, 233, 253-254, 256, 267, 276-294, 303-334, 348, 350, 387-391, 402, 410, 422-423, 428-429, 431-436
+sentinel\engine\intelligence\updater.py                     221     45    80%   41, 53-54, 56, 116-118, 144-145, 149-150, 174-175, 208-236, 261-268, 338-341, 371, 373, 393-394, 399, 445
+sentinel\engine\intelligence\validator.py                   113     15    87%   46, 63, 80, 82, 87, 92, 95, 109, 112, 128-129, 136, 158, 160, 162
+sentinel\engine\models.py                                   307      7    98%   177, 266-267, 311, 456, 485, 487
+sentinel\engine\orchestrator.py                             793    123    84%   78-80, 154, 164, 215, 229-230, 255-257, 289-290, 292-293, 325-331, 337-350, 365-368, 375, 383-384, 433, 442-451, 457-458, 463-471, 565, 618-619, 623-627, 672-673, 684, 692-700, 719-720, 726, 728, 730, 772-773, 798, 836-837, 925, 927, 949, 951-953, 963, 987-988, 1019, 1036-1041, 1084-1085, 1106, 1239, 1247, 1253, 1276-1279, 1319, 1349, 1449-1452, 1585-1586
+sentinel\engine\response\__init__.py                          5      0   100%
+sentinel\engine\response\audit.py                            76      6    92%   75, 174, 189, 194-198
+sentinel\engine\response\quarantine.py                      582    108    81%   171, 176, 194, 225, 231, 239, 250, 272, 295, 301, 313, 319, 328, 330, 336, 338, 361-362, 365, 367, 369, 372-379, 395, 423, 435, 439, 466, 488-489, 491, 495, 505-509, 523-525, 540-545, 566, 574, 598, 605-610, 658, 690, 694, 699-700, 743, 756, 764, 795, 800-801, 806, 808, 820, 832, 838-839, 845-846, 848, 925, 953-954, 966-967, 975, 980-981, 983, 1005, 1009, 1038-1046, 1053, 1059, 1066, 1070, 1078, 1083, 1116, 1118, 1123, 1129, 1147
+sentinel\engine\response\recovery.py                         94     14    85%   30, 36-37, 75-76, 82-83, 101-102, 116, 138-139, 146-147
+sentinel\engine\response\tamper.py                          314     45    86%   40, 48, 82-83, 85, 93, 95, 118, 145, 148, 150-153, 157-158, 173, 235, 248-249, 251-252, 282, 356, 374, 378, 401-402, 417-425, 438-452, 466, 472, 480, 520, 527
+sentinel\engine\scanning\__init__.py                          6      0   100%
+sentinel\engine\scanning\archive\__init__.py                 18      0   100%
+sentinel\engine\scanning\archive\apk_plugin.py               36      3    92%   31, 54, 56
+sentinel\engine\scanning\archive\base.py                    120     10    92%   25, 28, 37-38, 56, 63, 69, 72, 75, 98
+sentinel\engine\scanning\archive\cab_plugin.py              172     66    62%   47-48, 53-56, 61-63, 72-78, 80-81, 83-84, 87-89, 95-97, 102-104, 111-112, 115-117, 127, 131-133, 154-156, 164-166, 169-171, 176-181, 186-191, 194, 197-199, 205-206, 212-213, 217-218, 226-229, 245
+sentinel\engine\scanning\archive\chm_msi_plugin.py           83     33    60%   44, 46, 55-56, 71-84, 92-93, 106-122, 125, 135-147
+sentinel\engine\scanning\archive\installer_plugin.py        100     20    80%   35, 38, 43, 74, 81-82, 91-92, 110, 113-114, 129-149
+sentinel\engine\scanning\archive\legacy_arc_plugin.py       177     55    69%   51, 53, 55, 64-65, 93-97, 116, 121-123, 127-128, 141-143, 153-155, 158-171, 174-176, 181-182, 188-191, 219, 225-226, 230-232, 245-247, 250-252, 257-258, 264-267
+sentinel\engine\scanning\archive\limits.py                   72      9    88%   70, 75, 80, 87, 96, 101, 107, 110, 117
+sentinel\engine\scanning\archive\office_plugin.py           181     59    67%   50, 66-69, 80, 89-90, 95-98, 103-105, 109-111, 124-126, 137, 141, 146, 161, 165-166, 171, 182, 186-187, 191-200, 206-207, 212-221, 232-238
+sentinel\engine\scanning\archive\onenote_plugin.py           83     30    64%   40-41, 46-51, 53-55, 59-61, 68-70, 73-75, 83-85, 90-92, 96-97, 100-101, 113-116
+sentinel\engine\scanning\archive\pkg_plugin.py              143     83    42%   48-49, 56-65, 79-81, 86-87, 90-91, 96-98, 105-108, 112-114, 117-119, 123-124, 145-205
+sentinel\engine\scanning\archive\pyinstaller_plugin.py      130     42    68%   32, 40-41, 45, 61, 67, 70-71, 79-80, 87, 90-92, 103-105, 108-110, 113-114, 120-122, 128-133, 137-138, 142-144, 150, 158-165, 168-169, 177-180
+sentinel\engine\scanning\archive\rar_plugin.py              244    100    59%   45-46, 57-68, 77-80, 83-86, 91, 94-97, 103-105, 112-116, 120-122, 130-137, 141, 147-152, 156-158, 162-164, 172-174, 178-179, 186-192, 216-218, 221-223, 228, 233-235, 238-240, 252-256, 266, 268, 279-281, 285-286, 291, 294-296, 301-302
+sentinel\engine\scanning\archive\registry.py                 60      6    90%   30-31, 50, 53, 67-68
+sentinel\engine\scanning\archive\result.py                   57      2    96%   65, 69
+sentinel\engine\scanning\archive\sevenzip_plugin.py         370    173    53%   39, 45-49, 52, 65-67, 87, 94-103, 107, 110, 113, 117, 126-127, 132, 136, 140, 147-190, 214-215, 220-223, 228-231, 235-238, 242-244, 246-249, 254-257, 261, 264-287, 290-293, 309-314, 327-329, 340-342, 346, 355, 361, 364, 377-380, 383-386, 392-396, 404-406, 409-412, 434-435, 447-448, 462-481
+sentinel\engine\scanning\archive\tar_plugin.py              194     64    67%   52, 61-62, 67-71, 84-86, 89-92, 108-109, 121-124, 127-130, 138-139, 157-161, 177, 194-197, 200-203, 206-207, 210, 232-235, 239-241, 251-254, 266-267, 269-271, 277-280
+sentinel\engine\scanning\archive\zip_plugin.py              171     48    72%   50-51, 65, 96-97, 116-119, 123-126, 130-131, 134, 137-138, 151-157, 224-227, 235-238, 240-246, 251-258, 278-285
+sentinel\engine\scanning\archive_scanner.py                  37      1    97%   39
+sentinel\engine\scanning\cache.py                           256     51    80%   86-87, 144-149, 158-162, 221, 227, 239-245, 276-282, 299-300, 328-329, 332, 370-373, 406-407, 412, 414-418, 436-438, 486, 574-576
+sentinel\engine\scanning\file_identity.py                    81     14    83%   59, 71, 74, 95, 98, 101, 104, 107, 110, 113, 116, 119, 141-142
+sentinel\engine\scanning\file_reader.py                     147     36    76%   56, 59, 97-98, 123-124, 135, 141, 181-182, 197-226, 241, 252-253, 258
+sentinel\engine\scanning\traversal.py                       116     34    71%   32-33, 78-84, 90-95, 98-103, 107-116, 127-132, 142, 145-150, 155, 162, 166-171, 179-182, 186, 188-193, 196-205, 213-225
+sentinel\engine\scanning\usb_monitor.py                     447    124    72%   42, 74-109, 232-305, 341-345, 475-476, 496, 514, 549-550, 561, 569, 571, 648, 656-667, 672-677, 708-714, 721-725, 777, 784-785, 820, 824-826
+sentinel\engine\scanning\workers.py                         141     65    54%   32-102, 152-153, 163, 166-167, 176-177, 252
+sentinel\engine\verdict.py                                   47      0   100%
+sentinel\service\__init__.py                                  3      0   100%
+sentinel\service\__main__.py                                 21     21     0%   3-34
+sentinel\service\job_manager.py                             152     25    84%   117, 122, 141-148, 161-165, 168-169, 202, 204-206, 256-262, 267
+sentinel\service\server.py                                  466    147    68%   78, 93, 95, 129-130, 144-145, 154, 157-158, 161-163, 190, 193, 221-222, 227-228, 258-269, 292, 300-303, 315-316, 321, 324-325, 330-331, 334-348, 357, 361-363, 378-381, 387, 394-396, 411, 414-415, 425-428, 432, 435-441, 443-446, 475-478, 481-496, 499-503, 514, 541, 565, 569, 581-582, 586-587, 597-598, 602, 616-617, 633-634, 660, 666-733
+sentinel\ui\__init__.py                                       0      0   100%
+sentinel\ui\main_window.py                                  548    110    80%   52-55, 120-129, 132-139, 142-143, 146-150, 219, 250-251, 415, 449, 511, 518, 567-570, 573-576, 580-583, 587-588, 592-596, 600-616, 620-628, 637-641, 655-659, 668-669, 675-680, 686-690, 694-703, 713-714, 718
+sentinel\ui\pages\__init__.py                                 0      0   100%
+sentinel\ui\pages\firewall_page.py                          304    107    65%   32-36, 43-92, 95-98, 101-102, 256-297, 312-322, 325-326, 329-330, 351-352, 364-365, 369-370, 398-399, 404-405, 407-408, 419
+sentinel\ui\pages\performance_page.py                       450    155    66%   33-37, 44-46, 49-50, 124-125, 128, 154-157, 326-339, 342-385, 388-393, 396-417, 420-428, 431-437, 449-450, 458-461, 496-502, 583, 586-601, 609-654, 657-659
+sentinel\ui\pages\privacy_page.py                           287     33    89%   44-49, 218-220, 306, 311, 316, 321, 324, 332, 350-352, 395-418
+sentinel\ui\pages\quarantine_page.py                        159     34    79%   130, 141-142, 186-191, 194-198, 201-218, 223-240
+sentinel\ui\pages\scans_page.py                             327    130    60%   39-42, 251-256, 263-271, 280, 283, 286-288, 291-315, 318-319, 322-324, 327-361, 364-383, 386-405, 408-446, 454-466
+sentinel\ui\pages\settings_page.py                          593    108    82%   70-138, 662, 712-727, 744-753, 756-771, 774-792, 795-798, 801-807, 812, 819-827, 846, 881, 896-900, 903, 906-914, 917-926
+sentinel\ui\pages\status_page.py                            557    166    70%   57-60, 81-82, 446-457, 460-473, 509, 515, 569-596, 657-662, 665-667, 670-710, 713-760, 763-787, 790-793, 796, 799-834
+sentinel\ui\pages\vpn_page.py                               238     44    82%   38, 198-206, 210-246, 281, 295-300, 318
+sentinel\ui\styles.py                                        10      0   100%
+sentinel\ui\widgets\__init__.py                               0      0   100%
+sentinel\ui\widgets\common.py                               214      7    97%   50-53, 86, 276-278
+sentinel\ui\widgets\placeholder_page.py                      30     30     0%   3-40
+sentinel\ui\widgets\schedule_dialog.py                      180    164     9%   33-155, 158-160, 163-166, 169-172, 175-195, 198-246, 249-255, 258-261
+sentinel\ui\widgets\status_ring.py                          203      9    96%   19-22, 131-132, 195-198
+sentinel\ui\widgets\toggle_switch.py                         59      0   100%
+sentinel\utils\__init__.py                                    2      0   100%
+sentinel\utils\headless_display.py                           99     99     0%   3-260
+sentinel\utils\paths.py                                      72      8    89%   33, 61, 115-120
+sentinel\version.py                                           1      0   100%
+---------------------------------------------------------------------------------------
+TOTAL                                                     19886   4826    76%
+Coverage XML written to file coverage-Windows-py3.11.xml
+=========================== short test summary info ===========================
+FAILED tests/engine/test_deep_plan_v131_features.py::test_verify_only_update_and_protection_health - AssertionError: assert '1.3.3' == '1.3.4'
+  
+  - 1.3.4
+  ?     ^
+  + 1.3.3
+  ?     ^
+FAILED tests/intelligence/test_false_positive_regression.py::test_all_shipped_yara_rules_have_verified_provenance_and_compile - sentinel.engine.errors.ValidationError: Version mismatch in data\signatures.json: expected '1.3.4', found '1.3.3'.
+FAILED tests/security/test_audit_remediation.py::test_sa03_definitions_validator_checks_schema_uniqueness_provenance_and_docs - sentinel.engine.errors.ValidationError: Version mismatch in data\signatures.json: expected '1.3.4', found '1.3.3'.
+FAILED tests/test_packaging_nuitka_inno.py::test_readme_and_workflows_consistency - AssertionError: assert '1.3.3' == '1.3.4'
+  
+  - 1.3.4
+  ?     ^
+  + 1.3.3
+  ?     ^
+FAILED tests/test_packaging_nuitka_inno.py::test_workflow_validation_runs_without_pyyaml - AssertionError: assert '1.3.3' == '1.3.4'
+  
+  - 1.3.4
+  ?     ^
+  + 1.3.3
+  ?     ^
+============ 5 failed, 237 passed, 28 skipped in 156.39s (0:02:36) ============
+Error: Process completed with exit code 1.

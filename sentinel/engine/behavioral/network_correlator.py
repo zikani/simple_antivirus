@@ -8,13 +8,6 @@ import threading
 import time
 from typing import Iterable, Optional
 
-try:
-    import psutil
-    PSUTIL_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    psutil = None  # type: ignore[assignment]
-    PSUTIL_AVAILABLE = False
-
 from sentinel.engine.behavioral.models import (
     BehaviorCategory,
     BehaviorSeverity,
@@ -26,6 +19,13 @@ from sentinel.engine.behavioral.process_monitor import (
     _TEMP_DIR_MARKERS,
     _norm_proc_name,
 )
+
+try:
+    import psutil
+    PSUTIL_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    psutil = None  # type: ignore[assignment]
+    PSUTIL_AVAILABLE = False
 
 DEFAULT_SUSPICIOUS_PORTS = frozenset({4444, 5555, 6666, 6667, 1337, 31337})
 

@@ -315,7 +315,7 @@ class PerformancePage(QWidget):
         self.clean_btn.setEnabled(False)
         self.clean_btn.setStyleSheet(
             f"QPushButton {{ background-color: {CORAL}; color: white; border: none; border-radius: 8px;"
-            f" padding: 12px; font-weight: 600; font-size: 14px; }}"
+            " padding: 12px; font-weight: 600; font-size: 14px; }"
             f"QPushButton:disabled {{ background-color: {TEXT_FAINT}; color: {TEXT_DIM}; }}"
         )
         layout.addWidget(self.clean_btn)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import threading
@@ -11,19 +10,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-try:
-    import yara
-    YARA_AVAILABLE = True
-except ImportError:
-    yara = None
-    YARA_AVAILABLE = False
-
 from sentinel.engine.intelligence.definitions import (
     DefinitionStore,
     load_cached_baseline_json,
 )
 from sentinel.engine.intelligence.validator import parse_version
 from sentinel.utils.paths import app_data_dir, signatures_path
+
+try:
+    import yara
+    YARA_AVAILABLE = True
+except ImportError:
+    yara = None
+    YARA_AVAILABLE = False
 
 logger = logging.getLogger("sentinel.core.signature_db")
 

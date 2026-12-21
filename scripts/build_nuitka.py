@@ -222,6 +222,10 @@ def stage_installer_payload(
     built_configs: Sequence[NuitkaBuildConfig],
     stage_dir: Path,
     repo_root: Path = REPO_ROOT,
+    *,
+    native_service_bin: Path | None = None,
+    driver_package_dir: Path | None = None,
+    wfp_package_dir: Path | None = None,
 ) -> Path:
     """Assemble clean installer staging directory from Nuitka target outputs."""
     if stage_dir.exists():
@@ -250,14 +254,14 @@ def stage_installer_payload(
             sub_dir = stage_dir / cfg.target.output_stem
             shutil.copytree(cfg.dist_dir, sub_dir, dirs_exist_ok=True)
 
-    # Guarantee external resource directories exist alongside the staged executables
+    # Guarantee complete external resource directories exist alongside staged executables
     for folder in ("config", "data", "assets"):
         src = repo_root / folder
         dst = stage_dir / folder
-        if src.is_dir() and not dst.exists():
-            shutil.copytree(src, dst)
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
 
-    for extra_file in ("README.md",):
+    for extra_file in ("README.md", "LICENSE", "NOTICE"):
         src = repo_root / extra_file
         if src.is_file():
             shutil.copy2(src, stage_dir / extra_file)
@@ -270,6 +274,7 @@ def stage_installer_payload(
     if docs_src.is_dir():
         shutil.copytree(docs_src, stage_dir / "docs", dirs_exist_ok=True)
 
+<<<<<<< HEAD
     native_kernel = repo_root / "dist" / "native_kernel"
     if native_kernel.is_dir():
         shutil.copytree(native_kernel, stage_dir / "kernel", dirs_exist_ok=True)
@@ -280,6 +285,57 @@ def stage_installer_payload(
             "Native Windows kernel components are produced by scripts/build_native_kernel.py on a WDK-enabled Windows builder.\n",
             encoding="utf-8",
         )
+=======
+    svc_candidate = native_service_bin
+    if svc_candidate is None:
+        default_svc = repo_root / "build_svc" / "Release" / "SentinelService.exe"
+        if default_svc.is_file():
+            svc_candidate = default_svc
+    if svc_candidate is not None and Path(svc_candidate).is_file():
+        shutil.copy2(svc_candidate, stage_dir / "SentinelService.exe")
+
+    mf_pkg_src = repo_root / "native" / "sentinel_minifilter" / "package"
+    if mf_pkg_src.is_dir():
+        driver_lab_dir = stage_dir / "driver_lab"
+        driver_lab_dir.mkdir(parents=True, exist_ok=True)
+        for rel_name in (
+            "sentinel_minifilter.inf.in",
+            "sign_and_stage_test_driver.ps1",
+            "lab_vm_verify.ps1",
+        ):
+            src_helper = mf_pkg_src / rel_name
+            if src_helper.is_file():
+                shutil.copy2(src_helper, driver_lab_dir / rel_name)
+
+        pkg_candidate = driver_package_dir
+        if pkg_candidate is None:
+            default_pkg = repo_root / "native" / "sentinel_minifilter" / "out" / "x64" / "Release" / "package"
+            if default_pkg.is_dir():
+                pkg_candidate = default_pkg
+        if pkg_candidate is not None and Path(pkg_candidate).is_dir():
+            shutil.copytree(pkg_candidate, driver_lab_dir / "package", dirs_exist_ok=True)
+
+    wfp_pkg_src = repo_root / "native" / "sentinel_wfp" / "package"
+    if wfp_pkg_src.is_dir():
+        wfp_lab_dir = stage_dir / "driver_lab" / "wfp"
+        wfp_lab_dir.mkdir(parents=True, exist_ok=True)
+        for rel_name in (
+            "sentinel_wfp.inf.in",
+            "sign_and_stage_wfp_driver.ps1",
+            "wfp_lab_verify.ps1",
+        ):
+            src_helper = wfp_pkg_src / rel_name
+            if src_helper.is_file():
+                shutil.copy2(src_helper, wfp_lab_dir / rel_name)
+
+        wfp_candidate = wfp_package_dir
+        if wfp_candidate is None:
+            default_wfp = repo_root / "native" / "sentinel_wfp" / "out" / "x64" / "Release" / "package"
+            if default_wfp.is_dir():
+                wfp_candidate = default_wfp
+        if wfp_candidate is not None and Path(wfp_candidate).is_dir():
+            shutil.copytree(wfp_candidate, wfp_lab_dir / "package", dirs_exist_ok=True)
+>>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 
     return stage_dir
 
@@ -313,6 +369,9 @@ def run_build(
     compiler: str = "auto",
     enable_lto: bool = False,
     skip_assets_check: bool = False,
+    native_service_bin: Path | None = None,
+    driver_package_dir: Path | None = None,
+    wfp_package_dir: Path | None = None,
     repo_root: Path = REPO_ROOT,
 ) -> list[NuitkaBuildConfig]:
     missing = validate_build_prerequisites(
@@ -356,7 +415,14 @@ def run_build(
         configs.append(cfg)
 
     if stage_dir is not None and not dry_run:
-        staged = stage_installer_payload(configs, stage_dir=stage_dir, repo_root=repo_root)
+        staged = stage_installer_payload(
+            configs,
+            stage_dir=stage_dir,
+            repo_root=repo_root,
+            native_service_bin=native_service_bin,
+            driver_package_dir=driver_package_dir,
+            wfp_package_dir=wfp_package_dir,
+        )
         print(f"[nuitka] Staged installer payload at {staged}")
 
     return configs
@@ -417,6 +483,21 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip generated icon/asset checks (useful during offline dry runs).",
     )
+    parser.add_argument(
+        "--native-service-bin",
+        default=None,
+        help="Optional prebuilt native SentinelService.exe path to bundle into staging.",
+    )
+    parser.add_argument(
+        "--driver-package-dir",
+        default=None,
+        help="Optional prebuilt WDK driver package folder to bundle under driver_lab/package.",
+    )
+    parser.add_argument(
+        "--wfp-package-dir",
+        default=None,
+        help="Optional prebuilt WDK WFP driver package folder to bundle under driver_lab/wfp/package.",
+    )
     return parser.parse_args(argv)
 
 
@@ -425,6 +506,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     platform_name = detect_platform(args.platform)
     targets = resolve_targets(args.targets)
     stage_dir = Path(args.stage_dir) if args.stage_dir else None
+    native_service_bin = Path(args.native_service_bin) if args.native_service_bin else None
+    driver_package_dir = Path(args.driver_package_dir) if args.driver_package_dir else None
+    wfp_package_dir = Path(args.wfp_package_dir) if args.wfp_package_dir else None
     run_build(
         targets=targets,
         platform_name=platform_name,
@@ -436,6 +520,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         compiler=args.compiler,
         enable_lto=args.lto,
         skip_assets_check=args.skip_assets_check,
+        native_service_bin=native_service_bin,
+        driver_package_dir=driver_package_dir,
+        wfp_package_dir=wfp_package_dir,
     )
     return 0
 

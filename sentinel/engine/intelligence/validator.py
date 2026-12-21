@@ -5,14 +5,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from sentinel.engine.errors import ValidationError
+
 try:
     import yara
     YARA_AVAILABLE = True
 except ImportError:  # pragma: no cover
     yara = None
     YARA_AVAILABLE = False
-
-from sentinel.engine.errors import ValidationError
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SEMVER_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")

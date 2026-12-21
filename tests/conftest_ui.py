@@ -42,7 +42,6 @@ def main_window(qapp):
 @pytest.fixture
 def scans_page(main_window):
     """Get scans page from main window."""
-    from sentinel.ui.pages.scans_page import ScansPage
     # Navigate to scans page
     main_window._navigate_to_page("scans")
     # Get the scans page widget

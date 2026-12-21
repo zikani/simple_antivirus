@@ -106,6 +106,7 @@ class ProtectionHealth:
     tamper_protection_enabled: bool = False
     self_defense_healthy: bool = True
     defender_parity_mode: str = "user_mode_bridge"
+    stuck_detector_workers: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -123,6 +124,7 @@ class ProtectionHealth:
             "tamper_protection_enabled": self.tamper_protection_enabled,
             "self_defense_healthy": self.self_defense_healthy,
             "defender_parity_mode": self.defender_parity_mode,
+            "stuck_detector_workers": self.stuck_detector_workers,
         }
 
 
@@ -193,12 +195,16 @@ class DetectorHealth:
     avg_latency_ms: float = 0.0
     max_latency_ms: float = 0.0
     loaded_version: Optional[str] = None
+    api_version: str = "2.0.0"
+    trust_level: str = "builtin"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "detector_id": self.detector_id,
             "name": self.name,
             "version": self.version,
+            "api_version": self.api_version,
+            "trust_level": self.trust_level,
             "state": self.state.value,
             "capabilities": list(self.capabilities),
             "last_error": self.last_error,

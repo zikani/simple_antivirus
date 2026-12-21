@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import platform
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,8 +10,6 @@ from pathlib import Path
 from typing import Optional
 
 import psutil
-
-from sentinel.utils.paths import quarantine_dir, quick_scan_roots
 
 
 @dataclass

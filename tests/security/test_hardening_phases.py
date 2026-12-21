@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import io
 import os
@@ -25,7 +26,6 @@ from sentinel.engine.models import (
     DetectionEvidence,
     FileOutcome,
     InspectionCompleteness,
-    ScanRequest,
     Verdict,
 )
 from sentinel.engine.response.quarantine import (
@@ -310,8 +310,9 @@ def test_cache_invalidates_on_ttl_and_definition_counts(tmp_path: Path):
     import sqlite3
 
     expired_iso = (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat()
-    with sqlite3.connect(cache_path) as conn:
+    with closing(sqlite3.connect(cache_path)) as conn:
         conn.execute("UPDATE scan_cache SET cached_at = ?", (expired_iso,))
+        conn.commit()
     assert (
         cache.lookup(
             path=target,

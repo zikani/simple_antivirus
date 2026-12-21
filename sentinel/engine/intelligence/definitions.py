@@ -82,14 +82,14 @@ _BASELINE_PARSED_CACHE: OrderedDict[
     tuple[str, int, int],
     tuple[
         str,
-        tuple[dict[str, Any], ...],
+        tuple[tuple[str, str, str, str, str, str, str, str, int, str, str, str, str, int, str, str], ...],
         tuple[tuple[str, str, str, str, str, str, str, int, str, str, str], ...],
         tuple[tuple[str, str, str], ...],
         frozenset[int],
     ],
 ] = OrderedDict()
 _BASELINE_CACHE_LOCK = threading.Lock()
-_MAX_BASELINE_CACHE = 2
+_MAX_BASELINE_CACHE = 1
 _MAX_SHA_LOOKUP_CACHE = 4096
 
 
@@ -115,7 +115,7 @@ def load_cached_baseline_json(json_path: Path) -> dict[str, Any]:
 
 def _load_prepared_baseline(json_path: Path) -> tuple[
     str,
-    tuple[dict[str, Any], ...],
+    tuple[tuple[str, str, str, str, str, str, str, str, int, str, str, str, str, int, str, str], ...],
     tuple[tuple[str, str, str, str, str, str, str, int, str, str, str], ...],
     tuple[tuple[str, str, str], ...],
     frozenset[int],
@@ -131,10 +131,39 @@ def _load_prepared_baseline(json_path: Path) -> tuple[
 
     data = load_cached_baseline_json(resolved)
     version = str(data.get("version", "1.0.0"))
-    validated_hashes = [
-        validate_definition_entry(entry)
-        for entry in data.get("verified_definitions", [])
-    ]
+    sha_row_templates: list[
+        tuple[str, str, str, str, str, str, str, str, int, str, str, str, str, int, str, str]
+    ] = []
+    prefix_ints: list[int] = []
+
+    def _append_validated_entry(h: dict[str, Any]) -> None:
+        is_revoked = 1 if (h["revoked"] or h["review_status"] == "revoked") else 0
+        enabled = 0 if (h["review_status"] in ("disabled", "revoked") or is_revoked) else 1
+        sha_row_templates.append(
+            (
+                h["sha256"],
+                h["category"],
+                h["family"],
+                h["source"],
+                h["identifier"],
+                h["version"],
+                h["added_at"],
+                h["review_status"],
+                enabled,
+                h["definition_id"],
+                h["confidence"],
+                h["validation_tier"],
+                h["expires_at"],
+                is_revoked,
+                h["superseded_by"],
+                h["reference"],
+            )
+        )
+        if enabled and not _is_expired_iso(h["expires_at"]):
+            prefix_ints.append(int(h["sha256"][:16], 16))
+
+    for entry in data.get("verified_definitions", []):
+        _append_validated_entry(validate_definition_entry(entry))
 
     baseline_source = "Sentinel Baseline"
     baseline_version = version
@@ -163,7 +192,7 @@ def _load_prepared_baseline(json_path: Path) -> tuple[
     for raw_hash in data.get("hash_blacklist", []) or []:
         entry = _baseline_hash_entry(raw_hash, "blacklist")
         if entry is not None:
-            validated_hashes.append(entry)
+            _append_validated_entry(entry)
 
     known_hashes = data.get("known_malware_hashes", {}) or {}
     if isinstance(known_hashes, dict):
@@ -171,7 +200,7 @@ def _load_prepared_baseline(json_path: Path) -> tuple[
             for raw_hash in hashes or []:
                 entry = _baseline_hash_entry(raw_hash, str(category))
                 if entry is not None:
-                    validated_hashes.append(entry)
+                    _append_validated_entry(entry)
 
     parsed_yara: list[tuple[str, str, str, str, str, str, str, int, str, str, str]] = []
     batch_sources: dict[str, str] = {}
@@ -258,16 +287,11 @@ def _load_prepared_baseline(json_path: Path) -> tuple[
                     (f"file_type_priorities:{tier}", str(ext).lower(), str(tier))
                 )
 
-    prefix_set = frozenset(
-        int(h["sha256"][:16], 16)
-        for h in validated_hashes
-        if not (h["revoked"] or h["review_status"] in ("disabled", "revoked"))
-        and not _is_expired_iso(h["expires_at"])
-    )
+    prefix_set = frozenset(prefix_ints)
 
     prepared = (
         version,
-        tuple(validated_hashes),
+        tuple(sha_row_templates),
         tuple(parsed_yara),
         tuple(ind_rows),
         prefix_set,
@@ -871,7 +895,7 @@ class DefinitionStore:
     def import_json_baseline(self, json_path: Path) -> None:
         """Atomically import a validated JSON definition set without partial state."""
         try:
-            version, validated_hashes, parsed_yara, ind_rows, prefix_set = _load_prepared_baseline(json_path)
+            version, sha_row_templates, parsed_yara, ind_rows, prefix_set = _load_prepared_baseline(json_path)
         except Exception as exc:
             if isinstance(exc, ValidationError):
                 raise
@@ -895,30 +919,10 @@ class DefinitionStore:
                     """,
                     (version, now),
                 )
-                sha_rows = []
-                for h in validated_hashes:
-                    is_revoked = 1 if (h["revoked"] or h["review_status"] == "revoked") else 0
-                    enabled = 0 if (h["review_status"] in ("disabled", "revoked") or is_revoked) else 1
-                    sha_rows.append(
-                        (
-                            h["sha256"],
-                            h["category"],
-                            h["family"],
-                            h["source"],
-                            h["identifier"],
-                            h["version"],
-                            h["added_at"] or now,
-                            h["review_status"],
-                            enabled,
-                            h["definition_id"],
-                            h["confidence"],
-                            h["validation_tier"],
-                            h["expires_at"],
-                            is_revoked,
-                            h["superseded_by"],
-                            h["reference"],
-                        )
-                    )
+                sha_rows = [
+                    row if row[6] else (*row[:6], now, *row[7:])
+                    for row in sha_row_templates
+                ]
                 if sha_rows:
                     conn.executemany(
                         """

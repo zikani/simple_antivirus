@@ -39,6 +39,13 @@ class ScanReport:
     started_at: datetime
     finished_at: datetime
     threats: list[ThreatItem] = field(default_factory=list)
+    inspection_complete: bool = True
+    completeness: str = "complete"
+    cancelled: bool = False
+    incomplete_files: int = 0
+    skipped_files: int = 0
+    inaccessible_files: int = 0
+    error_files: int = 0
 
 
 @dataclass

@@ -11,11 +11,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from sentinel.engine.config import EngineConfig
 from sentinel.engine.detection.base import Detector
+from sentinel.engine.detection.authenticode import AuthenticodeResult, verify_authenticode_file
 from sentinel.engine.detection.clamav_engine import ClamAVDetector
 from sentinel.engine.detection.document_analyzer import DocumentStaticAnalyzer
 from sentinel.engine.detection.elf_analyzer import ELFStaticAnalyzer
 from sentinel.engine.detection.hash_engine import HashDetector
 from sentinel.engine.detection.heuristic_engine import HeuristicDetector
+from sentinel.engine.detection.onnx_classifier import ONNXPEClassifierDetector
 from sentinel.engine.detection.script_analyzer import ScriptStaticAnalyzer
 from sentinel.engine.detection.signature_engine import SignatureIndicatorDetector
 from sentinel.engine.detection.similarity import SimilarityDetector
@@ -24,6 +26,15 @@ from sentinel.engine.detection.yara_engine import YaraDetector
 from sentinel.engine.intelligence.auto_updater import AutomatedDefinitionUpdater
 from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.updater import DefinitionUpdater, UpdateResult
+from sentinel.engine.integrations.capability_registry import CapabilityRegistry
+from sentinel.engine.integrations.incident_timeline import (
+    IncidentTimeline,
+    UnifiedResponseCoordinator,
+)
+from sentinel.engine.integrations.registry_policy import (
+    RegistryEventSimulator,
+    RegistryPolicyEngine,
+)
 from sentinel.engine.models import (
     CancellationToken,
     DetectorHealth,
@@ -38,6 +49,12 @@ from sentinel.engine.models import (
     ScanResult,
 )
 from sentinel.engine.orchestrator import ScanOrchestrator
+from sentinel.engine.response.disinfection import (
+    CurePreview,
+    CureResult,
+    DisinfectionEngine,
+)
+from sentinel.engine.response.quarantine import RecoverableQuarantineService
 from sentinel.engine.response.tamper import (
     IntegrityReport,
     ServiceWatchdogMonitor,
@@ -46,6 +63,14 @@ from sentinel.engine.response.tamper import (
 )
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
 from sentinel.engine.scanning.cache import ScanCache, get_shared_scan_cache
+from sentinel.engine.scanning.memory_scanner import (
+    DEFAULT_MAX_BYTES_PER_REGION,
+    DEFAULT_MAX_REGIONS,
+    DEFAULT_TOTAL_MAX_BYTES,
+    ProcessMemoryScanResult,
+    ProcessRegionReader,
+    scan_process_memory as _scan_process_memory,
+)
 from sentinel.utils.paths import app_data_dir, quarantine_dir, signatures_path
 
 
@@ -84,6 +109,7 @@ class SentinelEngine:
                 DocumentStaticAnalyzer(),
                 ScriptStaticAnalyzer(),
                 ClamAVDetector(),
+                ONNXPEClassifierDetector(),
             ]
 
         if system_exclusions is None:
@@ -115,6 +141,9 @@ class SentinelEngine:
         self._parity_lock = threading.Lock()
         self._parity_manager: Optional[Any] = None
         self._realtime_active = False
+        self.registry_policy_engine = RegistryPolicyEngine(enforce_mode=False)
+        self.incident_timeline = IncidentTimeline(max_entries=1024)
+        self.response_coordinator = UnifiedResponseCoordinator(timeline=self.incident_timeline)
 
     @classmethod
     def default(
@@ -144,7 +173,11 @@ class SentinelEngine:
         """Return health status and execution metrics for all registered detectors."""
         return self.orchestrator.get_detector_health()
 
-    def shutdown(self) -> None:
+    def get_executor_telemetry(self) -> dict[str, Any]:
+        """Return bounded detector executor queue, hung-detector, and stuck-worker telemetry."""
+        return self.orchestrator.get_executor_telemetry()
+
+    def shutdown(self, *, join_timeout: float = 0.5) -> dict[str, Any]:
         """Clean up registered detectors, kernel-bridge workers, and internal worker pools."""
         self.stop_realtime_protection()
         mgr = self._parity_manager
@@ -153,7 +186,7 @@ class SentinelEngine:
                 mgr.correlator.close()
             except Exception:
                 pass
-        self.orchestrator.shutdown()
+        return self.orchestrator.shutdown(join_timeout=join_timeout)
 
     # ------------------------------------------------------------------
     # Windows kernel/service real-time protection bridge (K1-K5 parity)
@@ -223,6 +256,181 @@ class SentinelEngine:
     def get_defender_parity_status(self) -> dict[str, object]:
         """Return live K1-K5 Defender-parity telemetry (ELAM, service, AMSI, WFP, Ob/Cm)."""
         return self._get_parity_manager().parity_status()
+
+    def get_wfp_status(self) -> dict[str, Any]:
+        """Return live WFP callout bridge status, rules, and counters."""
+        return self._get_parity_manager().wfp.status()
+
+    def upsert_wfp_rule(
+        self,
+        *,
+        match_type: str,
+        value: str | int,
+        enabled: bool = True,
+        rule_id: Optional[int] = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        """Add or update a WFP indicator rule (port, IPv4, or IPv6) in the bridge."""
+        rule = self._get_parity_manager().wfp.upsert_rule(
+            match_type=match_type,
+            value=value,
+            enabled=enabled,
+            rule_id=rule_id,
+            label=label,
+        )
+        return rule
+
+    def remove_wfp_rule(self, rule_id: int) -> bool:
+        """Remove a WFP indicator rule by numeric ID."""
+        return self._get_parity_manager().wfp.remove_rule(rule_id)
+
+    def emergency_revert_wfp_audit(self) -> dict[str, Any]:
+        """Force the WFP bridge back into audit_only mode immediately."""
+        status = self._get_parity_manager().wfp.emergency_revert_audit()
+        self.incident_timeline.append(
+            event_id=f"wfp-audit-{status['emergency_reverts']}",
+            event_type="wfp_emergency_audit",
+            severity="warning",
+            verdict="clean",
+            stage="observe",
+            target="SentinelWfp",
+            process_image="sentinel_engine",
+            reason_code="wfp_emergency_revert_audit",
+            explanation="WFP network bridge reverted to audit_only mode.",
+            policy_version=int(status["policy_version"]),
+            metadata={"emergency_reverts": status["emergency_reverts"]},
+        )
+        return status
+
+    def get_capabilities(
+        self, *, include_windows_diagnostics: bool = False
+    ) -> dict[str, Any]:
+        """Return the machine-readable Sentinel capability matrix with truthful state axes."""
+        return CapabilityRegistry.collect(
+            engine=self,
+            include_windows_diagnostics=include_windows_diagnostics,
+        ).to_dict()
+
+    def get_incident_timeline(
+        self,
+        *,
+        limit: int = 100,
+        severity: Optional[str] = None,
+        stage: Optional[str] = None,
+        event_type: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Query the bounded structured incident timeline."""
+        return {
+            "summary": self.incident_timeline.summary(),
+            "events": [
+                e.to_dict()
+                for e in self.incident_timeline.query(
+                    limit=limit,
+                    severity=severity,
+                    stage=stage,
+                    event_type=event_type,
+                )
+            ],
+        }
+
+    def evaluate_registry_event(
+        self,
+        *,
+        key_path: str,
+        operation: str = "set_value",
+        value_name: str = "",
+        value_data: str = "",
+        process_name: str = "",
+        hive: str = "",
+        prior_value_data: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Evaluate a registry operation through the audit-first policy engine and record timeline."""
+        reg_decision = self.registry_policy_engine.evaluate(
+            key_path=key_path,
+            operation=operation,
+            value_name=value_name,
+            value_data=value_data,
+            process_name=process_name,
+            hive=hive,
+            prior_value_data=prior_value_data,
+        )
+        staged = self.response_coordinator.handle_registry_decision(
+            reg_decision,
+            process_image=process_name or "unknown",
+        )
+        return {
+            "decision": reg_decision.to_dict(),
+            "response": staged.to_dict(),
+        }
+
+    def simulate_registry_audit(self) -> dict[str, Any]:
+        """Run benign and malicious registry test workloads in audit mode."""
+        return RegistryEventSimulator(self.registry_policy_engine).simulate_batch()
+
+    def get_registry_rollback_snapshots(self) -> list[dict[str, Any]]:
+        """List captured reversible registry rollback snapshots."""
+        return [s.to_dict() for s in self.registry_policy_engine.list_rollback_snapshots()]
+
+    def get_registry_operation_contracts(self) -> list[dict[str, Any]]:
+        """Return the machine-readable CmRegisterCallbackEx operation contract table."""
+        from sentinel.engine.integrations.registry_policy import get_registry_operation_contracts
+
+        return get_registry_operation_contracts()
+
+    def get_filesystem_operation_contracts(self) -> list[dict[str, Any]]:
+        """Return the machine-readable minifilter / file-system operation contract matrix."""
+        from sentinel.engine.integrations.filesystem_policy import get_filesystem_operation_contracts
+
+        return get_filesystem_operation_contracts()
+
+    def rollback_registry_snapshot(self, snapshot_id: str) -> dict[str, Any]:
+        """Mark a captured registry rollback snapshot as restored and record an audit entry."""
+        snap = self.registry_policy_engine.mark_snapshot_restored(snapshot_id)
+        if snap is None:
+            return {"restored": False, "snapshot_id": snapshot_id, "reason": "Snapshot not found"}
+        self.incident_timeline.append(
+            event_id=f"regrab-{snap.snapshot_id}",
+            event_type="registry_rollback",
+            severity="info",
+            verdict="clean",
+            stage="observe",
+            target=snap.key_path,
+            process_image="sentinel_engine",
+            reason_code="registry_snapshot_restored",
+            explanation=(
+                f"Restored registry snapshot {snap.snapshot_id} "
+                f"(value={snap.value_name or '(default)'}, prior={snap.prior_value_data!r})"
+            ),
+            policy_version=self.registry_policy_engine.policy_version,
+            remediation_id=snap.snapshot_id,
+            metadata=snap.to_dict(),
+        )
+        return {"restored": True, "snapshot": snap.to_dict()}
+
+    def get_process_graph_snapshot(self, *, include_exited: bool = True) -> dict[str, Any]:
+        """Return live/exited process generations and evaluated multi-stage behavioral chains."""
+        mgr = self._parity_manager
+        if mgr is None:
+            return {
+                "initialized": False,
+                "active_count": 0,
+                "exited_count": 0,
+                "active": [],
+                "exited": [],
+                "behavioral_chains": [],
+            }
+        graph = mgr.correlator.process_graph
+        active = [node.to_dict() for node in graph.active_snapshot()]
+        exited = [node.to_dict() for node in graph.exited_snapshot()] if include_exited else []
+        chains = graph.evaluate_all_chains()
+        return {
+            "initialized": True,
+            "active_count": len(active),
+            "exited_count": len(exited),
+            "active": active,
+            "exited": exited,
+            "behavioral_chains": chains,
+        }
 
     def clear_cache(self) -> int:
         """Clear the underlying shared scan cache."""
@@ -422,6 +630,12 @@ class SentinelEngine:
         elif kernel_verified:
             parity_mode = "kernel_minifilter_enforced"
 
+        exec_tel = self.get_executor_telemetry()
+        stuck_workers = int(exec_tel.get("stuck_workers", 0) or 0)
+        if stuck_workers > 0 and state != ProtectionState.FAILED:
+            reasons.append(f"{stuck_workers} detector worker thread(s) stuck")
+            state = ProtectionState.DEGRADED
+
         return ProtectionHealth(
             state=state,
             engine_version=self.config.engine_version,
@@ -437,6 +651,7 @@ class SentinelEngine:
             tamper_protection_enabled=self.tamper_lock.is_enabled,
             self_defense_healthy=watchdog_ok,
             defender_parity_mode=parity_mode,
+            stuck_detector_workers=stuck_workers,
         )
 
     def get_self_defense_status(self) -> dict[str, object]:
@@ -480,6 +695,8 @@ class SentinelEngine:
         behavioral_enabled: bool = True,
         heuristic_sensitivity: str = "medium",
         detector_timeout_seconds: float = 5.0,
+        extra: Optional[dict[str, Any]] = None,
+        cancellation_token: Optional[CancellationToken] = None,
     ) -> FileScanResult:
         """Inspect an in-memory buffer (AMSI stream, IPC payload, or extracted buffer)."""
         return self.orchestrator.scan_buffer(
@@ -490,7 +707,116 @@ class SentinelEngine:
             behavioral_enabled=behavioral_enabled,
             heuristic_sensitivity=heuristic_sensitivity,
             detector_timeout_seconds=detector_timeout_seconds,
+            extra=extra,
+            cancellation_token=cancellation_token,
         )
+
+    def scan_process_memory(
+        self,
+        pid: int,
+        *,
+        max_regions: int = DEFAULT_MAX_REGIONS,
+        max_bytes_per_region: int = DEFAULT_MAX_BYTES_PER_REGION,
+        total_max_bytes: int = DEFAULT_TOTAL_MAX_BYTES,
+        include_readonly: bool = False,
+        yara_enabled: bool = True,
+        behavioral_enabled: bool = True,
+        heuristic_sensitivity: str = "medium",
+        detector_timeout_seconds: float = 5.0,
+        region_reader: Optional[ProcessRegionReader] = None,
+        cancellation_token: Optional[CancellationToken] = None,
+        create_time_100ns: Optional[int] = None,
+        process_image: str = "",
+    ) -> ProcessMemoryScanResult:
+        """Inspect bounded live process memory regions through active detectors."""
+        res = _scan_process_memory(
+            pid,
+            self.scan_buffer,
+            max_regions=max_regions,
+            max_bytes_per_region=max_bytes_per_region,
+            total_max_bytes=total_max_bytes,
+            include_readonly=include_readonly,
+            yara_enabled=yara_enabled,
+            behavioral_enabled=behavioral_enabled,
+            heuristic_sensitivity=heuristic_sensitivity,
+            detector_timeout_seconds=detector_timeout_seconds,
+            region_reader=region_reader,
+            cancellation_token=cancellation_token,
+            create_time_100ns=create_time_100ns,
+            process_image=process_image,
+        )
+        gen = (
+            (int(res.pid), int(res.create_time_100ns))
+            if res.create_time_100ns is not None
+            else None
+        )
+        from sentinel.engine.integrations.event_normalizer import EventNormalizer
+
+        norm_ev = EventNormalizer.from_memory_scan(res)
+        self.response_coordinator.handle_memory_scan(
+            res,
+            event_id=norm_ev.event_id,
+            process_generation=gen,
+            process_image=res.process_image,
+        )
+        return res
+
+    def get_unified_protection_status(
+        self,
+        *,
+        realtime_health: Optional[dict[str, Any]] = None,
+        include_windows_diagnostics: bool = False,
+    ) -> Any:
+        """Return the unified protection and OS integration health snapshot."""
+        from sentinel.engine.integrations.protection_health import aggregate_protection_health
+
+        return aggregate_protection_health(
+            engine=self,
+            realtime_health=realtime_health,
+            include_windows_diagnostics=include_windows_diagnostics,
+        )
+
+    def create_remediation_coordinator(
+        self,
+        *,
+        vault_dir: Optional[Path] = None,
+        audit_db_path: Optional[Path] = None,
+    ) -> Any:
+        """Build a formal RemediationCoordinator with quarantine, delete, and rollback."""
+        from sentinel.engine.response.audit import ResponseAuditLog
+        from sentinel.engine.response.quarantine import RecoverableQuarantineService
+        from sentinel.engine.response.remediation import RemediationCoordinator
+
+        resolved_vault = Path(vault_dir) if vault_dir else quarantine_dir()
+        q_svc = RecoverableQuarantineService(resolved_vault)
+        audit = (
+            ResponseAuditLog(Path(audit_db_path))
+            if audit_db_path is not None
+            else q_svc.audit
+        )
+        return RemediationCoordinator(
+            q_svc,
+            audit_log=audit,
+            registry_policy_engine=self.registry_policy_engine,
+        )
+
+    def bind_remediation_coordinator(
+        self,
+        *,
+        vault_dir: Optional[Path] = None,
+        audit_db_path: Optional[Path] = None,
+        auto_quarantine_malicious: bool = False,
+        enforce_mode: bool = False,
+    ) -> Any:
+        """Bind a live RemediationCoordinator onto this engine's UnifiedResponseCoordinator."""
+        coordinator = self.create_remediation_coordinator(
+            vault_dir=vault_dir,
+            audit_db_path=audit_db_path,
+        )
+        self.response_coordinator.remediation = coordinator
+        self.response_coordinator.auto_quarantine_malicious = bool(auto_quarantine_malicious)
+        self.response_coordinator.enforce_mode = bool(enforce_mode)
+        return coordinator
 
     def create_usb_monitor(
         self,
@@ -588,16 +914,134 @@ class SentinelEngine:
             poll_interval_seconds=poll_interval_seconds,
         )
 
+    def create_disinfection_engine(
+        self,
+        *,
+        vault_dir: Optional[Path] = None,
+        audit_db_path: Optional[Path] = None,
+    ) -> DisinfectionEngine:
+        """Construct a vault-backed backup-first DisinfectionEngine."""
+        from sentinel.engine.response.audit import ResponseAuditLog
+
+        resolved_vault = Path(vault_dir) if vault_dir else quarantine_dir()
+        q_svc = RecoverableQuarantineService(resolved_vault)
+        audit = (
+            ResponseAuditLog(Path(audit_db_path))
+            if audit_db_path is not None
+            else q_svc.audit
+        )
+        return DisinfectionEngine(q_svc, audit_log=audit)
+
+    def preview_cure(
+        self,
+        path: Path | str,
+        *,
+        target_member: Optional[str] = None,
+        vault_dir: Optional[Path] = None,
+    ) -> Optional[CurePreview]:
+        """Preview whether a safe clean-room PE/script/ZIP cure applies to ``path``."""
+        disinf = self.create_disinfection_engine(vault_dir=vault_dir)
+        return disinf.preview_cure(Path(path), target_member=target_member)
+
+    def cure_file(
+        self,
+        path: Path | str,
+        *,
+        reason: str = "Backup-first disinfection",
+        target_member: Optional[str] = None,
+        vault_dir: Optional[Path] = None,
+        rescan: bool = True,
+    ) -> CureResult:
+        """Snapshot ``path`` to the AEAD vault, apply clean-room cure, and re-scan gate before replacing."""
+        disinf = self.create_disinfection_engine(vault_dir=vault_dir)
+
+        def _rescan_clean(candidate: Path) -> bool:
+            res = self.scan_file(candidate, use_cache=False, scan_archives=True)
+            if not res.inspection_complete:
+                return False
+            return res.verdict.value not in ("malicious", "suspicious", "test_artifact")
+
+        return disinf.cure_file(
+            Path(path),
+            reason=reason,
+            target_member=target_member,
+            rescan_callback=_rescan_clean if rescan else None,
+        )
+
+    def rollback_cure(
+        self,
+        pre_cure_entry_id: str,
+        *,
+        overwrite: bool = True,
+        vault_dir: Optional[Path] = None,
+    ) -> Path:
+        """Restore the pre-cure AEAD vault snapshot back to its original path."""
+        disinf = self.create_disinfection_engine(vault_dir=vault_dir)
+        return disinf.rollback_cure(pre_cure_entry_id, overwrite=overwrite)
+
+    def verify_authenticode(self, path: Path | str) -> AuthenticodeResult:
+        """Inspect WIN_CERTIFICATE/PKCS#7 and run WinVerifyTrust on Windows hosts."""
+        return verify_authenticode_file(Path(path))
+
+    def get_support_diagnostics(
+        self,
+        *,
+        settings_snapshot: Optional[dict[str, Any]] = None,
+        quarantine_summary: Optional[dict[str, Any]] = None,
+        timeline_limit: int = 25,
+        include_windows_diagnostics: bool = False,
+        redact: bool = True,
+    ) -> dict[str, Any]:
+        """Collect structured support diagnostics with secrets, personal paths, and content redacted by default."""
+        from sentinel.engine.diagnostics import collect_support_diagnostics
+
+        return collect_support_diagnostics(
+            self,
+            settings_snapshot=settings_snapshot,
+            quarantine_summary=quarantine_summary,
+            timeline_limit=timeline_limit,
+            include_windows_diagnostics=include_windows_diagnostics,
+            redact=redact,
+        )
+
+    def export_support_diagnostics(
+        self,
+        output_path: Path | str,
+        *,
+        settings_snapshot: Optional[dict[str, Any]] = None,
+        quarantine_summary: Optional[dict[str, Any]] = None,
+        timeline_limit: int = 25,
+        include_windows_diagnostics: bool = False,
+        redact: bool = True,
+    ) -> dict[str, Any]:
+        """Atomically export a redacted JSON support diagnostics bundle to disk."""
+        from sentinel.engine.diagnostics import export_support_diagnostics
+
+        return export_support_diagnostics(
+            output_path,
+            self,
+            settings_snapshot=settings_snapshot,
+            quarantine_summary=quarantine_summary,
+            timeline_limit=timeline_limit,
+            include_windows_diagnostics=include_windows_diagnostics,
+            redact=redact,
+        )
+
 
 __all__ = [
+    "AuthenticodeResult",
     "AutomatedDefinitionUpdater",
     "CancellationToken",
+    "CurePreview",
+    "CureResult",
     "DetectorHealth",
     "DetectorHealthState",
+    "DisinfectionEngine",
     "EngineConfig",
     "FileScanResult",
     "InspectionCompleteness",
     "IntegrityReport",
+    "ProcessMemoryScanResult",
     "ProgressCallback",
     "ProtectionHealth",
     "ProtectionState",

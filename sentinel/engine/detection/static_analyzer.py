@@ -479,6 +479,25 @@ class PEStaticAnalyzer(BaseDetector):
                     file_hash=context.sha256,
                 )
             )
+        elif info.has_security_directory and info.win_cert_valid is True:
+            from sentinel.engine.detection.authenticode import verify_authenticode_file
+
+            auth_res = verify_authenticode_file(context.path, pe_bytes=data)
+            if auth_res.signer_subject:
+                context.extra["authenticode_signer"] = auth_res.signer_subject
+            if auth_res.platform_checked and auth_res.chain_verified is False:
+                evidence.append(
+                    DetectionEvidence(
+                        engine=self.name,
+                        engine_version=self.version,
+                        identifier="pe_authenticode_untrusted",
+                        category="pe_signature",
+                        strength=EvidenceStrength.WEAK_CONTEXT,
+                        description=f"Windows WinVerifyTrust rejected Authenticode chain ({auth_res.trust_status}).",
+                        file_hash=context.sha256,
+                        metadata=auth_res.to_dict(),
+                    )
+                )
 
         if info.overlay_bytes >= 1024 * 1024 and not info.has_security_directory:
             evidence.append(

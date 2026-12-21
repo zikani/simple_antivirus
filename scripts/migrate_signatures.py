@@ -7,8 +7,8 @@ from pathlib import Path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
-from sentinel.core.signature_db import SignatureDatabase
-from sentinel.utils.paths import signatures_path
+from sentinel.core.signature_db import SignatureDatabase  # noqa: E402
+from sentinel.utils.paths import signatures_path  # noqa: E402
 
 
 def migrate():
@@ -27,7 +27,7 @@ def migrate():
     # Import from JSON
     db.import_from_json(json_path)
     
-    print(f"Migration completed successfully!")
+    print("Migration completed successfully!")
     print(f"Database version: {db.version}")
     print(f"Hash blacklist entries: {len(db.hash_blacklist)}")
     print(f"Suspicious extensions: {len(db.suspicious_extensions)}")

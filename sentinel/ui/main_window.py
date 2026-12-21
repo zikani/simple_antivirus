@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
 
 from PyQt6.QtCore import (
-    QEasingCurve,
-    QParallelAnimationGroup,
     QPoint,
-    QPropertyAnimation,
     QSize,
+    QTimer,
     Qt,
 )
 from PyQt6.QtGui import QAction, QCursor, QIcon, QTransform
@@ -31,7 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from sentinel.core import Database
-from sentinel.core.constants import BG_ELEVATED, MINT
+from sentinel.core.constants import MINT
 from sentinel.core.logger import ActivityLogger
 from sentinel.core.models import ScanType, ThreatItem
 from sentinel.core.modules import ModuleManager
@@ -40,32 +37,15 @@ from sentinel.core.realtime import RealTimeProtection
 from sentinel.core.scanner import ScanEngine
 from sentinel.core.scheduler import ScanScheduler
 from sentinel.core.settings import SettingsStore
+from sentinel.ui.icons import get_icon, load_app_icon
 from sentinel.ui.styles import STYLESHEET
-from sentinel.utils.paths import assets_dir
-
-ASSETS_DIR = assets_dir()
-
-if ASSETS_DIR.exists():
-    sys.path.insert(0, str(ASSETS_DIR))
-    try:
-        from icons_loader import get_icon
-    except ImportError:
-        get_icon = None
-else:
-    get_icon = None
 
 SIDEBAR_EXPANDED = 248
 SIDEBAR_COLLAPSED = 76
 
 
 def _load_window_icon() -> QIcon:
-    icon = QIcon()
-    icons_dir = ASSETS_DIR / "icons"
-    for size in (16, 24, 32, 48, 64, 128, 256, 512):
-        candidate = icons_dir / f"sentinel_{size}.png"
-        if candidate.exists():
-            icon.addFile(str(candidate))
-    return icon
+    return load_app_icon()
 
 
 class _WindowControlBar(QFrame):
@@ -173,8 +153,10 @@ class MainWindow(QMainWindow):
 
         self.scan_engine: ScanEngine | None = None
         self.sidebar_collapsed = False
-        self._sidebar_anim: QParallelAnimationGroup | None = None
+        self._sidebar_anim = None
         self._force_quit = False
+        self._notification_target_page = "quarantine"
+        self._tray_retry_timer: QTimer | None = None
 
         # System tray setup
         self._setup_system_tray()
@@ -460,35 +442,21 @@ class MainWindow(QMainWindow):
         self.oss_card.show()
 
     def _toggle_sidebar(self):
+        """Toggle the sidebar without a native property animation.
+
+        Qt's width animation crashes in the supported headless CI platforms
+        while the layout is processing resize events. A deterministic width
+        change avoids a native Qt crash and keeps the navigation state in sync.
+        """
         self.sidebar_collapsed = not self.sidebar_collapsed
         target_width = SIDEBAR_COLLAPSED if self.sidebar_collapsed else SIDEBAR_EXPANDED
-        start_width = self.sidebar.width() or (
-            SIDEBAR_EXPANDED if self.sidebar_collapsed else SIDEBAR_COLLAPSED
-        )
-
-        if self._sidebar_anim is not None:
-            self._sidebar_anim.stop()
-            try:
-                self._sidebar_anim.finished.disconnect()
-            except TypeError:
-                pass
 
         self._apply_sidebar_collapsed_visuals(self.sidebar_collapsed)
-
-        group = QParallelAnimationGroup(self)
-        for prop in (b"minimumWidth", b"maximumWidth"):
-            anim = QPropertyAnimation(self.sidebar, prop)
-            anim.setDuration(220)
-            anim.setStartValue(start_width)
-            anim.setEndValue(target_width)
-            anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
-            group.addAnimation(anim)
+        self.sidebar.setFixedWidth(target_width)
+        self._sidebar_anim = None
 
         if not self.sidebar_collapsed:
-            group.finished.connect(self._restore_sidebar_expanded_labels)
-
-        self._sidebar_anim = group
-        group.start()
+            self._restore_sidebar_expanded_labels()
 
     def update_quarantine_badge(self):
         count = self.quarantine.get_count()
@@ -514,9 +482,49 @@ class MainWindow(QMainWindow):
         tray_menu = self._build_tray_menu()
         self.tray_icon.setContextMenu(tray_menu)
         self.tray_icon.activated.connect(self._on_tray_activated)
+        self.tray_icon.messageClicked.connect(self._on_tray_message_clicked)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray_icon.show()
         self.tray_icon.setToolTip("Sentinel — Protected")
+
+    def ensure_tray_visible(self) -> bool:
+        """Show the tray icon whenever the OS system tray is available."""
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            if not self.tray_icon.isVisible():
+                self.tray_icon.show()
+            if hasattr(self, "protection_action"):
+                self._sync_tray_protection_state()
+            return self.tray_icon.isVisible()
+        return False
+
+    def start_tray_visibility_watch(self, *, max_attempts: int = 20, interval_ms: int = 1500) -> None:
+        """Wait for the desktop notification area on OS login and attach the tray icon once ready."""
+        if self._tray_retry_timer is not None:
+            self._tray_retry_timer.stop()
+            self._tray_retry_timer.deleteLater()
+            self._tray_retry_timer = None
+
+        if self.ensure_tray_visible():
+            return
+
+        attempts_left = [max(1, int(max_attempts))]
+        timer = QTimer(self)
+        timer.setInterval(max(50, int(interval_ms)))
+
+        def _poll() -> None:
+            if self._force_quit:
+                timer.stop()
+                return
+            if self.ensure_tray_visible():
+                timer.stop()
+                return
+            attempts_left[0] -= 1
+            if attempts_left[0] <= 0:
+                timer.stop()
+
+        timer.timeout.connect(_poll)
+        self._tray_retry_timer = timer
+        timer.start()
 
     def _build_tray_menu(self):
         """Build system tray context menu."""
@@ -576,16 +584,56 @@ class MainWindow(QMainWindow):
             self._show_window()
 
     def _show_window(self):
-        """Show the main window."""
+        """Show, unminimize, and focus the main window."""
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
+        if self.isMinimized():
+            self.setWindowState(
+                (self.windowState() & ~Qt.WindowState.WindowMinimized)
+                | Qt.WindowState.WindowActive
+            )
         self.showNormal()
+        self.show()
         self.activateWindow()
         self.raise_()
         self.show_action.setText("Hide Sentinel")
 
     def _hide_window(self):
-        """Hide the main window."""
+        """Hide the main window into the system tray."""
         self.hide()
         self.show_action.setText("Show Sentinel")
+
+    def _on_tray_message_clicked(self):
+        """Open Sentinel directly to the target page (Quarantine by default) when a desktop alert is clicked."""
+        target_page = (
+            self._notification_target_page
+            if self._notification_target_page in self.pages
+            else "quarantine"
+        )
+        self._navigate_to(target_page)
+        self.update_quarantine_badge()
+        self._show_window()
+
+    def notify_desktop(
+        self,
+        title: str,
+        message: str,
+        *,
+        target_page: str = "quarantine",
+        icon: QSystemTrayIcon.MessageIcon = QSystemTrayIcon.MessageIcon.Warning,
+        timeout_ms: int = 5000,
+    ) -> bool:
+        """Display a desktop tray notification routed to a destination page when clicked."""
+        self._notification_target_page = (
+            target_page if target_page in self.pages else "quarantine"
+        )
+        if not self.settings.notifications or not QSystemTrayIcon.isSystemTrayAvailable():
+            return False
+        if not self.tray_icon.isVisible():
+            self.tray_icon.show()
+        if not self.tray_icon.isVisible():
+            return False
+        self.tray_icon.showMessage(title, message, icon, timeout_ms)
+        return True
 
     def _tray_quick_scan(self):
         """Start quick scan from tray."""
@@ -624,24 +672,31 @@ class MainWindow(QMainWindow):
         quarantine_page = self.pages.get("quarantine")
         if quarantine_page:
             quarantine_page._refresh_quarantine()
-        if self.settings.notifications and QSystemTrayIcon.isSystemTrayAvailable() and self.tray_icon.isVisible():
-            self.tray_icon.showMessage(
-                "Sentinel Threat Detected",
-                f"{threat.threat_type.value}: {Path(threat.path).name} ({threat.action})",
-                QSystemTrayIcon.MessageIcon.Warning,
-                5000,
-            )
+        self.notify_desktop(
+            "Sentinel Threat Detected",
+            f"{threat.threat_type.value}: {Path(threat.path).name} ({threat.action}). Click to review Quarantine.",
+            target_page="quarantine",
+            icon=QSystemTrayIcon.MessageIcon.Warning,
+            timeout_ms=5000,
+        )
 
     def _on_scheduled_scan(self, scan_id: str, scan_type: ScanType, custom_path: str):
         """Handle scan triggered by ScanScheduler."""
         scans_page = self.pages.get("scans")
         if scans_page and not scans_page.scanning:
-            scans_page._start_scan(scan_type, custom_path or None)
+            scans_page._start_scan(scan_type, custom_path or None, low_priority=True)
             if hasattr(scans_page, "_refresh_schedules"):
                 scans_page._refresh_schedules()
 
     def _shutdown_background_workers(self):
         """Stop timers and wait briefly for background page workers before teardown."""
+        if self._tray_retry_timer is not None:
+            try:
+                if self._tray_retry_timer.isActive():
+                    self._tray_retry_timer.stop()
+            except RuntimeError:
+                pass
+
         status_page = self.pages.get("status")
         if status_page is not None and hasattr(status_page, "ring"):
             status_page.ring.stop_animations()

@@ -142,7 +142,7 @@ class TarCompressedPlugin(ArchivePlugin):
                             and (extracted_bytes / compressed_size) > budget.max_compression_ratio
                         ):
                             msg = (
-                                f"Compressed stream decompression ratio exceeded "
+                                "Compressed stream decompression ratio exceeded "
                                 f"({budget.max_compression_ratio:.0f}:1) on {member_name[:128]}."
                             )
                             add_limit_evidence(
