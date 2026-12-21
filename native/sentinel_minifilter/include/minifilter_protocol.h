@@ -219,7 +219,9 @@ static __inline int sentinel_mf_validate_connect_context(
 }
 
 #define SENTINEL_MF_POLICY_CFG_MAGIC  0x5043544Eu /* 'NTCP' */
+#ifndef SENTINEL_MF_VERDICT_MAGIC
 #define SENTINEL_MF_VERDICT_MAGIC     0x5644544Eu /* 'NTDV' */
+#endif
 
 typedef struct SentinelMfPolicyConfigUpdate {
     uint32_t magic;

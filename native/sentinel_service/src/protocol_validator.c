@@ -199,7 +199,7 @@ SentinelStatusCode sentinel_validate_driver_record(
         return SENTINEL_STATUS_INVALID_VERSION;
     }
     if (record->operation < SENTINEL_DRV_OP_CREATE ||
-        record->operation > SENTINEL_DRV_OP_PROCESS_EXIT) {
+        record->operation > SENTINEL_DRV_OP_WRITE) {
         return SENTINEL_STATUS_INVALID_TYPE;
     }
     if ((record->flags & ~SENTINEL_EVENT_FLAGS_MASK) != 0u || record->reserved != 0u) {

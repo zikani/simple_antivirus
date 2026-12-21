@@ -59,7 +59,7 @@ def _msbuild_path() -> str | None:
     vswhere = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
     if vswhere.is_file():
         try:
-            out = subprocess.check_output(
+            out = subprocess.check_output(  # nosec B603
                 [str(vswhere), "-latest", "-requires", "Microsoft.Component.MSBuild", "-find", "MSBuild\\**\\Bin\\MSBuild.exe"],
                 text=True,
             ).strip().splitlines()
@@ -162,7 +162,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--altitude", default=os.environ.get("SENTINEL_MF_ALTITUDE", DEFAULT_ALTITUDE))
     p.add_argument("--version", default=_app_version())
     p.add_argument("--stage-dir", default=None, help="Optional installer staging dir; copies payload to <stage>/kernel")
-    p.add_argument("--signtool", default=os.environ.get("SIGC_TOOL", None))
+    p.add_argument("--signtool", default=os.environ.get("SIGNTOOL", None))
     p.add_argument("--cert", default=os.environ.get("SENTINEL_SIGN_CERT", None))
     p.add_argument("--password-env", default="SENTINEL_SIGN_PASSWORD")
     p.add_argument("--timestamp", default="http://timestamp.digicert.com")

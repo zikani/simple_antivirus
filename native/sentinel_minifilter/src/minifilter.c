@@ -45,7 +45,10 @@ static VOID SentinelRecordMetadataEvent(
     _In_ PFLT_CALLBACK_DATA Data,
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _In_ SentinelMfOperation Operation,
-    _In_ ULONG ExtraFlags
+    _In_ ULONG ExtraFlags,
+    _In_ uint64_t FileSizeBytes,
+    _In_ uint64_t MtimeNs,
+    _In_ uint32_t IsReparsePoint
 );
 
 DRIVER_INITIALIZE DriverEntry;
@@ -110,7 +113,7 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostWrite(
     UNREFERENCED_PARAMETER(Flags);
 
     if (NT_SUCCESS(Data->IoStatus.Status) && Data->IoStatus.Information > 0u) {
-        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_WRITE, 0u);
+        SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_WRITE, 0u, 0u, 0u, 0u);
     }
     return FLT_POSTOP_FINISHED_PROCESSING;
 }
@@ -207,7 +210,7 @@ static VOID SentinelRecordMetadataEvent(
     record->is_reparse_point = IsReparsePoint;
     record->is_ads = (nameInfo->Stream.Length > 0) ? 1u : 0u;
 
-    copyChars = nameInfo->Name.Length / sizeof(WCHAR);
+    copyChars = (ULONG)(nameInfo->Name.Length / sizeof(WCHAR));
     if (copyChars >= SENTINEL_MF_MAX_PATH_CHARS) {
         copyChars = SENTINEL_MF_MAX_PATH_CHARS - 1u;
     }
@@ -269,7 +272,7 @@ static VOID SentinelEnqueueUnicodePathEvent(
     record->parent_process_id = ParentProcessId;
 
     if (ImagePath != NULL && ImagePath->Buffer != NULL && ImagePath->Length > 0) {
-        copyChars = ImagePath->Length / sizeof(WCHAR);
+        copyChars = (ULONG)(ImagePath->Length / sizeof(WCHAR));
         if (copyChars >= SENTINEL_MF_MAX_PATH_CHARS) {
             copyChars = SENTINEL_MF_MAX_PATH_CHARS - 1u;
         }

@@ -87,7 +87,8 @@ typedef enum SentinelDriverOp {
     SENTINEL_DRV_OP_OB_HANDLE_STRIP = 7,
     SENTINEL_DRV_OP_REGISTRY_PROTECT = 8,
     SENTINEL_DRV_OP_WFP_NETWORK = 9,
-    SENTINEL_DRV_OP_PROCESS_EXIT = 10
+    SENTINEL_DRV_OP_PROCESS_EXIT = 10,
+    SENTINEL_DRV_OP_WRITE = 11
 } SentinelDriverOp;
 
 enum SentinelEventFlags {

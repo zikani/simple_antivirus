@@ -229,7 +229,8 @@ SentinelStatusCode sentinel_svc_ingest_driver_record(
     ctx->next_driver_seq += 1u;
 
     flags = record->flags;
-    if (record->operation == SENTINEL_DRV_OP_CLEANUP_MODIFIED) {
+    if (record->operation == SENTINEL_DRV_OP_CLEANUP_MODIFIED ||
+        record->operation == SENTINEL_DRV_OP_WRITE) {
         flags |= SENTINEL_FLAG_MODIFIED;
     } else if (record->operation == SENTINEL_DRV_OP_RENAME) {
         flags |= SENTINEL_FLAG_RENAME;

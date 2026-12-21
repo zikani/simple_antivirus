@@ -237,7 +237,6 @@ static void push_pending_kernel_verdicts(
     uint32_t count;
     uint32_t i;
     DWORD bytes_out = 0;
-    ULONGLONG qpcTime = 0;
     ULONGLONG now_ms;
 
     if (port == INVALID_HANDLE_VALUE || snap == NULL) {
@@ -249,7 +248,7 @@ static void push_pending_kernel_verdicts(
     if (count == 0u) {
         return;
     }
-    now_ms = KeQueryInterruptTimePrecise(&qpcTime) / 10000ULL;
+    now_ms = GetTickCount64();
     for (i = 0u; i < count; ++i) {
         SentinelMfVerdictUpdate out;
         memset(&out, 0, sizeof(out));
