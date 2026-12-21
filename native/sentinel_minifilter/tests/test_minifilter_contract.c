@@ -256,16 +256,19 @@ static void test_defender_parity_ob_strip_registry_guard_and_cache_epoch(void) {
     upd.path_hash = 0xCAFEBABEULL;
     upd.decision.protocol_version = SENTINEL_MF_PROTO_VERSION;
     upd.decision.policy_version = 1u;
+    upd.decision.volume_serial = 0x200u;
+    upd.decision.file_size_bytes = 68u;
+    upd.decision.mtime_ns = 12345u;
     upd.decision.action = SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS;
     upd.decision.expires_at_tick_ms = 50000u;
     TEST_CHECK(sentinel_mf_verdict_cache_upsert(&cache, &upd) == 1);
     TEST_CHECK(
-        sentinel_mf_evaluate_pre_create(&ring, &cache, 0xCAFEBABEULL, 0u, 0u, 0u, 0u, 0u, 1u, 100u)
+        sentinel_mf_evaluate_pre_create(&ring, &cache, 0xCAFEBABEULL, 1u, 0x200u, 68u, 12345u, 0u, 1u, 100u)
         == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS
     );
     TEST_CHECK(sentinel_mf_verdict_cache_bump_epoch(&cache) == 2u);
     TEST_CHECK(
-        sentinel_mf_evaluate_pre_create(&ring, &cache, 0xCAFEBABEULL, 0u, 0u, 0u, 0u, 0u, 1u, 100u)
+        sentinel_mf_evaluate_pre_create(&ring, &cache, 0xCAFEBABEULL, 1u, 0x200u, 68u, 12345u, 0u, 1u, 100u)
         == SENTINEL_MF_ACTION_ALLOW
     );
 }

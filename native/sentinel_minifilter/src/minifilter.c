@@ -191,13 +191,6 @@ static VOID SentinelRecordMetadataEvent(
     record->operation = (uint32_t)Operation;
     record->flags = ExtraFlags;
     record->timestamp_utc_ns = (uint64_t)now.QuadPart * 100ULL;
-<<<<<<< HEAD
-    record->process_id = (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
-    record->volume_serial = 0u;
-    record->file_size_bytes = FileSizeBytes;
-    record->mtime_ns = MtimeNs;
-    record->is_reparse_point = IsReparsePoint;
-=======
     {
         PEPROCESS requestorProcess = FltGetRequestorProcess(Data);
         if (requestorProcess != NULL) {
@@ -208,7 +201,10 @@ static VOID SentinelRecordMetadataEvent(
             record->process_id = (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
         }
     }
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
+    record->volume_serial = 0u;
+    record->file_size_bytes = FileSizeBytes;
+    record->mtime_ns = MtimeNs;
+    record->is_reparse_point = IsReparsePoint;
     record->is_ads = (nameInfo->Stream.Length > 0) ? 1u : 0u;
 
     copyChars = nameInfo->Name.Length / sizeof(WCHAR);

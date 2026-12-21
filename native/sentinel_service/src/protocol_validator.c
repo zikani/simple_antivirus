@@ -51,7 +51,7 @@ static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_emp
 
 static int is_valid_message_type(uint32_t message_type) {
     return message_type >= SENTINEL_MSG_FILE_EVENT &&
-           message_type <= SENTINEL_MSG_PROCESS_EVENT;
+           message_type <= SENTINEL_MSG_VERDICT_UPDATE;
 }
 
 static int is_valid_status_code(uint32_t status_code) {
@@ -126,6 +126,11 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
 
     if (msg->header.message_type == SENTINEL_MSG_PROCESS_EVENT &&
         msg->header.payload_length == 0u) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+
+    if (msg->header.message_type == SENTINEL_MSG_VERDICT_UPDATE &&
+        msg->header.payload_length != (uint32_t)sizeof(SentinelKernelVerdictUpdate)) {
         return SENTINEL_STATUS_INVALID_LENGTH;
     }
 
@@ -252,9 +257,7 @@ SentinelStatusCode sentinel_validate_kernel_verdict(
     if (verdict->action > SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
         return SENTINEL_STATUS_INVALID_TYPE;
     }
-    if (verdict->expires_at_tick_ms == 0u) {
-        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
-    }
+    /* expires_at_tick_ms == 0 is valid: win_service_main.c computes expiry from active_policy.cache_ttl_seconds. */
     return SENTINEL_STATUS_OK;
 }
 

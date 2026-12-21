@@ -95,11 +95,8 @@ class MessageType(str, Enum):
     ERROR = "error"
     EVENT_POLL = "event_poll"
     EVENT_EMPTY = "event_empty"
-<<<<<<< HEAD
-    VERDICT_UPDATE = "verdict_update"
-=======
     PROCESS_EVENT = "process_event"
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
+    VERDICT_UPDATE = "verdict_update"
 
 
 class StatusCode(str, Enum):
@@ -715,11 +712,8 @@ _MESSAGE_TYPE_TO_INT = {
     MessageType.ERROR: 9,
     MessageType.EVENT_POLL: 10,
     MessageType.EVENT_EMPTY: 11,
-<<<<<<< HEAD
-    MessageType.VERDICT_UPDATE: 12,
-=======
     MessageType.PROCESS_EVENT: 12,
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
+    MessageType.VERDICT_UPDATE: 13,
 }
 _INT_TO_MESSAGE_TYPE = {v: k for k, v in _MESSAGE_TYPE_TO_INT.items()}
 

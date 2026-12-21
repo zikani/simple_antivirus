@@ -408,7 +408,6 @@ static void test_defender_parity_ops_amsi_and_wfp_validators(void) {
     TEST_CHECK(sentinel_validate_wfp_event(&wfp) == SENTINEL_STATUS_MALFORMED_PAYLOAD);
 }
 
-<<<<<<< HEAD
 static void test_kernel_verdict_queue_roundtrip(void) {
     SentinelServiceContext ctx;
     SentinelKernelVerdictUpdate verdict;
@@ -440,7 +439,8 @@ static void test_kernel_verdict_queue_roundtrip(void) {
     TEST_CHECK(out[0].path_hash == 0x1122334455667788ULL);
     TEST_CHECK(out[0].action == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS);
     TEST_CHECK(sentinel_svc_take_kernel_verdicts(&ctx, out, 2u) == 0u);
-=======
+}
+
 static void test_utf16_malformed_boundaries_and_overflows(void) {
     SentinelDriverRecordWire rec;
     SentinelIpcMessage msg;
@@ -612,7 +612,6 @@ static void test_wfp_ioctl_client_builders_and_guards(void) {
     TEST_CHECK(sentinel_wfp_client_get_metrics(&client, &metrics) == SENTINEL_WFP_CLIENT_ERR_UNSUPPORTED);
 #endif
     sentinel_wfp_client_close(&client);
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 }
 
 int main(void) {

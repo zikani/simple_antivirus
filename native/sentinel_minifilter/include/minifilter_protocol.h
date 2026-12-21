@@ -60,11 +60,14 @@ typedef enum SentinelMfEventFlags {
     (SENTINEL_OB_PROCESS_TERMINATE | SENTINEL_OB_PROCESS_VM_OPERATION | \
      SENTINEL_OB_PROCESS_VM_WRITE | SENTINEL_OB_PROCESS_SUSPEND_RESUME)
 
+#ifndef SENTINEL_MF_ACTION_ENUM_DEFINED
+#define SENTINEL_MF_ACTION_ENUM_DEFINED
 typedef enum SentinelMfVerdictAction {
     SENTINEL_MF_ACTION_ALLOW = 0,
     SENTINEL_MF_ACTION_AUDIT_LOG = 1,
     SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS = 2
 } SentinelMfVerdictAction;
+#endif
 
 typedef struct SentinelMfConnectContext {
     uint32_t magic;

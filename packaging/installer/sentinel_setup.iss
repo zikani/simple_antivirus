@@ -102,14 +102,10 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "{#MyCliExeName},{#MyServi
 ; Optional CLI & Service binaries
 Source: "{#SourceDir}\{#MyCliExeName}"; DestDir: "{app}"; Components: cli; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyServiceExeName}"; DestDir: "{app}"; Components: service; Flags: ignoreversion
-<<<<<<< HEAD
 ; Native Windows kernel payload (SentinelService.exe + signed minifilter package when built)
-Source: "{#SourceDir}\kernel\*"; DestDir: "{app}\kernel"; Components: kernel; Flags: ignoreversion recursesubdirs createallsubdirs
-; Documentation
-=======
+Source: "{#SourceDir}\kernel\*"; DestDir: "{app}\kernel"; Components: kernel; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#SourceDir}\SentinelService.exe"; DestDir: "{app}"; Components: service; Flags: ignoreversion skipifsourcedoesntexist
 ; Documentation and lab driver verification helpers
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 Source: "{#SourceDir}\docs\*"; DestDir: "{app}\docs"; Components: docs; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\driver_lab\*"; DestDir: "{app}\driver_lab"; Components: docs; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
@@ -135,15 +131,12 @@ Root: HKA; Subkey: "Software\Classes\Directory\shell\ScanWithSentinel\command"; 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-<<<<<<< HEAD
-; Install and start the privileged native service, then install/load the minifilter.
+; Install and start the privileged native service, then install/load the minifilter when staged.
 Filename: "{sys}\sc.exe"; Parameters: "create SentinelService binPath= ""{app}\kernel\SentinelService.exe"" start= demand obj= LocalSystem"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
 Filename: "{sys}\sc.exe"; Parameters: "description SentinelService ""Sentinel privileged Filter Manager and IPC host"""; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
 Filename: "{sys}\sc.exe"; Parameters: "start SentinelService"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
 Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\kernel\sentinel_minifilter.inf"" /install"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
 Filename: "{sys}\fltmc.exe"; Parameters: "load sentinel_minifilter"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
-; Register Sentinel with Security Center and request active AV status (Defender steps down when eligible).
-Filename: "{app}\{#MyCliExeName}"; Parameters: "windows default"; Flags: runhidden waituntilterminated; Tasks: avregistration; Check: IsAdminInstallMode
 
 [UninstallRun]
 ; Stop kernel components before removing program files.
@@ -152,10 +145,6 @@ Filename: "{sys}\sc.exe"; Parameters: "stop SentinelService"; Flags: runhidden w
 Filename: "{sys}\sc.exe"; Parameters: "delete SentinelService"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelServiceExeExists
 Filename: "{sys}\sc.exe"; Parameters: "delete sentinel_minifilter"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
 Filename: "{sys}\pnputil.exe"; Parameters: "/delete-driver ""{app}\kernel\sentinel_minifilter.inf"" /uninstall /force"; Flags: runhidden waituntilterminated; Components: kernel; Check: KernelDriverPackageExists
-; Remove any WMI product instances before program files are deleted.
-Filename: "{app}\{#MyCliExeName}"; Parameters: "windows unregister"; Flags: runhidden waituntilterminated; Components: cli
-=======
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.log"

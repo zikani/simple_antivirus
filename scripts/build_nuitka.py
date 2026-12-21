@@ -274,7 +274,6 @@ def stage_installer_payload(
     if docs_src.is_dir():
         shutil.copytree(docs_src, stage_dir / "docs", dirs_exist_ok=True)
 
-<<<<<<< HEAD
     native_kernel = repo_root / "dist" / "native_kernel"
     if native_kernel.is_dir():
         shutil.copytree(native_kernel, stage_dir / "kernel", dirs_exist_ok=True)
@@ -285,7 +284,7 @@ def stage_installer_payload(
             "Native Windows kernel components are produced by scripts/build_native_kernel.py on a WDK-enabled Windows builder.\n",
             encoding="utf-8",
         )
-=======
+
     svc_candidate = native_service_bin
     if svc_candidate is None:
         default_svc = repo_root / "build_svc" / "Release" / "SentinelService.exe"
@@ -335,7 +334,6 @@ def stage_installer_payload(
                 wfp_candidate = default_wfp
         if wfp_candidate is not None and Path(wfp_candidate).is_dir():
             shutil.copytree(wfp_candidate, wfp_lab_dir / "package", dirs_exist_ok=True)
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 
     return stage_dir
 

@@ -1066,15 +1066,13 @@ class WindowsEventCorrelator:
         action, audit_would_block = self.policy_engine.evaluate_verdict(
             live_identity, scan_res.verdict, sha256=scan_res.sha256
         )
-<<<<<<< HEAD
-        kernel_status = self.bridge.push_kernel_verdict(
+        self.bridge.push_kernel_verdict(
             path=live_identity.path,
             action=_KERNEL_ACTION_BY_EVENT[action],
             volume_serial=0,
             file_size_bytes=live_identity.size_bytes,
             mtime_ns=live_identity.mtime_ns,
         )
-=======
         self.response_coordinator.handle_file_verdict(
             scan_res,
             event_id=normalized.event_id,
@@ -1083,7 +1081,6 @@ class WindowsEventCorrelator:
             identity_revalidated=True,
         )
         self._emit_behavior_chains(proc_gen, proc_img)
->>>>>>> a32b8baea47474d91d9a4a947bf06758d5cb1c9c
 
         with self._lock:
             self._metrics.processed_events += 1
