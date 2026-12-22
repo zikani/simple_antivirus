@@ -474,11 +474,11 @@ def test_pipeline_scan_performance_smoke_reports_latency_and_throughput(
             "pipeline_workers": 2,
             "detectors": 0,
         }
-        print("SENTINEL_PIPELINE_PERF " + json.dumps(metrics, sort_keys=True))
+        with capsys.disabled():
+            print("SENTINEL_PIPELINE_PERF " + json.dumps(metrics, sort_keys=True))
         assert len(result.files) == 32
         assert all(item.inspection_complete for item in result.files)
         assert metrics["files_per_second"] > 0
-        assert "SENTINEL_PIPELINE_PERF" in capsys.readouterr().out
     finally:
         orchestrator._timeout_executor.shutdown(join_timeout=1.0)
 
