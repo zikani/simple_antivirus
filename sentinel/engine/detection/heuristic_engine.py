@@ -56,6 +56,8 @@ class HeuristicDetector(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="small_executable_in_risk_folder",
                     category="contextual_heuristic",
                     strength=EvidenceStrength.WEAK_CONTEXT,
