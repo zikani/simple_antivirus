@@ -695,3 +695,30 @@ The additions in Sections 12–15 are one coordinated audit programme. Resolve s
 
 **Global rule:** no new kernel enforcement surface, broad detection expansion or default-on prevention work should jump ahead of the stability, completeness, false-positive, recovery and platform-validation gates above. Update this roadmap with exact commit/CI/VM evidence and supported OS/build versions whenever an item changes status.
 
+
+
+---
+
+## 17. DefinitionStore Authority, Pipeline Reliability & Regression Evidence
+
+**Implementation baseline:** commits c321675 through c4e2991. This section records code changes separately from CI/runtime evidence; do not mark validation complete until the relevant jobs pass.
+
+| Priority | Work item | Implementation status | Verification |
+|---|---|---|---|
+| P0 | DefinitionStore authoritative reads | Implemented: hash, YARA, indicator, behavioral and file-priority read paths do not fall back to stale compatibility rows when a store is attached. | Regression test seeds stale legacy rows and asserts they remain invisible. |
+| P0 | DefinitionStore authoritative mutations | Implemented: version, hash additions/revocation, indicator additions, YARA additions, priorities, behavioral signatures and JSON baseline imports route to DefinitionStore when attached. | Mutation regression test exercises supported write APIs and verifies immediate read-through. |
+| P0 | Quarantine restore and rollback | Implemented: restore audit failure rolls back the newly installed destination, restores a pre-existing destination on overwrite, returns the entry to its previous state, and retains the verified vault payload. | Tests cover normal and overwrite rollback when audit persistence fails. |
+| P1 | Detector executor shutdown and hung-worker recovery | Implemented: GC wake-up retries bounded sentinel insertion while respecting a one-second finalizer deadline; workers also observe the stop event after finishing work. | Test covers hung detector rejection, recovery after release, shutdown and post-shutdown rejection. |
+| P1 | Pipeline routing across PE, ELF, documents and scripts | Implemented regression coverage for each specialized static capability and an unrelated-format exclusion. | Routing test exercises magic bytes, file types and extensions. |
+| P1 | CLI JSON envelope compatibility | Existing versioned envelope coverage retained for both version --json and scan --json. | CI test verifies schema ID, schema version, command and scan summary. |
+| P2 | Scan performance after pipeline extraction | Added a deterministic 32-file smoke benchmark reporting files/second and per-file p50/p95 latency in pytest output. | Capture the CI metric line and retain it as the first post-extraction baseline; compare future changes on the same runner class. |
+
+### Validation gate
+
+- [ ] Focused regression suite passes on Linux and Windows.
+- [ ] Ruff, bytecode compilation, Bandit and dependency audit pass.
+- [ ] Full Python suite passes on supported Python versions.
+- [ ] Native contract and WDK jobs remain green.
+- [ ] Capture the SENTINEL_PIPELINE_PERF metric from CI; do not claim a performance improvement without a comparable pre-extraction baseline.
+
+**Safety note:** DefinitionStore remains authoritative only when explicitly attached. Legacy SQLite behavior is preserved for installations that have not migrated. Do not write to the compatibility database and then expect those writes to affect scans when DefinitionStore is active.
