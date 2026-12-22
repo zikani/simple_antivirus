@@ -52,6 +52,7 @@ class YaraDetector(BaseDetector):
     def __init__(self, definition_store: Optional[DefinitionStore] = None) -> None:
         self.definition_store = definition_store
         self._lock = threading.RLock()
+        self._reload_lock = threading.Lock()
         self._compiled_rules: Optional["yara.Rules"] = None
         self._rule_sources: dict[str, str] = {}
         self._rule_meta: dict[str, YaraRuleDefinition] = {}
@@ -59,6 +60,7 @@ class YaraDetector(BaseDetector):
         self._failed_rules: list[dict[str, str]] = []
         self._namespaces_loaded: list[str] = []
         self._loaded_version: Optional[str] = None
+        self._loaded_definition_digest: Optional[str] = None
         self._rules_digest: str = ""
         self._last_scan_ms: float = 0.0
         self._slow_scans: int = 0
@@ -102,6 +104,7 @@ class YaraDetector(BaseDetector):
                 "rules_loaded": len(self._rule_meta),
                 "rules_digest": self._rules_digest,
                 "loaded_version": self._loaded_version,
+                "loaded_definition_digest": self._loaded_definition_digest,
                 "compile_errors": list(self.compile_errors),
                 "failed_rule_count": len(self._failed_rules),
                 "failed_rules": [dict(item) for item in self._failed_rules],
@@ -120,23 +123,43 @@ class YaraDetector(BaseDetector):
                 self._rule_meta.clear()
                 self._failed_rules.clear()
                 self._namespaces_loaded.clear()
+                self._loaded_definition_digest = None
                 self._rules_digest = ""
             return
 
-        rules = self.definition_store.get_yara_rules(only_enabled=True)
-        loaded_ver = self.definition_store.version
-        compiled, sources_map, meta_map, errs, failed_rows, namespaces, digest = (
-            self._compile_valid_rules({r.rule_name: r for r in rules})
+        # A version is not a content identity: rules can be replaced without
+        # changing the version or row count. Verify the store digest around the
+        # read and compile so a mixed-generation ruleset is never published.
+        with self._reload_lock:
+            for _attempt in range(3):
+                snapshot_digest = self.definition_store.content_digest()
+                rules = self.definition_store.get_yara_rules(only_enabled=True)
+                loaded_ver = self.definition_store.version
+                if self.definition_store.content_digest() != snapshot_digest:
+                    continue
+
+                compiled, sources_map, meta_map, errs, failed_rows, namespaces, digest = (
+                    self._compile_valid_rules({r.rule_name: r for r in rules})
+                )
+                if self.definition_store.content_digest() != snapshot_digest:
+                    continue
+
+                with self._lock:
+                    self._compiled_rules = compiled
+                    self._rule_sources = sources_map
+                    self._rule_meta = meta_map
+                    self.compile_errors = errs
+                    self._failed_rules = failed_rows
+                    self._namespaces_loaded = namespaces
+                    self._loaded_version = loaded_ver
+                    self._loaded_definition_digest = snapshot_digest
+                    self._rules_digest = digest
+                return
+
+        raise RuntimeError(
+            "DefinitionStore changed repeatedly while compiling YARA rules; "
+            "the previous compiled ruleset was retained."
         )
-        with self._lock:
-            self._compiled_rules = compiled
-            self._rule_sources = sources_map
-            self._rule_meta = meta_map
-            self.compile_errors = errs
-            self._failed_rules = failed_rows
-            self._namespaces_loaded = namespaces
-            self._loaded_version = loaded_ver
-            self._rules_digest = digest
 
     def load_rules_dict(self, rules: dict[str, YaraRuleDefinition]) -> None:
         """Load explicit rules in-memory (useful for isolated unit testing)."""
@@ -147,6 +170,7 @@ class YaraDetector(BaseDetector):
                 self._rule_meta.clear()
                 self._failed_rules.clear()
                 self._namespaces_loaded.clear()
+                self._loaded_definition_digest = None
                 self._rules_digest = ""
             return
         active = {
@@ -164,6 +188,7 @@ class YaraDetector(BaseDetector):
             self.compile_errors = errs
             self._failed_rules = failed_rows
             self._namespaces_loaded = namespaces
+            self._loaded_definition_digest = None
             self._rules_digest = digest
 
     def load_namespaced_sources(
@@ -228,6 +253,7 @@ class YaraDetector(BaseDetector):
             self.compile_errors = errs
             self._failed_rules = failed_rows
             self._namespaces_loaded = namespaces
+            self._loaded_definition_digest = None
             self._rules_digest = digest
 
         status = "ready"
@@ -489,6 +515,15 @@ class YaraDetector(BaseDetector):
             )
         return evidence
 
+    def _ensure_current_definitions(self) -> None:
+        if self.definition_store is None:
+            return
+        current_digest = self.definition_store.content_digest()
+        with self._lock:
+            loaded_digest = self._loaded_definition_digest
+        if loaded_digest != current_digest:
+            self.reload()
+
     def scan_buffer(
         self,
         data: bytes,
@@ -506,6 +541,7 @@ class YaraDetector(BaseDetector):
         """Inspect an in-memory buffer with sanitized YARA external variables."""
         if not YARA_AVAILABLE or yara is None:
             return []
+        self._ensure_current_definitions()
         with self._lock:
             compiled = self._compiled_rules
             rule_meta = dict(self._rule_meta)
@@ -559,11 +595,7 @@ class YaraDetector(BaseDetector):
         if not context.yara_enabled or not YARA_AVAILABLE or yara is None:
             return []
 
-        if (
-            self.definition_store is not None
-            and self._loaded_version != self.definition_store.version
-        ):
-            self.reload()
+        self._ensure_current_definitions()
 
         with self._lock:
             compiled = self._compiled_rules
