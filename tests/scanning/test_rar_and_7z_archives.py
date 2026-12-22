@@ -10,6 +10,7 @@ from pathlib import Path
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.models import FileOutcome
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
+from sentinel.engine.scanning.archive.sevenzip_plugin import _decode_7z_stream
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
@@ -239,3 +240,27 @@ def test_7z_unknown_header_section_is_unsupported_not_clean(tmp_path: Path):
     assert result.status == FileOutcome.UNSUPPORTED
     assert result.inspection_complete is False
     assert any("Unsupported 7z header section" in reason for reason in result.uninspected_reasons)
+
+
+def test_7z_copy_stream_requires_exact_declared_size():
+    """A short stored stream must not be padded/truncated into a clean member."""
+    import pytest
+
+    with pytest.raises(ValueError, match="Copy stream length"):
+        _decode_7z_stream(b"\x00", b"", b"short", 10, max_output=1024)
+
+
+def test_7z_lzma2_rejects_truncated_stream():
+    """Decoded byte count alone is insufficient: the compression stream must end."""
+    import pytest
+
+    payload = b"bounded archive payload" * 8
+    packed = lzma.compress(
+        payload,
+        format=lzma.FORMAT_RAW,
+        filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 4096}],
+    )
+    with pytest.raises(ValueError, match="Truncated or size-mismatched"):
+        _decode_7z_stream(
+            b"\x21", bytes([12]), packed[:-1], len(payload), max_output=4096
+        )
