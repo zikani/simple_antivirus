@@ -903,6 +903,17 @@ class DefinitionStore:
             conn.commit()
             self._indicator_cache.pop(kind, None)
 
+    def remove_indicator(self, kind: str, value: str) -> bool:
+        """Remove one contextual indicator and invalidate its read-through cache."""
+        with self._lock, closing(self._connect()) as conn:
+            cur = conn.execute(
+                "DELETE FROM contextual_indicators WHERE kind = ? AND value = ?",
+                (kind, str(value)),
+            )
+            conn.commit()
+            self._indicator_cache.pop(kind, None)
+        return cur.rowcount > 0
+
     def import_json_baseline(self, json_path: Path) -> None:
         """Atomically import a validated JSON definition set without partial state."""
         try:
