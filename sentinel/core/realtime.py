@@ -382,6 +382,13 @@ class RealTimeProtection(QObject):
                 data_dir / "config.json",
             ]
             norm_file = normalize_path(file_path)
+            # SQLite WAL/SHM/journal files are transient implementation details,
+            # not user content. Watching them causes self-generated event storms
+            # and can fill the recovery queue during normal database activity.
+            if norm_file.parent == data_dir and norm_file.name.lower().endswith(
+                (".db-wal", ".db-shm", ".db-journal")
+            ):
+                return True
             if (
                 norm_file.parent == data_dir
                 and norm_file.name.startswith("sentinel_stage_")
