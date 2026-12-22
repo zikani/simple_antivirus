@@ -14,7 +14,7 @@ from sentinel.engine.models import (
     Verdict,
 )
 
-POLICY_VERSION = "1.2.0"
+POLICY_VERSION = "1.3.0"
 
 _VALID_REMEDIATION_ACTIONS = frozenset({"auto_quarantine", "quarantine", "block", "restore", "delete"})
 
