@@ -6,6 +6,7 @@ from pathlib import Path
 
 from scripts.benchmark_engine import run_benchmark
 from sentinel.engine.api import SentinelEngine
+from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.models import FileOutcome, ScanProfile
 from sentinel.engine.scanning.cache import ScanCache
 
@@ -85,7 +86,7 @@ def test_same_version_definition_replacement_invalidates_cache_across_restart(tm
     digest = hashlib.sha256(payload).hexdigest()
     definitions_path = tmp_path / "defs.db"
     cache = ScanCache(tmp_path / "cache.db")
-    engine = SentinelEngine.default(definitions_db_path=definitions_path, cache=cache)
+    engine = SentinelEngine(definition_store=DefinitionStore(definitions_path), cache=cache)
     try:
         before = engine.scan_file(target, profile=ScanProfile.STANDARD, use_cache=True)
         assert before.cached is False
@@ -121,8 +122,8 @@ def test_same_version_definition_replacement_invalidates_cache_across_restart(tm
 
     # A new process/store instance sees the same definition digest and may safely reuse
     # the cache row produced by the final, authoritative definition set.
-    restarted = SentinelEngine.default(
-        definitions_db_path=definitions_path,
+    restarted = SentinelEngine(
+        definition_store=DefinitionStore(definitions_path),
         cache=ScanCache(tmp_path / "cache.db"),
     )
     try:
