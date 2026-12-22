@@ -235,6 +235,7 @@ class DetectionEvidence:
     metadata: dict[str, Any] = field(default_factory=dict)
     detector_id: Optional[str] = None
     detector_version: Optional[str] = None
+    detector_trust: str = "unknown"
     confidence: str = "unknown"
     validation_tier: Optional[str] = None
     definition_id: Optional[str] = None
@@ -246,6 +247,7 @@ class DetectionEvidence:
         return bool(
             (self.detector_id or self.engine)
             and (self.detector_version or self.engine_version)
+            and self.detector_trust in {"builtin", "trusted", "verified"}
             and self.source
             and (self.definition_id or self.identifier)
         )
@@ -407,6 +409,7 @@ class FileScanResult:
                     "metadata": ev.metadata,
                     "detector_id": ev.detector_id,
                     "detector_version": ev.detector_version,
+                    "detector_trust": ev.detector_trust,
                     "confidence": ev.confidence,
                     "validation_tier": ev.validation_tier,
                     "definition_id": ev.definition_id,
