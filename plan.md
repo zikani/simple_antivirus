@@ -744,6 +744,8 @@ The additions in Sections 12–15 are one coordinated audit programme. Resolve s
 - [x] Add an end-to-end scan/cache/restart test proving same-version, same-count definition replacement invalidates old results and the final cache entry remains reusable after restart.
 - [x] Reuse the benign artifact corpus regression suite for executables, scripts, documents, and nested archives; weak/contextual-only evidence remains non-destructive.
 - [x] Verify the YARA detector reports a disabled state when yara-python is unavailable; existing detector tests cover invalid-rule isolation and valid compilation when available.
+- [x] Make YARA reloads content-digest aware rather than version-only; verify the DefinitionStore digest before and after compiling and retain the previous compiled ruleset if definitions change repeatedly during reload.
+- [x] Refresh YARA rules for file and buffer scans after same-version, same-count rule replacement; add a regression test proving the replacement rule is immediately active.
 
 ### 18.2 Remaining Phase 1 release gates
 
