@@ -358,9 +358,20 @@ class SevenZipArchivePlugin(ArchivePlugin):
                                 if parsed_names:
                                     file_names = parsed_names
                     else:
-                        break
+                        raise NotImplementedError(
+                            f"Unsupported 7z header section: {sect_id:#x}"
+                        )
 
                 if not folders_coders:
+                    # A header with non-empty entries but no decoded stream metadata
+                    # is not a successful scan. Empty archives and archives whose
+                    # entries are explicitly marked as empty remain valid.
+                    if any(not is_empty for is_empty in empty_streams):
+                        outcome.unsupported_reason = (
+                            "7z archive contains non-empty entries without supported stream metadata."
+                        )
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.unsupported_reason)
                     return outcome
 
                 non_empty_names = [
