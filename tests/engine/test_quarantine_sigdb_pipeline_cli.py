@@ -429,9 +429,19 @@ def test_pipeline_scan_performance_smoke_reports_latency_and_throughput(
     import time
 
     from sentinel.engine.config import EngineConfig
+    from sentinel.engine.detection.base import BaseDetector, FileContext
+    from sentinel.engine.models import ScanRequest
     from sentinel.engine.orchestrator import ScanOrchestrator
     from sentinel.engine.scanning.cache import ScanCache
-    from sentinel.engine.models import ScanRequest
+
+    class BenchmarkDetector(BaseDetector):
+        detector_id = "sentinel.test.pipeline_benchmark"
+        name = "pipeline-benchmark"
+        version = "1.0"
+
+        def inspect(self, context: FileContext) -> list:
+            # Exercise the extracted executor path without expensive detection work.
+            return []
 
     corpus = tmp_path / "perf_corpus"
     corpus.mkdir()
@@ -445,7 +455,7 @@ def test_pipeline_scan_performance_smoke_reports_latency_and_throughput(
     orchestrator = ScanOrchestrator(
         config=EngineConfig(),
         definition_store=definitions,
-        detectors=[],
+        detectors=[BenchmarkDetector()],
         cache=cache,
     )
     try:
@@ -472,7 +482,7 @@ def test_pipeline_scan_performance_smoke_reports_latency_and_throughput(
             "file_latency_p50_ms": round(p50, 3),
             "file_latency_p95_ms": round(p95, 3),
             "pipeline_workers": 2,
-            "detectors": 0,
+            "detectors": 1,
         }
         with capsys.disabled():
             print("SENTINEL_PIPELINE_PERF " + json.dumps(metrics, sort_keys=True))
