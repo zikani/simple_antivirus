@@ -780,6 +780,11 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 - [x] A 7z archive declaring non-empty entries without supported stream metadata is marked partial/unsupported rather than returning an apparently complete empty result.
 - [x] Added an end-to-end regression test with valid 7z CRCs proving an unknown header section maps to `FileOutcome.UNSUPPORTED` and `inspection_complete == False`.
 
+- [x] Corrected the new unknown-header regression fixture to construct actual binary 7z bytes (the first CI run exposed an escaped-literal fixture bug; all four Python matrix jobs hit the same assertion).
+- [x] 7z Copy streams now require an exact packed/unpacked size match.
+- [x] 7z LZMA1/LZMA2 streams now require both the declared decoded size and a completed decompressor stream; truncated streams are rejected as malformed/incomplete.
+- [x] Added direct regression tests for short Copy data and truncated LZMA2 data.
+
 ### 19.3 Remaining Phase 2 gates
 
 - [ ] Add final-outcome regression coverage for unsupported 7z codec IDs, external folder streams, multi-coder pipelines and external filenames.
