@@ -40,13 +40,20 @@ def _decode_7z_stream(
             f"7z stream unpack size ({expected_unpack_size}) exceeds budget ({max_output})."
         )
     if codec_id == b"\x00":
-        return packed[:expected_unpack_size]
+        if len(packed) != expected_unpack_size:
+            raise ValueError(
+                "7z Copy stream length does not match its declared unpack size."
+            )
+        return packed
     if codec_id == b"\x03\x01\x01":
         if len(props) != 5:
             raise ValueError("Invalid LZMA1 properties length.")
         lzma_hdr = props + struct.pack("<Q", expected_unpack_size)
         dec = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
-        return dec.decompress(lzma_hdr + packed, max_length=max_output)
+        decoded = dec.decompress(lzma_hdr + packed, max_length=max_output)
+        if len(decoded) != expected_unpack_size or not dec.eof:
+            raise ValueError("Truncated or size-mismatched 7z LZMA1 stream.")
+        return decoded
     if codec_id == b"\x21":
         if len(props) != 1:
             raise ValueError("Invalid LZMA2 property byte.")
@@ -61,7 +68,10 @@ def _decode_7z_stream(
                 }
             ],
         )
-        return dec.decompress(packed, max_length=max_output)
+        decoded = dec.decompress(packed, max_length=max_output)
+        if len(decoded) != expected_unpack_size or not dec.eof:
+            raise ValueError("Truncated or size-mismatched 7z LZMA2 stream.")
+        return decoded
     if codec_id == b"\x06\xf1\x07\x01":
         raise PermissionError("7zAES encrypted stream")
     raise NotImplementedError(f"Unsupported 7z codec id: {codec_id.hex()}")
