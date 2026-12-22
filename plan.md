@@ -785,6 +785,8 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 - [x] 7z LZMA1/LZMA2 streams now require both the declared decoded size and a completed decompressor stream; truncated streams are rejected as malformed/incomplete.
 - [x] Added direct regression tests for short Copy data and truncated LZMA2 data.
 - [x] Added truncated LZMA1 regression coverage as well as LZMA2, including the requirement that the decompressor reaches end-of-stream.
+- [x] Validate 7z pack-stream, folder unpack-size, coder input/output, and substream metadata consistency before iterating archive entries.
+- [x] Reject unsupported multiple packed-stream layouts and file-entry/substream count mismatches rather than silently omitting entries.
 
 - [x] ScanCache connection lifecycle now uses a generation counter: close/corruption recovery invalidates thread-local handles owned by other threads, and each owner replaces its stale handle on next access.
 - [x] Added a cross-thread close/reopen regression test to ensure worker threads do not reuse stale SQLite connections after cache shutdown.
