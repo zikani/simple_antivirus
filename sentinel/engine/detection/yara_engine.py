@@ -435,6 +435,10 @@ class YaraDetector(BaseDetector):
 
             meta_out: dict[str, object] = {
                 "severity": severity,
+                "review_status": meta_def.review_status if meta_def else "experimental",
+                "expires_at": meta_def.expires_at if meta_def else "",
+                "revoked": bool(meta_def.revoked) if meta_def else False,
+                "validation_tier": meta_def.validation_tier if meta_def else "upstream_feed",
                 "scope": rule_scope,
                 "scan_scope": norm_scope,
                 "tags": list(getattr(match, "tags", [])),
