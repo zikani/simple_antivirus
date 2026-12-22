@@ -4,6 +4,7 @@ from sentinel.engine.models import DetectionEvidence, EvidenceStrength, FileOutc
 from sentinel.engine.verdict import VerdictPolicy
 from sentinel.engine.intelligence.validator import lint_yara_rule_structure, validate_yara_rule
 from sentinel.engine.intelligence.definitions import DefinitionStore
+from sentinel.engine.detection import yara_engine
 from sentinel.engine.scanning.cache import ScanCache
 from sentinel.engine.scanning.archive.base import ArchiveScanContext
 from sentinel.engine.scanning.archive.limits import ResourceBudget
@@ -399,3 +400,17 @@ def test_conflicting_independent_moderate_signals_are_review_only() -> None:
     assert decision.verdict == Verdict.SUSPICIOUS
     assert decision.reason_code == "multiple_moderate_indicators"
     assert decision.auto_quarantine_eligible is False
+
+
+
+def test_yara_unavailable_is_reported_as_disabled_not_compiled(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(yara_engine, "YARA_AVAILABLE", False)
+    monkeypatch.setattr(yara_engine, "yara", None)
+    store = DefinitionStore(tmp_path / "definitions.db")
+
+    detector = yara_engine.YaraDetector(store)
+
+    health = detector.health()
+    assert health["status"] == "disabled"
+    assert health["rules_loaded"] == 0
+    assert health["rules_digest"] == ""
