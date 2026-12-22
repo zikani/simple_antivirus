@@ -184,6 +184,8 @@ def _parse_7z_streams_info(
                     break
                 if sub == 0x0D:
                     num_unpack_streams = [cur.read_7z_uint64() for _ in range(num_folders)]
+                    if any(count < 1 or count > 4096 for count in num_unpack_streams):
+                        raise ValueError("Invalid or excessive 7z unpack substream count.")
                 elif sub == 0x09:
                     substream_sizes = []
                     for f_idx, cnt in enumerate(num_unpack_streams):
@@ -193,7 +195,11 @@ def _parse_7z_streams_info(
                             sz = cur.read_7z_uint64()
                             sizes_f.append(sz)
                             running += sz
-                        rem = max(0, folder_unpack_sizes[f_idx] - running)
+                        if running > folder_unpack_sizes[f_idx]:
+                            raise ValueError(
+                                "7z substream sizes exceed the folder unpack size."
+                            )
+                        rem = folder_unpack_sizes[f_idx] - running
                         sizes_f.append(rem)
                         substream_sizes.append(sizes_f)
                 elif sub == 0x0A:
