@@ -8,6 +8,7 @@ import struct
 import tempfile
 import zlib
 from pathlib import Path
+from typing import Optional
 
 from sentinel.engine.scanning.archive.base import (
     ArchivePlugin,
