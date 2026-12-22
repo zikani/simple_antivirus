@@ -558,6 +558,7 @@ class DefinitionStore:
             conn.commit()
             if self._sha_prefix_set is not None:
                 self._sha_prefix_set = None
+            self._content_digest_cache = None
             inactive = enabled == 0 or _is_expired_iso(record.expires_at)
             self._sha_cache[record.sha256] = None if inactive else record
             self._sha_cache.move_to_end(record.sha256)
@@ -762,6 +763,8 @@ class DefinitionStore:
                 ),
             )
             conn.commit()
+        with self._lock:
+            self._content_digest_cache = None
         return YaraRuleDefinition(
             rule_name=rule_name,
             rule_content=rule_content,
@@ -908,6 +911,7 @@ class DefinitionStore:
             )
             conn.commit()
             self._indicator_cache.pop(kind, None)
+            self._content_digest_cache = None
 
     def remove_indicator(self, kind: str, value: str) -> bool:
         """Remove one contextual indicator and invalidate its read-through cache."""
@@ -918,6 +922,7 @@ class DefinitionStore:
             )
             conn.commit()
             self._indicator_cache.pop(kind, None)
+            self._content_digest_cache = None
         return cur.rowcount > 0
 
     def import_json_baseline(self, json_path: Path) -> None:
