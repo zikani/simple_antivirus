@@ -157,6 +157,55 @@ def test_signature_database_read_through_definition_store(tmp_path: Path) -> Non
     assert sig_db.get_summary()["known_hashes"] == 2
 
 
+
+def test_definition_store_empty_results_never_fall_back_to_stale_legacy_rows(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    store = DefinitionStore(tmp_path / "authoritative.db")
+    legacy_path = tmp_path / "legacy.db"
+    sig_db = SignatureDatabase(
+        db_path=legacy_path, auto_seed=False, definition_store=store
+    )
+    conn = sqlite3.connect(str(legacy_path))
+    try:
+        conn.execute(
+            "INSERT INTO hash_blacklist (hash, category, added_at) VALUES (?, ?, ?)",
+            ("c" * 64, "legacy", "2026-01-01"),
+        )
+        conn.execute(
+            "INSERT INTO known_malware_hashes (hash, category, added_at) VALUES (?, ?, ?)",
+            ("d" * 64, "legacy-malware", "2026-01-01"),
+        )
+        conn.execute("INSERT INTO suspicious_extensions (extension) VALUES (?)", (".old",))
+        conn.execute("INSERT INTO double_extension_patterns (pattern) VALUES (?)", ("*.old.exe",))
+        conn.execute("INSERT INTO heuristic_folders (folder_path) VALUES (?)", ("C:/legacy-malware",))
+        conn.execute("INSERT INTO heuristic_extensions (extension) VALUES (?)", (".legacy",))
+        conn.execute("INSERT INTO file_type_priorities (extension, priority) VALUES (?, ?)", (".legacy", "high"))
+        conn.execute(
+            "INSERT INTO behavioral_signatures (type, value, description) VALUES (?, ?, ?)",
+            ("suspicious_process_names", "legacy.exe", "stale"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert sig_db.hash_blacklist == []
+    assert sig_db.known_malware_hashes == {}
+    assert sig_db.hash_categories == {}
+    assert sig_db.suspicious_extensions == []
+    assert sig_db.double_extension_patterns == []
+    assert sig_db.heuristic_folders == []
+    assert sig_db.heuristic_extensions == []
+    assert sig_db.file_type_priorities == {"high": [], "medium": [], "low": []}
+    assert sig_db.behavioral_signatures == {
+        "suspicious_process_names": [],
+        "suspicious_registry_keys": [],
+        "suspicious_network_ports": [],
+    }
+
+
 def test_orchestrator_pipeline_split_exports_and_size() -> None:
     import sentinel.engine.orchestrator as orch
     import sentinel.engine.pipeline as pipe
