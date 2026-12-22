@@ -207,7 +207,13 @@ class ScanCache:
         if conn is not None:
             return conn
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        self._configure_connection(conn)
+        try:
+            self._configure_connection(conn)
+        except Exception:
+            # On Windows an open handle prevents the corruption-recovery path
+            # from atomically moving the damaged database and its sidecars.
+            conn.close()
+            raise
         with self._lock:
             self._open_connections.add(conn)
         self._thread_local.conn = conn
@@ -215,7 +221,11 @@ class ScanCache:
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
-        self._configure_connection(conn)
+        try:
+            self._configure_connection(conn)
+        except Exception:
+            conn.close()
+            raise
         return conn
 
     def _init_schema(self, *, allow_recover: bool = True) -> None:
