@@ -5,10 +5,8 @@ Strictly independent of PyQt6 and sentinel.ui.
 
 from __future__ import annotations
 
-import ctypes
 import hashlib
 import ipaddress
-import os
 import sys
 import threading
 import time
@@ -21,11 +19,6 @@ from typing import Any, Optional
 from sentinel.engine.integrations.windows.protocol import (
     DEFAULT_QUEUE_CAPACITY,
     DriverMessage,
-    EventFlag,
-    FileIdentity,
-    MessageType,
-    PROTOCOL_VERSION,
-    PolicyMode,
     PolicySnapshot,
     ProtocolValidationError,
     ProtocolValidator,

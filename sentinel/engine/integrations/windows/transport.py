@@ -7,40 +7,28 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
-import os
 import socket
-import struct
 import sys
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any, Optional
 
-from sentinel.engine.integrations.windows.codec import (
-    BinaryProtocolCodec,
-    CBinaryKernelVerdictUpdate,
-    CBinarySurfacePolicyCommand,
-    CBinarySurfaceStatus,
-)
+from sentinel.engine.integrations.windows.codec import BinaryProtocolCodec
 from sentinel.engine.integrations.windows.protocol import (
     DEFAULT_DEADLINE_MS,
     DriverMessage,
-    EventFlag,
-    MAX_FRAME_BYTES,
     MessageType,
-    PROTOCOL_MAGIC,
     PROTOCOL_VERSION,
     PolicyMode,
     PolicySnapshot,
     ProtocolValidationError,
-    ProtocolValidator,
-    SURFACE_CFG_MAGIC,
     ServiceHealth,
     StatusCode,
     SurfaceAction,
     SurfaceFlag,
     SurfaceStatus,
-    TimeoutFallback,
 )
 
 class NativeServiceTransport:

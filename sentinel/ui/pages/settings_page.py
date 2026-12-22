@@ -662,7 +662,7 @@ class SettingsPage(QWidget):
             sp = NativeComponentManager().query_surface_status()
             active = ", ".join(sp.get("active_surfaces") or []) or "none"
             return (
-                f"Kernel surface policy (read-only · CLI opt-in only): "
+                "Kernel surface policy (read-only · CLI opt-in only): "
                 f"mode={sp.get('active_mode', 'telemetry_only')} | "
                 f"enabled_surfaces={active} | "
                 f"kill_switch={sp.get('kill_switch_active', False)} | "

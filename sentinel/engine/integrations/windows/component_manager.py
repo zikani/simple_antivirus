@@ -5,24 +5,18 @@ Strictly independent of PyQt6 and sentinel.ui.
 
 from __future__ import annotations
 
-import os
-import re
 import subprocess
 import sys
-import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
 from sentinel.engine.errors import SentinelEngineError
 from sentinel.engine.integrations.windows.protocol import (
-    PROTOCOL_VERSION,
-    ProtocolValidationError,
     StatusCode,
     SurfaceAction,
     SurfaceFlag,
     SurfaceStatus,
-    parse_surface_flag,
 )
 from sentinel.engine.integrations.windows.transport import (
     NativeServiceTransport,

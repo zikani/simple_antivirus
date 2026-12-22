@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from sentinel.engine.detection.base import Detector, FileContext
-from sentinel.engine.models import DetectorHealthState
+from sentinel.engine.models import DetectionEvidence, DetectorHealthState
 from sentinel.engine.pipeline.routing import _detector_id_for
 
 logger = logging.getLogger("sentinel.engine")

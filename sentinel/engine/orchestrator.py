@@ -34,30 +34,29 @@ from sentinel.engine.pipeline import (
     DetectorExecutionRejectedError,
     DetectorHungError,
     DetectorQueueFullError,
-    _DOC_EXTENSIONS,
     _DaemonTimeoutExecutor,
     _DetectorTelemetry,
-    _ExecutorTask,
-    _GLOBAL_STUCK_LOCK,
     _PrefetchedItem,
-    _SCRIPT_EXTENSIONS,
-    _SPECIALIZED_STATIC_CAPS,
     _detector_applies,
     _detector_capabilities_for,
     _detector_id_for,
-    _executor_worker_entry,
-    _isolated_detector_worker,
-    _prune_global_stuck_threads,
-    _wake_workers_for_gc,
     get_global_stuck_worker_count,
 )
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
 from sentinel.engine.scanning.cache import ScanCache
 from sentinel.engine.scanning.file_identity import identify_file_type
-from sentinel.engine.scanning.file_reader import FileSnapshot, read_snapshot_for_scan
+from sentinel.engine.scanning.file_reader import read_snapshot_for_scan
 from sentinel.engine.scanning.traversal import DiscoveredItem, iter_scan_targets
 from sentinel.engine.scanning.workers import run_async_batch_pipeline
 from sentinel.engine.verdict import VerdictPolicy
+
+__all__ = [
+    "DetectorExecutionRejectedError",
+    "DetectorHungError",
+    "DetectorQueueFullError",
+    "ScanOrchestrator",
+    "get_global_stuck_worker_count",
+]
 
 logger = logging.getLogger("sentinel.engine")
 

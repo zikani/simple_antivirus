@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import struct
-import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 

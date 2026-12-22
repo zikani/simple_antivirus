@@ -26,7 +26,6 @@ from sentinel.cli.main import main as cli_main
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.diagnostics import (
     DIAGNOSTICS_SCHEMA_VERSION,
-    collect_definition_freshness_report,
     collect_support_diagnostics,
     export_support_diagnostics,
 )
@@ -40,13 +39,9 @@ from sentinel.engine.integrations.windows_service import (
     NativeComponentManager,
     PROTOCOL_MAGIC,
     PROTOCOL_VERSION,
-    PolicyMode,
     StatusCode,
     SurfaceAction,
-    SurfaceFlag,
-    SurfaceStatus,
     SURFACE_CFG_MAGIC,
-    UnixDomainServiceTransport,
 )
 from sentinel.engine.monitoring import (
     PersistentRecoveryStore,

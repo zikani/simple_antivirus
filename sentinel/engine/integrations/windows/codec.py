@@ -12,11 +12,9 @@ import time
 from typing import Any, Optional
 
 from sentinel.engine.integrations.windows.protocol import (
-    DEFAULT_DEADLINE_MS,
     DriverMessage,
     EventFlag,
     FileIdentity,
-    MAX_FRAME_BYTES,
     MAX_ID_CHARS,
     MAX_PATH_CHARS,
     MAX_PAYLOAD_BYTES,

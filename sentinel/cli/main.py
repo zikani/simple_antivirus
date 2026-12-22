@@ -859,7 +859,6 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
         NativeComponentError,
         NativeComponentManager,
         SurfaceAction,
-        SurfaceFlag,
         parse_surface_flag,
     )
 

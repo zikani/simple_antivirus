@@ -66,31 +66,6 @@ from sentinel.engine.integrations.windows import (
     WindowsServiceBridge,
     parse_surface_flag,
 )
-from sentinel.engine.integrations.windows.codec import (
-    _FALLBACK_TO_INT,
-    _INT_TO_MESSAGE_TYPE,
-    _INT_TO_POLICY_MODE,
-    _INT_TO_STATUS_CODE,
-    _MESSAGE_TYPE_TO_INT,
-    _POLICY_MODE_TO_INT,
-    _STATUS_CODE_TO_INT,
-)
-from sentinel.engine.integrations.windows.component_manager import (
-    _SC_STATE_CODES,
-    _TOOL_TIMEOUT_SECONDS,
-)
-from sentinel.engine.integrations.windows.protocol import (
-    _ALLOWED_IDENTITY_KEYS,
-    _ALLOWED_MESSAGE_KEYS,
-    _ALLOWED_POLICY_KEYS,
-    _FILE_ID_RE,
-    _ID_RE,
-    _SHA256_RE,
-)
-from sentinel.engine.integrations.windows.transport import (
-    _configure_kernel32,
-    _surface_status_from_payload,
-)
 
 __all__ = [
     "AMSIScanBridge",
