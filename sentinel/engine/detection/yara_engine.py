@@ -481,6 +481,7 @@ class YaraDetector(BaseDetector):
                     metadata=meta_out,
                     detector_id=self.detector_id,
                     detector_version=self.version,
+                    detector_trust="builtin",
                     confidence=str(meta_dict.get("confidence") or "unknown").strip().lower(),
                     validation_tier=meta_def.validation_tier if meta_def else None,
                     definition_id=meta_def.definition_id if meta_def else f"yara:{rule_name}",
