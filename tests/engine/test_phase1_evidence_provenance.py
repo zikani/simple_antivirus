@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from sentinel.engine.models import DetectionEvidence, EvidenceStrength, FileOutcome, FileScanResult, Verdict
 from sentinel.engine.verdict import VerdictPolicy
 from sentinel.engine.intelligence.validator import lint_yara_rule_structure, validate_yara_rule
