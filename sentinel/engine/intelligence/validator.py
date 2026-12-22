@@ -75,7 +75,7 @@ def validate_yara_rule(
     *,
     require_provenance: bool = False,
 ) -> None:
-    """Validate YARA rule syntax, optional provenance metadata, and broad-pattern safety."""
+    """Validate YARA syntax and required provenance metadata; broad-pattern findings are reported by the lint audit."""
     if not isinstance(rule_name, str) or not rule_name.strip():
         raise ValidationError("YARA rule name must be a non-empty string.")
     if not isinstance(rule_content, str) or not rule_content.strip():
