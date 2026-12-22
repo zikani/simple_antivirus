@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from sentinel.engine.models import DetectionEvidence, EvidenceStrength, Verdict
 from sentinel.engine.verdict import VerdictPolicy
+from sentinel.engine.errors import ValidationError
+from sentinel.engine.intelligence.validator import validate_yara_rule
+import pytest
 
 
 def _evidence(*, definition_id: str, source: str = "curated-feed") -> DetectionEvidence:
@@ -52,3 +55,37 @@ def test_distinct_definition_ids_are_not_collapsed_as_duplicate_evidence() -> No
 
     assert len(decision.evidence_summary) == 2
     assert decision.verdict == Verdict.SUSPICIOUS
+
+
+
+def test_yara_validation_rejects_unreviewed_short_match_rule() -> None:
+    rule = """
+rule Short_Generic_Match {
+    meta:
+        source = "unit-test"
+        rationale = "test rule"
+        severity = "malicious"
+    strings:
+        $a = "MZ"
+    condition:
+        $a
+}
+"""
+    with pytest.raises(ValidationError, match="structural safety checks"):
+        validate_yara_rule("Short_Generic_Match", rule, require_provenance=True)
+
+
+def test_yara_validation_accepts_provenanced_specific_rule() -> None:
+    rule = """
+rule Specific_Test_Match {
+    meta:
+        source = "unit-test"
+        rationale = "specific test marker"
+        severity = "suspicious"
+    strings:
+        $a = "SENTINEL_TEST_MARKER"
+    condition:
+        $a
+}
+"""
+    validate_yara_rule("Specific_Test_Match", rule, require_provenance=True)
