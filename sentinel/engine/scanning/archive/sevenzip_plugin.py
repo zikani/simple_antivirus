@@ -126,6 +126,8 @@ def _parse_7z_streams_info(
                 raise NotImplementedError("External 7z folder stream references are not supported.")
             for _ in range(num_folders):
                 num_coders = cur.read_7z_uint64()
+                if num_coders < 1:
+                    raise ValueError("7z folder declares no coder.")
                 if num_coders > 8:
                     raise ValueError("Excessive coder pipeline in 7z folder.")
                 coders: list[tuple[bytes, bytes]] = []
@@ -412,6 +414,14 @@ class SevenZipArchivePlugin(ArchivePlugin):
                     for idx in range(num_files)
                     if idx >= len(empty_streams) or not empty_streams[idx]
                 ]
+                declared_substreams = sum(len(sizes) for sizes in substream_sizes)
+                if declared_substreams != len(non_empty_names):
+                    outcome.unsupported_reason = (
+                        "7z file-entry count does not match decoded substream metadata."
+                    )
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.unsupported_reason)
+                    return outcome
 
                 cur_pack_off = 32 + pack_pos
                 file_cursor = 0
