@@ -165,6 +165,8 @@ class ClamAVDetector(BaseDetector):
                     DetectionEvidence(
                         engine=self.name,
                         engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                         identifier=hit.name,
                         category="clamav_hash",
                         strength=EvidenceStrength.STRONG,
@@ -200,6 +202,8 @@ class ClamAVDetector(BaseDetector):
                     DetectionEvidence(
                         engine=self.name,
                         engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                         identifier=md5_hit.name,
                         category="clamav_hash",
                         strength=EvidenceStrength.MODERATE,
@@ -220,6 +224,8 @@ class ClamAVDetector(BaseDetector):
                     DetectionEvidence(
                         engine=self.name,
                         engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                         identifier=sha1_hit.name,
                         category="clamav_hash",
                         strength=EvidenceStrength.STRONG,
@@ -247,6 +253,8 @@ class ClamAVDetector(BaseDetector):
                         DetectionEvidence(
                             engine=self.name,
                             engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                             identifier=ndb.name,
                             category="clamav_ndb",
                             strength=EvidenceStrength.MODERATE,
@@ -269,6 +277,8 @@ class ClamAVDetector(BaseDetector):
                         DetectionEvidence(
                             engine=self.name,
                             engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                             identifier=ldb.name,
                             category="clamav_ldb",
                             strength=EvidenceStrength.MODERATE,
