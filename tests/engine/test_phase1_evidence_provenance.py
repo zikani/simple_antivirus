@@ -106,6 +106,7 @@ def test_unverified_definition_backed_strong_evidence_is_review_only() -> None:
         engine_version="1.1.0",
         detector_id="sentinel.detector.hash",
         detector_version="1.1.0",
+        detector_trust="builtin",
         identifier="unreviewed-hash",
         definition_id="sha256:unreviewed",
         category="verified_hash",
@@ -276,6 +277,7 @@ def test_response_policy_rejects_unverified_strong_definition_evidence(tmp_path:
     evidence = DetectionEvidence(
         engine="hash_engine",
         engine_version="1.1.0",
+        detector_trust="builtin",
         identifier="experimental-hash",
         definition_id="sha256:experimental",
         category="verified_hash",
