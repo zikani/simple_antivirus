@@ -746,6 +746,7 @@ The additions in Sections 12–15 are one coordinated audit programme. Resolve s
 - [x] Verify the YARA detector reports a disabled state when yara-python is unavailable; existing detector tests cover invalid-rule isolation and valid compilation when available.
 - [x] Make YARA reloads content-digest aware rather than version-only; verify the DefinitionStore digest before and after compiling and retain the previous compiled ruleset if definitions change repeatedly during reload.
 - [x] Refresh YARA rules for file and buffer scans after same-version, same-count rule replacement; add a regression test proving the replacement rule is immediately active.
+- [x] Preserve high-confidence classification for verified high-severity YARA definitions that predate explicit confidence metadata; leave unreviewed/experimental rules at unknown confidence so they remain review-only.
 
 ### 18.2 Remaining Phase 1 release gates
 
