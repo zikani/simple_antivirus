@@ -333,7 +333,12 @@ class SignatureDatabase:
             return row["version"] if row else "1.0.0"
 
     def set_version(self, version: str) -> None:
-        """Set database version."""
+        """Set version in the active source of truth."""
+        if self.definition_store is not None:
+            self.definition_store.set_version(version)
+            self._invalidate_hash_cache()
+            self._mark_yara_rules_dirty()
+            return
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT INTO db_version (version, updated_at) VALUES (?, ?)",
@@ -355,7 +360,17 @@ class SignatureDatabase:
             return [row["hash"] for row in rows]
 
     def add_hash(self, hash_value: str, category: Optional[str] = None) -> None:
-        """Add hash to blacklist."""
+        """Add a hash to the active source of truth."""
+        if self.definition_store is not None:
+            self.definition_store.add_sha256_definition({
+                "sha256": hash_value, "category": category or "blacklist",
+                "family": category or "blacklist", "source": "local_api",
+                "identifier": hash_value[:16], "version": self.definition_store.version,
+                "review_status": "verified", "confidence": "high",
+                "validation_tier": "locally_curated",
+            })
+            self._invalidate_hash_cache()
+            return
         self._invalidate_hash_cache()
         with closing(self._get_connection()) as conn:
             conn.execute(
@@ -365,7 +380,11 @@ class SignatureDatabase:
             conn.commit()
 
     def remove_hash(self, hash_value: str) -> None:
-        """Remove hash from blacklist."""
+        """Revoke a hash in the active source of truth."""
+        if self.definition_store is not None:
+            self.definition_store.revoke_sha256(hash_value, reason="Removed through SignatureDatabase")
+            self._invalidate_hash_cache()
+            return
         self._invalidate_hash_cache()
         with closing(self._get_connection()) as conn:
             conn.execute("DELETE FROM hash_blacklist WHERE hash = ?", (hash_value,))
@@ -382,6 +401,9 @@ class SignatureDatabase:
 
     def add_suspicious_extension(self, extension: str, description: Optional[str] = None) -> None:
         """Add suspicious extension."""
+        if self.definition_store is not None:
+            self.definition_store.add_indicator("suspicious_extensions", extension, description or "Suspicious extension")
+            return
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO suspicious_extensions (extension, description) VALUES (?, ?)",
@@ -400,6 +422,9 @@ class SignatureDatabase:
 
     def add_double_extension_pattern(self, pattern: str) -> None:
         """Add double extension pattern."""
+        if self.definition_store is not None:
+            self.definition_store.add_indicator("double_extension_patterns", pattern, "Double extension pattern")
+            return
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO double_extension_patterns (pattern) VALUES (?)",
@@ -418,6 +443,9 @@ class SignatureDatabase:
 
     def add_heuristic_folder(self, folder_path: str) -> None:
         """Add heuristic folder."""
+        if self.definition_store is not None:
+            self.definition_store.add_indicator("heuristic_folders", folder_path, "Heuristic folder")
+            return
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO heuristic_folders (folder_path) VALUES (?)",
@@ -436,6 +464,9 @@ class SignatureDatabase:
 
     def add_heuristic_extension(self, extension: str) -> None:
         """Add heuristic extension."""
+        if self.definition_store is not None:
+            self.definition_store.add_indicator("heuristic_extensions", extension, "Heuristic extension")
+            return
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO heuristic_extensions (extension) VALUES (?)",
@@ -475,6 +506,15 @@ class SignatureDatabase:
 
     def add_yara_rule(self, rule_name: str, rule_content: str, enabled: bool = True) -> None:
         """Add YARA rule after compile validation."""
+        if self.definition_store is not None:
+            self.definition_store.add_yara_rule(
+                rule_name, rule_content, source="local_api",
+                rationale="Added through SignatureDatabase", enabled=enabled,
+                review_status="verified" if enabled else "disabled",
+                validation_tier="locally_curated",
+            )
+            self._mark_yara_rules_dirty()
+            return
         if YARA_AVAILABLE and yara is not None and enabled:
             try:
                 yara.compile(sources={rule_name: rule_content})
@@ -509,6 +549,11 @@ class SignatureDatabase:
 
     def set_file_type_priority(self, extension: str, priority: str) -> None:
         """Set file type priority."""
+        if self.definition_store is not None:
+            if priority not in {"high", "medium", "low"}:
+                raise ValueError(f"Unsupported file type priority: {priority}")
+            self.definition_store.add_indicator(f"file_type_priorities:{priority}", extension, "File type priority")
+            return
         with closing(self._get_connection()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO file_type_priorities (extension, priority) VALUES (?, ?)",
@@ -534,6 +579,15 @@ class SignatureDatabase:
 
     def add_known_malware_hash(self, hash_value: str, category: str) -> None:
         """Add known malware hash."""
+        if self.definition_store is not None:
+            self.definition_store.add_sha256_definition({
+                "sha256": hash_value, "category": category, "family": category,
+                "source": "local_api", "identifier": hash_value[:16],
+                "version": self.definition_store.version, "review_status": "verified",
+                "confidence": "high", "validation_tier": "locally_curated",
+            })
+            self._invalidate_hash_cache()
+            return
         self._invalidate_hash_cache()
         with closing(self._get_connection()) as conn:
             conn.execute(
@@ -571,6 +625,9 @@ class SignatureDatabase:
     ) -> None:
         """Add behavioral signature."""
         val_str = str(value)
+        if self.definition_store is not None:
+            self.definition_store.add_indicator(sig_type, val_str, description or sig_type)
+            return
         with closing(self._get_connection()) as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -594,6 +651,11 @@ class SignatureDatabase:
         before import so entries removed upstream cannot persist as drift.
         """
         if not json_path.exists():
+            return
+        if self.definition_store is not None:
+            self.definition_store.import_json_baseline(json_path)
+            self._invalidate_hash_cache()
+            self._mark_yara_rules_dirty()
             return
 
         data = load_cached_baseline_json(json_path)
