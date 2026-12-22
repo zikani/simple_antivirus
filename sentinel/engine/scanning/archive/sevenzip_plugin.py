@@ -82,6 +82,7 @@ def _parse_7z_streams_info(
 ) -> tuple[int, list[int], list[list[tuple[bytes, bytes]]], list[int], list[list[int]]]:
     pack_pos = 0
     pack_sizes: list[int] = []
+    num_pack_streams: Optional[int] = None
     folders_coders: list[list[tuple[bytes, bytes]]] = []
     folder_unpack_sizes: list[int] = []
     substream_sizes: list[list[int]] = []
@@ -95,6 +96,7 @@ def _parse_7z_streams_info(
             num_pack = cur.read_7z_uint64()
             if num_pack > 4096:
                 raise ValueError("Too many 7z pack streams.")
+            num_pack_streams = num_pack
             while True:
                 sub = cur.read_byte()
                 if sub == 0x00:
@@ -133,8 +135,12 @@ def _parse_7z_streams_info(
                     has_attr = bool(flags & 0x20)
                     codec_id = cur.read_bytes(id_size)
                     if is_complex:
-                        _num_in = cur.read_7z_uint64()
-                        _num_out = cur.read_7z_uint64()
+                        num_in = cur.read_7z_uint64()
+                        num_out = cur.read_7z_uint64()
+                        if num_in != 1 or num_out != 1:
+                            raise NotImplementedError(
+                                "7z coder with multiple input/output streams is unsupported."
+                            )
                     props = b""
                     if has_attr:
                         prop_sz = cur.read_7z_uint64()
@@ -150,6 +156,8 @@ def _parse_7z_streams_info(
                 raise ValueError("Expected 7z kCodersUnpackSize.")
             for _ in range(num_folders):
                 folder_unpack_sizes.append(cur.read_7z_uint64())
+            if len(folder_unpack_sizes) != num_folders:
+                raise ValueError("7z folder unpack-size count does not match folder count.")
             while True:
                 tail = cur.read_byte()
                 if tail == 0x00:
@@ -201,6 +209,20 @@ def _parse_7z_streams_info(
 
     if not substream_sizes and folder_unpack_sizes:
         substream_sizes = [[sz] for sz in folder_unpack_sizes]
+    if folders_coders:
+        if num_pack_streams is None or len(pack_sizes) != num_pack_streams:
+            raise ValueError("7z pack stream sizes are missing or inconsistent.")
+        if num_pack_streams != len(folders_coders):
+            raise NotImplementedError(
+                "7z folders with multiple packed streams are unsupported."
+            )
+        if len(folder_unpack_sizes) != len(folders_coders):
+            raise ValueError("7z folder unpack-size metadata is incomplete.")
+        if len(substream_sizes) != len(folders_coders):
+            raise ValueError("7z folder substream metadata is incomplete.")
+        for folder_size, sizes in zip(folder_unpack_sizes, substream_sizes):
+            if any(size < 0 for size in sizes) or sum(sizes) != folder_size:
+                raise ValueError("7z substream sizes do not match folder unpack size.")
     return pack_pos, pack_sizes, folders_coders, folder_unpack_sizes, substream_sizes
 
 
