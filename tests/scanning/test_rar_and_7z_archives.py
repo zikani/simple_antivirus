@@ -205,7 +205,6 @@ def test_rar4_and_rar5_stored_detection_and_compressed_unsupported(tmp_path: Pat
 
 def _rewrite_7z_next_header(archive: bytes, next_header: bytes) -> bytes:
     """Replace the unencoded next header and keep the 7z header CRCs valid."""
-    next_header_offset = len(archive) - 32 - struct.unpack_from("<Q", archive, 12)[0]
     packed_data = archive[32 : 32 + struct.unpack_from("<Q", archive, 12)[0]]
     next_header_crc = zlib.crc32(next_header) & 0xFFFFFFFF
     start_hdr_body = struct.pack(
