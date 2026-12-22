@@ -3,7 +3,7 @@ from __future__ import annotations
 from sentinel.engine.models import DetectionEvidence, EvidenceStrength, Verdict
 from sentinel.engine.verdict import VerdictPolicy
 from sentinel.engine.errors import ValidationError
-from sentinel.engine.intelligence.validator import validate_yara_rule
+from sentinel.engine.intelligence.validator import lint_yara_rule_structure, validate_yara_rule
 import pytest
 
 
@@ -71,8 +71,9 @@ rule Short_Generic_Match {
         $a
 }
 """
-    with pytest.raises(ValidationError, match="structural safety checks"):
-        validate_yara_rule("Short_Generic_Match", rule, require_provenance=True)
+    validate_yara_rule("Short_Generic_Match", rule, require_provenance=True)
+    findings = lint_yara_rule_structure("Short_Generic_Match", rule)
+    assert any("short literal" in finding for finding in findings)
 
 
 def test_yara_validation_accepts_provenanced_specific_rule() -> None:
