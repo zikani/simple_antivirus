@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from sentinel.engine.models import (
@@ -16,6 +17,52 @@ from sentinel.engine.models import (
 POLICY_VERSION = "1.2.0"
 
 _VALID_REMEDIATION_ACTIONS = frozenset({"auto_quarantine", "quarantine", "block", "restore", "delete"})
+
+
+def _is_trusted_threat_evidence(ev: DetectionEvidence, *, now: datetime | None = None) -> bool:
+    """Require an active, reviewed, sufficiently confident definition for feed-backed threats.
+
+    Legacy built-in detector evidence without definition metadata retains its existing
+    strength semantics. Once an evidence item claims a definition/tier, its lifecycle
+    and provenance become mandatory before it can support a MALICIOUS verdict.
+    """
+    if ev.strength not in (EvidenceStrength.DEFINITIVE, EvidenceStrength.STRONG):
+        return False
+    tier = str(ev.validation_tier or ev.metadata.get("validation_tier") or "").strip().lower()
+    definition_id = str(ev.definition_id or "").strip()
+    if not tier and not definition_id:
+        return True
+
+    review_status = str(ev.metadata.get("review_status", "verified")).strip().lower()
+    if review_status != "verified":
+        return False
+    if ev.metadata.get("revoked") is True:
+        return False
+    if tier not in {"upstream_feed", "locally_curated", "independently_validated"}:
+        return False
+
+    confidence = str(
+        ev.confidence if ev.confidence != "unknown" else ev.metadata.get("confidence", "")
+    ).strip().lower()
+    if confidence not in {"high", "medium"}:
+        return False
+    if tier == "upstream_feed" and confidence != "high":
+        return False
+
+    expires_at = str(ev.metadata.get("expires_at") or "").strip()
+    if expires_at:
+        try:
+            expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            current = now or datetime.now(timezone.utc)
+            if current.tzinfo is None:
+                current = current.replace(tzinfo=timezone.utc)
+            if current >= expiry:
+                return False
+        except ValueError:
+            return False
+    return True
 
 
 def _summarize_evidence(evidence: list[DetectionEvidence]) -> tuple[dict[str, Any], ...]:
@@ -113,9 +160,7 @@ class VerdictPolicy:
 
         # 2. Definitive / strong evidence (verified SHA-256 malware hash or validated malware YARA rule)
         definitive_hits = [
-            e
-            for e in unique_evidence
-            if e.strength in (EvidenceStrength.DEFINITIVE, EvidenceStrength.STRONG)
+            e for e in unique_evidence if _is_trusted_threat_evidence(e)
         ]
         if definitive_hits:
             primary = sorted(
@@ -134,7 +179,17 @@ class VerdictPolicy:
             )
 
         # 3. Moderate evidence grouped by independent signal categories
-        moderate_hits = [e for e in unique_evidence if e.strength == EvidenceStrength.MODERATE]
+        # Untrusted definition-backed strong claims are downgraded to review-only
+        # moderate evidence. They remain visible and can contribute to suspicion, but
+        # cannot independently authorize MALICIOUS or automatic response.
+        moderate_hits = [
+            e for e in unique_evidence
+            if e.strength == EvidenceStrength.MODERATE
+            or (
+                e.strength in (EvidenceStrength.DEFINITIVE, EvidenceStrength.STRONG)
+                and not _is_trusted_threat_evidence(e)
+            )
+        ]
         weak_hits = [e for e in unique_evidence if e.strength == EvidenceStrength.WEAK_CONTEXT]
 
         distinct_moderate_engines = {e.engine for e in moderate_hits}
@@ -224,8 +279,7 @@ class VerdictPolicy:
             )
 
         has_strong_or_definitive = any(
-            ev.strength in (EvidenceStrength.DEFINITIVE, EvidenceStrength.STRONG)
-            and ev.category != "test_artifact"
+            ev.category != "test_artifact" and _is_trusted_threat_evidence(ev)
             for ev in result.evidence
         )
 
