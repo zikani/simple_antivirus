@@ -222,8 +222,8 @@ class SimilarityDetector(BaseDetector):
                         DetectionEvidence(
                             engine=self.name,
                             engine_version=self.version,
-                    detector_id=self.detector_id,
-                    detector_version=self.version,
+                            detector_id=self.detector_id,
+                            detector_version=self.version,
                             identifier="fuzzy_similarity_cluster",
                             category="similarity_fuzzy",
                             strength=EvidenceStrength.WEAK_CONTEXT,
