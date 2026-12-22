@@ -20,6 +20,7 @@ from sentinel.engine.integrations.windows_security_center import (
     WindowsProtectionStatus,
     WindowsSecurityIntegration,
 )
+from sentinel.engine.scanning.workers import get_pipeline_backpressure_metrics
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ class UnifiedProtectionStatus:
     realtime: dict[str, Any] = field(default_factory=dict)
     native: dict[str, Any] = field(default_factory=dict)
     windows: dict[str, Any] = field(default_factory=dict)
+    pipeline_backpressure: dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -97,6 +99,7 @@ class UnifiedProtectionStatus:
             "realtime": dict(self.realtime),
             "native": dict(self.native),
             "windows": dict(self.windows),
+            "pipeline_backpressure": dict(self.pipeline_backpressure),
         }
 
 
@@ -372,4 +375,5 @@ def aggregate_protection_health(
         realtime=rt_dict,
         native=audit,
         windows=win_dict,
+        pipeline_backpressure=get_pipeline_backpressure_metrics(),
     )

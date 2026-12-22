@@ -543,6 +543,209 @@ class WindowsSecurityIntegration:
 WindowsSecurityCenterBridge = WindowsSecurityIntegration
 
 
+class WSCLifecycleState(str, Enum):
+    """Section 13.4 Windows Security Center registration lifecycle states."""
+
+    NOT_REGISTERED = "not_registered"
+    PENDING = "pending"
+    REGISTERED = "registered"
+    HEALTH_REPORTING = "health_reporting"
+    DEREGISTERING = "deregistering"
+
+
+ALLOWED_WSC_TRANSITIONS: dict[WSCLifecycleState, frozenset[WSCLifecycleState]] = {
+    WSCLifecycleState.NOT_REGISTERED: frozenset({WSCLifecycleState.PENDING}),
+    WSCLifecycleState.PENDING: frozenset(
+        {WSCLifecycleState.REGISTERED, WSCLifecycleState.NOT_REGISTERED, WSCLifecycleState.DEREGISTERING}
+    ),
+    WSCLifecycleState.REGISTERED: frozenset(
+        {WSCLifecycleState.HEALTH_REPORTING, WSCLifecycleState.DEREGISTERING}
+    ),
+    WSCLifecycleState.HEALTH_REPORTING: frozenset(
+        {WSCLifecycleState.REGISTERED, WSCLifecycleState.DEREGISTERING}
+    ),
+    WSCLifecycleState.DEREGISTERING: frozenset({WSCLifecycleState.NOT_REGISTERED}),
+}
+
+
+@dataclass(frozen=True)
+class WSCLifecycleSnapshot:
+    state: WSCLifecycleState
+    health_gate_passed: bool
+    health_gate_reasons: tuple[str, ...]
+    orphan_detected: bool
+    last_error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state.value,
+            "health_gate_passed": self.health_gate_passed,
+            "health_gate_reasons": list(self.health_gate_reasons),
+            "orphan_detected": self.orphan_detected,
+            "last_error": self.last_error,
+        }
+
+
+class WSCLifecycleManager:
+    """Testable WSC registration lifecycle state machine (Section 13.4).
+
+    Never mutates OS Security Center state directly: ``_write_wsc_registration()``
+    intentionally raises ``NotImplementedError`` until an approved Microsoft-sanctioned
+    registration API is established.
+    """
+
+    def __init__(self, initial_state: WSCLifecycleState = WSCLifecycleState.NOT_REGISTERED) -> None:
+        self._state = initial_state
+        self._orphan_detected = False
+        self._last_error: Optional[str] = None
+        self._lock = threading.Lock()
+
+    @property
+    def state(self) -> WSCLifecycleState:
+        with self._lock:
+            return self._state
+
+    @staticmethod
+    def evaluate_health_gate(
+        *,
+        definitions_current: bool,
+        realtime_running: bool,
+        driver_loaded: bool,
+        fault_injection_passed: bool,
+    ) -> tuple[bool, tuple[str, ...]]:
+        reasons: list[str] = []
+        if not definitions_current:
+            reasons.append("Definitions are stale or unverified.")
+        if not realtime_running:
+            reasons.append("Real-time protection pipeline is not running.")
+        if not driver_loaded:
+            reasons.append("Kernel minifilter driver is not loaded or responsive.")
+        if not fault_injection_passed:
+            reasons.append("Section 12 fail-open fault-injection checks have not passed.")
+        return (len(reasons) == 0, tuple(reasons))
+
+    def _write_wsc_registration(self, *, register: bool) -> None:  # noqa: ARG002
+        """Intentionally unimplemented OS write boundary (requires MVI-sanctioned API)."""
+        raise NotImplementedError(
+            "Direct Windows Security Center registration writes are intentionally unimplemented "
+            "pending an approved, Microsoft-sanctioned integration path."
+        )
+
+    def transition(
+        self,
+        target: WSCLifecycleState,
+        *,
+        definitions_current: bool = False,
+        realtime_running: bool = False,
+        driver_loaded: bool = False,
+        fault_injection_passed: bool = False,
+    ) -> WSCLifecycleSnapshot:
+        gate_ok, gate_reasons = self.evaluate_health_gate(
+            definitions_current=definitions_current,
+            realtime_running=realtime_running,
+            driver_loaded=driver_loaded,
+            fault_injection_passed=fault_injection_passed,
+        )
+        with self._lock:
+            allowed = ALLOWED_WSC_TRANSITIONS.get(self._state, frozenset())
+            if target not in allowed:
+                msg = f"Invalid WSC lifecycle transition: {self._state.value} -> {target.value}"
+                self._last_error = msg
+                raise SecurityCenterError(msg)
+            if target in (WSCLifecycleState.REGISTERED, WSCLifecycleState.HEALTH_REPORTING) and not gate_ok:
+                msg = f"WSC health gate blocked transition to {target.value}: {'; '.join(gate_reasons)}"
+                self._last_error = msg
+                raise SecurityCenterError(msg)
+            self._state = target
+            self._last_error = None
+            return WSCLifecycleSnapshot(
+                state=self._state,
+                health_gate_passed=gate_ok,
+                health_gate_reasons=gate_reasons,
+                orphan_detected=self._orphan_detected,
+                last_error=self._last_error,
+            )
+
+    def reconcile_observed_state(
+        self,
+        *,
+        wmi_visible: bool,
+        provider_key_present: bool,
+        service_running: bool,
+        definitions_current: bool = False,
+        realtime_running: bool = False,
+        driver_loaded: bool = False,
+        fault_injection_passed: bool = False,
+    ) -> WSCLifecycleSnapshot:
+        """Derive lifecycle state from observed OS state and detect orphaned registrations."""
+        gate_ok, gate_reasons = self.evaluate_health_gate(
+            definitions_current=definitions_current,
+            realtime_running=realtime_running,
+            driver_loaded=driver_loaded,
+            fault_injection_passed=fault_injection_passed,
+        )
+        with self._lock:
+            orphan = bool((wmi_visible or provider_key_present) and not service_running)
+            self._orphan_detected = orphan
+            if not wmi_visible and not provider_key_present:
+                self._state = WSCLifecycleState.NOT_REGISTERED
+            elif orphan:
+                self._state = WSCLifecycleState.DEREGISTERING
+            elif wmi_visible and gate_ok:
+                self._state = WSCLifecycleState.HEALTH_REPORTING
+            elif wmi_visible:
+                self._state = WSCLifecycleState.REGISTERED
+            else:
+                self._state = WSCLifecycleState.PENDING
+            return WSCLifecycleSnapshot(
+                state=self._state,
+                health_gate_passed=gate_ok,
+                health_gate_reasons=gate_reasons,
+                orphan_detected=self._orphan_detected,
+                last_error=self._last_error,
+            )
+
+    def attempt_register(self) -> WSCLifecycleSnapshot:
+        """Transition to PENDING and invoke the unimplemented OS write boundary safely."""
+        with self._lock:
+            if self._state == WSCLifecycleState.NOT_REGISTERED:
+                self._state = WSCLifecycleState.PENDING
+        try:
+            self._write_wsc_registration(register=True)
+        except NotImplementedError as exc:
+            with self._lock:
+                self._last_error = str(exc)
+                self._state = WSCLifecycleState.NOT_REGISTERED
+                return WSCLifecycleSnapshot(
+                    state=self._state,
+                    health_gate_passed=False,
+                    health_gate_reasons=(str(exc),),
+                    orphan_detected=self._orphan_detected,
+                    last_error=self._last_error,
+                )
+        raise AssertionError("Unreachable: _write_wsc_registration must remain unimplemented.")
+
+    def deregister(self, *, residual_keys_present: bool = False) -> WSCLifecycleSnapshot:
+        """Transition safely through DEREGISTERING and flag any residual orphan keys."""
+        with self._lock:
+            if self._state != WSCLifecycleState.NOT_REGISTERED:
+                self._state = WSCLifecycleState.DEREGISTERING
+            self._orphan_detected = bool(residual_keys_present)
+            if not residual_keys_present:
+                self._state = WSCLifecycleState.NOT_REGISTERED
+                self._last_error = None
+            else:
+                self._last_error = "Residual WSC registration keys detected after deregistration."
+            return WSCLifecycleSnapshot(
+                state=self._state,
+                health_gate_passed=False,
+                health_gate_reasons=(),
+                orphan_detected=self._orphan_detected,
+                last_error=self._last_error,
+            )
+
+
+
 def _default_install_dir() -> Optional[Path]:
     if sys.platform != "win32":
         return None

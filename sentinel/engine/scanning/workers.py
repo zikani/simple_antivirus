@@ -18,6 +18,40 @@ TItem = TypeVar("TItem")
 TPrefetched = TypeVar("TPrefetched")
 TResult = TypeVar("TResult")
 
+_BACKPRESSURE_LOCK = threading.Lock()
+_BACKPRESSURE_STATE: dict[str, int] = {
+    "queue_full_events": 0,
+    "backpressure_waits": 0,
+    "last_queue_capacity": 0,
+}
+
+
+def _record_queue_full(*, capacity: int = 0) -> None:
+    with _BACKPRESSURE_LOCK:
+        _BACKPRESSURE_STATE["queue_full_events"] += 1
+        _BACKPRESSURE_STATE["backpressure_waits"] += 1
+        if capacity > 0:
+            _BACKPRESSURE_STATE["last_queue_capacity"] = int(capacity)
+
+
+def _record_queue_capacity(capacity: int) -> None:
+    with _BACKPRESSURE_LOCK:
+        _BACKPRESSURE_STATE["last_queue_capacity"] = int(capacity)
+
+
+def get_pipeline_backpressure_metrics() -> dict[str, int]:
+    """Return a thread-safe snapshot of bounded-queue saturation/backpressure counters."""
+    with _BACKPRESSURE_LOCK:
+        return dict(_BACKPRESSURE_STATE)
+
+
+def reset_pipeline_backpressure_metrics() -> None:
+    """Reset pipeline backpressure counters (primarily for tests)."""
+    with _BACKPRESSURE_LOCK:
+        _BACKPRESSURE_STATE["queue_full_events"] = 0
+        _BACKPRESSURE_STATE["backpressure_waits"] = 0
+        _BACKPRESSURE_STATE["last_queue_capacity"] = 0
+
 
 @contextmanager
 def apply_background_priority(enabled: bool = True) -> Iterator[str]:
@@ -105,7 +139,9 @@ def run_bounded_pipeline(
     Memory remains O(max_workers + queue_maxsize) regardless of total directory size.
     """
     max_in_flight = max(1, min(queue_maxsize, max_workers * 4))
-    item_queue: queue.Queue[Optional[TItem]] = queue.Queue(maxsize=max(2, queue_maxsize))
+    eff_maxsize = max(2, queue_maxsize)
+    _record_queue_capacity(eff_maxsize)
+    item_queue: queue.Queue[Optional[TItem]] = queue.Queue(maxsize=eff_maxsize)
     producer_error: list[BaseException] = []
 
     def _producer() -> None:
@@ -120,6 +156,7 @@ def run_bounded_pipeline(
                         item_queue.put(item, timeout=0.05)
                         break
                     except queue.Full:
+                        _record_queue_full(capacity=eff_maxsize)
                         continue
         except BaseException as exc:  # pragma: no cover
             producer_error.append(exc)
@@ -225,6 +262,7 @@ async def _drive_async_batches(
                         out_queue.put(res, timeout=0.05)
                         break
                     except queue.Full:
+                        _record_queue_full(capacity=out_queue.maxsize)
                         await asyncio.sleep(0.01)
             if batch_pause_seconds > 0.0 and not (cancellation_token and cancellation_token.is_cancelled):
                 await asyncio.sleep(batch_pause_seconds)
@@ -288,7 +326,9 @@ def run_async_batch_pipeline(
         with apply_background_priority(True):
             return inspect_fn(prep)
 
-    out_queue: queue.Queue[object] = queue.Queue(maxsize=max(8, int(queue_maxsize)))
+    eff_out_size = max(8, int(queue_maxsize))
+    _record_queue_capacity(eff_out_size)
+    out_queue: queue.Queue[object] = queue.Queue(maxsize=eff_out_size)
     sentinel = object()
     driver_error: list[BaseException] = []
 

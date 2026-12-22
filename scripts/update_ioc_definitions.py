@@ -1,20 +1,18 @@
 """Fetch real IOC data from public sources and merge it into data/signatures.json.
 
-Sources (all optional, enabled by default where possible):
-  * ESET malware-ioc  - https://github.com/eset/malware-ioc
-    Public repository of malware sample hashes grouped by campaign/family.
-    Each ``samples.sha256`` file contributes SHA-256 indicators with full
-    provenance (campaign path, upstream reference URL).
-  * MalwareBazaar      - https://mb-api.abuse.ch
-    Enabled automatically when the ``MALWAREBAZAAR_AUTH_KEY`` environment
-    variable is set (free key from https://auth.abuse.ch). Queries recent
-    additions and merges verified hashes.
-  * --extra-hashes     - Any additional local IOC file. Accepted formats:
-      - plain text / csv: one SHA-256 per line (a leading ``sha256`` token is
-        extracted; optional ``category,family`` CSV columns are honored)
-      - JSON: a list of objects with ``sha256`` plus optional ``category``,
-        ``family``, ``source``, ``identifier``, ``reference`` fields, or a
-        bare list of hash strings.
+Sources implemented in this script (all optional; provenance & license terms retained):
+  * ESET malware-ioc (``fetch_eset_malware_ioc``)      - https://github.com/eset/malware-ioc (BSD-2-Clause)
+  * GitHub SHA-256 feeds (``fetch_github_sha256_feed``) - configurable upstream public IOC repos
+  * Nextron signature-base (``fetch_nextron_signature_base``) - Detection Rule License (DRL 1.1)
+  * Sophos IOCs (``fetch_sophos_iocs``)                - https://github.com/sophoslabs/IoCs (Apache-2.0)
+  * Unit42 IOCs (``fetch_unit42_iocs``)                - https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel (MIT)
+  * StrangerealIntel (``fetch_strangereal_iocs``)      - https://github.com/StrangerealIntel/DailyIOC (MIT)
+  * AmnestyTech (``fetch_amnesty_iocs``)               - https://github.com/AmnestyTech/investigations (MIT)
+  * MalwareBazaar API (``fetch_malwarebazaar``)        - https://mb-api.abuse.ch (CC0; requires ``MALWAREBAZAAR_AUTH_KEY``)
+  * Bazaar mirror (``fetch_bazaar_mirror``)            - CC0 public mirror fallback
+  * URLhaus mirror (``fetch_urlhaus_mirror``)          - CC0 abuse.ch mirror feed
+  * Botvrij.eu (``fetch_botvrij_iocs``)                - CC-BY-SA-4.0 public IOC list
+  * --extra-hashes                                     - Any local JSON/CSV/text IOC file with provenance.
 
 Every candidate hash is validated through sentinel.engine.intelligence.validator
 before it is merged, so malformed digests, trivial/empty-content hashes, and

@@ -637,6 +637,185 @@ static __inline uint32_t sentinel_mf_emergency_revert_audit(
     return sentinel_mf_verdict_cache_bump_epoch(cache);
 }
 
+/*
+ * Section 13.2 — Independent enforcement surface controls & offline kill-switch.
+ * Additive API preserving SENTINEL_MF_PROTO_VERSION == 2 and all existing struct ABIs.
+ */
+#define SENTINEL_MF_SURFACE_NONE         0x00u
+#define SENTINEL_MF_SURFACE_REGISTRY     0x01u
+#define SENTINEL_MF_SURFACE_FILEOPEN     0x02u
+#define SENTINEL_MF_SURFACE_TAMPER_WRITE 0x04u
+#define SENTINEL_MF_SURFACE_ALL \
+    (SENTINEL_MF_SURFACE_REGISTRY | SENTINEL_MF_SURFACE_FILEOPEN | SENTINEL_MF_SURFACE_TAMPER_WRITE)
+
+typedef struct SentinelMfSurfacePolicy {
+    uint32_t enabled_surfaces;
+    uint32_t kill_switch_active;
+    uint32_t policy_version;
+    uint32_t decision_deadline_ms;
+    uint64_t kill_switch_activations;
+    uint64_t hard_allowlist_bypasses;
+    uint64_t fail_open_fallbacks;
+} SentinelMfSurfacePolicy;
+
+static __inline void sentinel_mf_surface_policy_init(SentinelMfSurfacePolicy* policy) {
+    if (!policy) {
+        return;
+    }
+    policy->enabled_surfaces = SENTINEL_MF_SURFACE_NONE;
+    policy->kill_switch_active = 0u;
+    policy->policy_version = 1u;
+    policy->decision_deadline_ms = 75u;
+    policy->kill_switch_activations = 0u;
+    policy->hard_allowlist_bypasses = 0u;
+    policy->fail_open_fallbacks = 0u;
+}
+
+static __inline int sentinel_mf_surface_policy_set(
+    SentinelMfSurfacePolicy* policy,
+    uint32_t surface_mask,
+    uint32_t enable,
+    uint32_t policy_version
+) {
+    if (!policy || (surface_mask & ~SENTINEL_MF_SURFACE_ALL) != 0u || surface_mask == 0u) {
+        return 0;
+    }
+    if (policy_version == 0u || policy_version < policy->policy_version) {
+        return 0;
+    }
+    if (enable && policy->kill_switch_active) {
+        return 0;
+    }
+    if (enable) {
+        policy->enabled_surfaces |= surface_mask;
+    } else {
+        policy->enabled_surfaces &= ~surface_mask;
+    }
+    policy->policy_version = policy_version;
+    return 1;
+}
+
+static __inline int sentinel_mf_surface_policy_rollback_surface(
+    SentinelMfSurfacePolicy* policy,
+    SentinelMfVerdictCache* cache,
+    uint32_t surface_mask
+) {
+    if (!policy || (surface_mask & ~SENTINEL_MF_SURFACE_ALL) != 0u || surface_mask == 0u) {
+        return 0;
+    }
+    policy->enabled_surfaces &= ~surface_mask;
+    policy->policy_version += 1u;
+    if ((surface_mask & SENTINEL_MF_SURFACE_FILEOPEN) != 0u && cache) {
+        sentinel_mf_verdict_cache_bump_epoch(cache);
+    }
+    return 1;
+}
+
+static __inline uint32_t sentinel_mf_engage_offline_kill_switch(
+    SentinelMfSurfacePolicy* policy,
+    SentinelMfRingBuffer* ring,
+    SentinelMfVerdictCache* cache
+) {
+    if (!policy || !ring || !cache) {
+        return 0u;
+    }
+    policy->kill_switch_active = 1u;
+    policy->enabled_surfaces = SENTINEL_MF_SURFACE_NONE;
+    policy->kill_switch_activations += 1u;
+    policy->policy_version += 1u;
+    ring->metrics.active_mode = SENTINEL_MF_MODE_TELEMETRY_ONLY;
+    return sentinel_mf_verdict_cache_bump_epoch(cache);
+}
+
+static __inline int sentinel_mf_is_hard_allowlisted_caller(
+    uint32_t caller_pid,
+    uint32_t protected_service_pid
+) {
+    if (caller_pid <= 4u) {
+        return 1;
+    }
+    if (protected_service_pid != 0u && caller_pid == protected_service_pid) {
+        return 1;
+    }
+    return 0;
+}
+
+static __inline SentinelMfVerdictAction sentinel_mf_evaluate_surface_decision(
+    SentinelMfSurfacePolicy* policy,
+    SentinelMfRingBuffer* ring,
+    SentinelMfVerdictCache* cache,
+    uint32_t surface_flag,
+    uint32_t caller_pid,
+    uint32_t protected_service_pid,
+    uint32_t is_paging_file,
+    uint32_t is_protected_path,
+    uint64_t path_hash,
+    uint32_t has_identity,
+    uint64_t volume_serial,
+    uint64_t file_size_bytes,
+    uint64_t mtime_ns,
+    uint32_t is_reparse_point,
+    uint32_t port_connected,
+    uint32_t service_timed_out,
+    uint32_t alloc_failed,
+    uint32_t current_tick_ms
+) {
+    if (!policy || !ring || !cache) {
+        return SENTINEL_MF_ACTION_ALLOW;
+    }
+    if (policy->kill_switch_active ||
+        ring->metrics.active_mode == SENTINEL_MF_MODE_TELEMETRY_ONLY) {
+        return SENTINEL_MF_ACTION_ALLOW;
+    }
+    /* Hard allow-list short-circuits before cache consultation. */
+    if (is_paging_file ||
+        is_reparse_point ||
+        sentinel_mf_is_hard_allowlisted_caller(caller_pid, protected_service_pid)) {
+        policy->hard_allowlist_bypasses += 1u;
+        return SENTINEL_MF_ACTION_ALLOW;
+    }
+    /* Protect Sentinel's own paths from accidental file-open self-denial. */
+    if (surface_flag == SENTINEL_MF_SURFACE_FILEOPEN && is_protected_path) {
+        policy->hard_allowlist_bypasses += 1u;
+        return SENTINEL_MF_ACTION_ALLOW;
+    }
+    /* Fault injection / fail-open safety: never deny on outage, timeout, or OOM. */
+    if (!port_connected || service_timed_out || alloc_failed) {
+        policy->fail_open_fallbacks += 1u;
+        ring->metrics.timeout_fallbacks += 1u;
+        return SENTINEL_MF_ACTION_AUDIT_LOG;
+    }
+    /* Independent surface gate: disabled surface downgrades to audit/allow. */
+    if ((policy->enabled_surfaces & surface_flag) == 0u) {
+        return (ring->metrics.active_mode == SENTINEL_MF_MODE_AUDIT_ONLY)
+            ? SENTINEL_MF_ACTION_AUDIT_LOG
+            : SENTINEL_MF_ACTION_ALLOW;
+    }
+    if (surface_flag == SENTINEL_MF_SURFACE_REGISTRY) {
+        return (ring->metrics.active_mode == SENTINEL_MF_MODE_CONTROLLED_ENFORCE)
+            ? SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS
+            : SENTINEL_MF_ACTION_AUDIT_LOG;
+    }
+    if (surface_flag == SENTINEL_MF_SURFACE_TAMPER_WRITE) {
+        return sentinel_mf_evaluate_tamper_write(ring, is_protected_path, 0u);
+    }
+    if (surface_flag == SENTINEL_MF_SURFACE_FILEOPEN) {
+        return sentinel_mf_evaluate_pre_create(
+            ring,
+            cache,
+            path_hash,
+            has_identity,
+            volume_serial,
+            file_size_bytes,
+            mtime_ns,
+            is_reparse_point,
+            port_connected,
+            current_tick_ms
+        );
+    }
+    return SENTINEL_MF_ACTION_ALLOW;
+}
+
 #ifdef __cplusplus
 }
 #endif

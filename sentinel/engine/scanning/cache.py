@@ -60,6 +60,8 @@ class ScanCache:
         self.max_entries = max(100, int(max_entries))
         self.ttl_seconds = max(1, int(ttl_seconds))
         self._lock = threading.RLock()
+        self._thread_local = threading.local()
+        self._open_connections: set[sqlite3.Connection] = set()
         self._pending_writes: list[tuple] = []
         self._batch_depth = 0
         self._batch_connection: Optional[sqlite3.Connection] = None
@@ -67,6 +69,7 @@ class ScanCache:
         self._misses = 0
         self._stores = 0
         self._corruption_recoveries = 0
+        self.journal_mode = "delete"
         self.hmac_key_path = self.db_path.parent / f".{self.db_path.stem}.hmac.key"
         self._hmac_key = self._load_or_create_hmac_key()
         self._init_schema()
@@ -147,6 +150,7 @@ class ScanCache:
                     pass
                 self._batch_connection = None
                 self._batch_depth = 0
+            self._close_all_thread_connections()
             self._pending_writes.clear()
             ts = int(time.time())
             for suffix in ("", "-wal", "-shm", "-journal"):
@@ -163,10 +167,55 @@ class ScanCache:
             self._corruption_recoveries += 1
             self._init_schema(allow_recover=False)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+    def _configure_connection(self, conn: sqlite3.Connection) -> None:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=5000")
+        try:
+            row = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            if row and str(row[0]).lower() == "wal":
+                self.journal_mode = "wal"
+                conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.OperationalError:
+            # Filesystem does not support WAL shared-memory sidecars; keep default rollback journal.
+            self.journal_mode = "delete"
+
+    def _close_all_thread_connections(self) -> None:
+        with self._lock:
+            conns = list(self._open_connections)
+            self._open_connections.clear()
+            self._thread_local = threading.local()
+        for conn in conns:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        """Close all cached SQLite connections owned by this ScanCache instance."""
+        with self._lock:
+            if self._batch_connection is not None:
+                try:
+                    self._batch_connection.close()
+                except Exception:
+                    pass
+                self._batch_connection = None
+                self._batch_depth = 0
+        self._close_all_thread_connections()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        conn: Optional[sqlite3.Connection] = getattr(self._thread_local, "conn", None)
+        if conn is not None:
+            return conn
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        self._configure_connection(conn)
+        with self._lock:
+            self._open_connections.add(conn)
+        self._thread_local.conn = conn
+        return conn
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        self._configure_connection(conn)
         return conn
 
     def _init_schema(self, *, allow_recover: bool = True) -> None:
@@ -382,12 +431,12 @@ class ScanCache:
         """
         row = None
         try:
-            with self._lock:
-                if self._batch_depth > 0 and self._batch_connection is not None:
+            if self._batch_depth > 0 and self._batch_connection is not None:
+                with self._lock:
                     row = self._batch_connection.execute(query, params).fetchone()
-                else:
-                    with closing(self._connect()) as conn:
-                        row = conn.execute(query, params).fetchone()
+            else:
+                conn = self._get_connection()
+                row = conn.execute(query, params).fetchone()
         except sqlite3.DatabaseError as exc:
             self._recover_corrupt_db(exc)
             self._misses += 1
@@ -655,8 +704,8 @@ class ScanCache:
         """
         row = None
         try:
-            with self._lock, closing(self._connect()) as conn:
-                row = conn.execute(query, params).fetchone()
+            conn = self._get_connection()
+            row = conn.execute(query, params).fetchone()
         except sqlite3.DatabaseError as exc:
             self._recover_corrupt_db(exc)
             self._misses += 1
@@ -812,8 +861,8 @@ class ScanCache:
             self._recover_corrupt_db(exc)
             return 0
 
-    def stats(self) -> dict[str, int]:
-        """Return dual-cache operational statistics including corruption recoveries."""
+    def stats(self) -> dict[str, int | str]:
+        """Return dual-cache operational statistics including corruption recoveries and journal mode."""
         with self._lock:
             return {
                 "entries": self.count(),
@@ -822,6 +871,7 @@ class ScanCache:
                 "misses": self._misses,
                 "stores": self._stores,
                 "corruption_recoveries": self._corruption_recoveries,
+                "journal_mode": self.journal_mode,
             }
 
 
@@ -842,4 +892,6 @@ def reset_shared_scan_cache() -> None:
     """Reset the cached singleton (primarily for test isolation)."""
     global _shared_cache_instance
     with _shared_cache_lock:
+        if _shared_cache_instance is not None:
+            _shared_cache_instance.close()
         _shared_cache_instance = None

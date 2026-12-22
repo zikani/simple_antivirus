@@ -150,6 +150,7 @@ def validate_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
     validation_tier = str(entry.get("validation_tier", default_tier)).strip().lower()
     reference = str(entry.get("reference", "")).strip()
     superseded_by = str(entry.get("superseded_by", "")).strip()
+    license_id = str(entry.get("license", "")).strip()
     revoked = bool(entry.get("revoked", False) or review_status == "revoked")
 
     if not source:
@@ -177,5 +178,190 @@ def validate_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
         "validation_tier": validation_tier,
         "reference": reference,
         "superseded_by": superseded_by,
+        "license": license_id,
         "revoked": revoked,
+    }
+
+
+_STRING_DEF_RE = re.compile(r'^\s*(\$[A-Za-z0-9_]+)\s*=\s*"((?:[^"\\]|\\.)*)"')
+_ANY_OF_THEM_RE = re.compile(r'\bany\s+of\s+them\b', re.IGNORECASE)
+_SINGLE_VAR_COND_RE = re.compile(r'^\s*(\$[A-Za-z0-9_]+)\s*$')
+
+
+def lint_yara_rule_structure(rule_name: str, rule_content: str) -> list[str]:
+    """Return structural quality warnings for overly broad YARA rules (Section 15.2).
+
+    Flags rules that can match on a single short (<6 byte) literal or an unrestricted
+    ``any of them`` condition over short literals unless explicitly marked with
+    ``review_status = "verified"`` and a non-empty ``rationale``.
+    """
+    if not isinstance(rule_content, str) or not rule_content.strip():
+        return [f"{rule_name}: empty rule content"]
+
+    meta = parse_yara_metadata(rule_content)
+    reviewed_exception = (
+        meta.get("review_status", "").lower() == "verified"
+        and bool(meta.get("rationale", "").strip())
+    )
+
+    literals: dict[str, str] = {}
+    condition_lines: list[str] = []
+    section = ""
+    for line in rule_content.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        if stripped.startswith("meta:"):
+            section = "meta"
+            continue
+        if stripped.startswith("strings:"):
+            section = "strings"
+            continue
+        if stripped.startswith("condition:"):
+            section = "condition"
+            rest = stripped[len("condition:"):].strip()
+            if rest:
+                condition_lines.append(rest)
+            continue
+        if section == "strings":
+            m = _STRING_DEF_RE.match(stripped)
+            if m:
+                literals[m.group(1)] = m.group(2)
+        elif section == "condition":
+            # Strip trailing closing brace of rule body
+            cleaned = stripped.rstrip("}").strip()
+            if cleaned:
+                condition_lines.append(cleaned)
+
+    condition_text = " ".join(condition_lines).strip()
+    if not condition_text:
+        return [f"{rule_name}: missing condition expression"]
+
+    findings: list[str] = []
+    short_vars = [name for name, val in literals.items() if len(val) < 6]
+
+    single_match = _SINGLE_VAR_COND_RE.match(condition_text)
+    if single_match and single_match.group(1) in short_vars:
+        findings.append(
+            f"{rule_name}: condition matches solely on short literal {single_match.group(1)}"
+        )
+
+    if _ANY_OF_THEM_RE.search(condition_text) and short_vars:
+        findings.append(
+            f"{rule_name}: unrestricted 'any of them' includes short literal(s): {', '.join(sorted(short_vars))}"
+        )
+
+    if reviewed_exception:
+        return []
+    return findings
+
+
+def validate_contextual_indicator(entry: dict[str, Any]) -> dict[str, Any]:
+    """Validate a contextual indicator and enforce ``weak_context`` strength (Section 15.3)."""
+    if not isinstance(entry, dict):
+        raise ValidationError("Contextual indicator entry must be a JSON object.")
+
+    kind = str(entry.get("kind", "")).strip()
+    value = str(entry.get("value", "")).strip()
+    source = str(entry.get("source", "")).strip()
+    strength = str(entry.get("strength", "weak_context")).strip().lower()
+    review_status = str(entry.get("review_status", "verified")).strip().lower()
+    rationale = str(entry.get("rationale", "")).strip()
+    license_id = str(entry.get("license", "")).strip()
+    added_at = validate_iso_timestamp(entry.get("added_at", ""), field_name="added_at")
+    expires_at = validate_iso_timestamp(entry.get("expires_at", ""), field_name="expires_at")
+    superseded_by = str(entry.get("superseded_by", "")).strip()
+    revoked = bool(entry.get("revoked", False) or review_status == "revoked")
+
+    if not kind or not value:
+        raise ValidationError("Contextual indicator requires non-empty 'kind' and 'value'.")
+    if not source:
+        raise ValidationError(f"Contextual indicator {kind}:{value!r} is missing 'source'.")
+    if review_status not in ALLOWED_REVIEW_STATUSES:
+        raise ValidationError(f"Invalid review_status {review_status!r} for contextual indicator.")
+    if strength != "weak_context":
+        if not (review_status == "verified" and rationale):
+            raise ValidationError(
+                f"Contextual indicator {kind}:{value!r} must use strength='weak_context' "
+                "unless explicitly verified with a documented rationale."
+            )
+
+    return {
+        "kind": kind,
+        "value": value,
+        "description": str(entry.get("description", "")).strip(),
+        "source": source,
+        "license": license_id,
+        "strength": strength,
+        "review_status": "revoked" if revoked else review_status,
+        "rationale": rationale,
+        "added_at": added_at,
+        "expires_at": expires_at,
+        "superseded_by": superseded_by,
+        "revoked": revoked,
+    }
+
+
+def analyze_definition_sources(data: dict[str, Any]) -> dict[str, Any]:
+    """Compute per-source counts, duplicate overlap, and freshness age (Section 15.4)."""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    seen_hashes: dict[str, str] = {}
+    per_source: dict[str, dict[str, Any]] = {}
+    total_entries = 0
+    duplicate_entries = 0
+    rejected_entries = 0
+
+    for raw in data.get("verified_definitions", []) or []:
+        total_entries += 1
+        if not isinstance(raw, dict):
+            rejected_entries += 1
+            continue
+        source = str(raw.get("source", "unknown")).strip() or "unknown"
+        digest = str(raw.get("sha256", "")).strip().lower()
+        added_at = str(raw.get("added_at", "")).strip()
+        bucket = per_source.setdefault(
+            source,
+            {
+                "total": 0,
+                "unique": 0,
+                "duplicates": 0,
+                "newest_entry": "",
+                "newest_age_days": None,
+                "has_license": 0,
+            },
+        )
+        bucket["total"] += 1
+        if str(raw.get("license", "")).strip():
+            bucket["has_license"] += 1
+        if digest in seen_hashes:
+            bucket["duplicates"] += 1
+            duplicate_entries += 1
+        else:
+            seen_hashes[digest] = source
+            bucket["unique"] += 1
+        if added_at:
+            try:
+                dt = datetime.fromisoformat(added_at.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                prev = bucket["newest_entry"]
+                if not prev:
+                    bucket["newest_entry"] = dt.isoformat()
+                    bucket["newest_age_days"] = max(0.0, (now - dt).total_seconds() / 86400.0)
+                else:
+                    prev_dt = datetime.fromisoformat(prev)
+                    if dt > prev_dt:
+                        bucket["newest_entry"] = dt.isoformat()
+                        bucket["newest_age_days"] = max(0.0, (now - dt).total_seconds() / 86400.0)
+            except ValueError:
+                rejected_entries += 1
+
+    return {
+        "total_entries": total_entries,
+        "unique_entries": len(seen_hashes),
+        "duplicate_entries": duplicate_entries,
+        "rejected_entries": rejected_entries,
+        "sources": per_source,
     }

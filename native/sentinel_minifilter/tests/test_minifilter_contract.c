@@ -310,6 +310,142 @@ static void test_tamper_write_and_emergency_audit_revert(void) {
     TEST_CHECK(sentinel_mf_evaluate_tamper_write(&ring, 1u, 0u) == SENTINEL_MF_ACTION_AUDIT_LOG);
 }
 
+static void test_independent_surfaces_kill_switch_and_fault_injection(void) {
+    SentinelMfSurfacePolicy policy;
+    SentinelMfRingBuffer ring;
+    SentinelMfVerdictCache cache;
+    SentinelMfVerdictUpdate upd;
+
+    sentinel_mf_surface_policy_init(&policy);
+    sentinel_mf_ring_init(&ring);
+    sentinel_mf_verdict_cache_init(&cache);
+
+    /* Defaults are strictly telemetry-only with zero enforcement surfaces enabled */
+    TEST_CHECK(policy.enabled_surfaces == SENTINEL_MF_SURFACE_NONE);
+    TEST_CHECK(policy.kill_switch_active == 0u);
+    TEST_CHECK(ring.metrics.active_mode == SENTINEL_MF_MODE_TELEMETRY_ONLY);
+
+    /* Enable REGISTRY and FILEOPEN independently */
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, SENTINEL_MF_SURFACE_REGISTRY, 1u, 2u) == 1);
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, SENTINEL_MF_SURFACE_FILEOPEN, 1u, 3u) == 1);
+    /* Reject policy version rollback */
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, SENTINEL_MF_SURFACE_FILEOPEN, 0u, 2u) == 0);
+    /* Reject unknown surface bit */
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, 0x80u, 1u, 4u) == 0);
+
+    ring.metrics.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
+    memset(&upd, 0, sizeof(upd));
+    upd.magic = SENTINEL_MF_VERDICT_MAGIC;
+    upd.path_hash = 0x1234ABCDULL;
+    upd.decision.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    upd.decision.policy_version = 1u;
+    upd.decision.volume_serial = 0x42u;
+    upd.decision.file_size_bytes = 68u;
+    upd.decision.mtime_ns = 7777u;
+    upd.decision.action = SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS;
+    upd.decision.expires_at_tick_ms = 50000u;
+    TEST_CHECK(sentinel_mf_verdict_cache_upsert(&cache, &upd) == 1);
+
+    /* Matching known-malicious fileopen denied when FILEOPEN surface is active */
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS
+    );
+
+    /* Hard allow-list short-circuits PID <= 4, protected service PID, paging file, reparse, protected path */
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            4u, 2000u, 0u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            2000u, 2000u, 0u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 1u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 1u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(policy.hard_allowlist_bypasses == 4u);
+
+    /* Fail-open fault injection: disconnect, timeout, and allocation failure all return AUDIT_LOG */
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 0u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 1u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 0u, 1u, 100u
+        ) == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+    TEST_CHECK(policy.fail_open_fallbacks == 3u);
+
+    /* Rolling back FILEOPEN bumps cache epoch and does NOT disable REGISTRY protection */
+    TEST_CHECK(sentinel_mf_surface_policy_rollback_surface(&policy, &cache, SENTINEL_MF_SURFACE_FILEOPEN) == 1);
+    TEST_CHECK((policy.enabled_surfaces & SENTINEL_MF_SURFACE_FILEOPEN) == 0u);
+    TEST_CHECK((policy.enabled_surfaces & SENTINEL_MF_SURFACE_REGISTRY) != 0u);
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_REGISTRY,
+            1000u, 2000u, 0u, 1u, 0u, 0u, 0u, 0u, 0u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS
+    );
+
+    /* Offline kill-switch forces TELEMETRY_ONLY, clears all surfaces, and blocks re-enable */
+    TEST_CHECK(sentinel_mf_engage_offline_kill_switch(&policy, &ring, &cache) == 3u);
+    TEST_CHECK(policy.kill_switch_active == 1u);
+    TEST_CHECK(policy.enabled_surfaces == SENTINEL_MF_SURFACE_NONE);
+    TEST_CHECK(ring.metrics.active_mode == SENTINEL_MF_MODE_TELEMETRY_ONLY);
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, SENTINEL_MF_SURFACE_REGISTRY, 1u, 99u) == 0);
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_REGISTRY,
+            1000u, 2000u, 0u, 1u, 0u, 0u, 0u, 0u, 0u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+
+    /* Null pointers fail open to ALLOW */
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            NULL, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0x1234ABCDULL, 1u, 0x42u, 68u, 7777u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+}
+
 int main(void) {
     test_ring_buffer_bounds_and_overflow_accounting();
     test_deadline_timeout_and_audit_mode_fallback();
@@ -317,6 +453,7 @@ int main(void) {
     test_pre_create_verdict_cache_enforcement_and_fail_open();
     test_defender_parity_ob_strip_registry_guard_and_cache_epoch();
     test_tamper_write_and_emergency_audit_revert();
+    test_independent_surfaces_kill_switch_and_fault_injection();
     printf("All minifilter contract tests passed.\n");
     return 0;
 }

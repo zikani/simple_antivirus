@@ -36,6 +36,7 @@ typedef struct _SENTINEL_FILTER_GLOBALS {
     volatile LONG Stopping;
     SentinelMfRingBuffer Ring;
     SentinelMfVerdictCache VerdictCache;
+    SentinelMfSurfacePolicy SurfacePolicy;
     SentinelMfDefenderStats DefenderStats;
 } SENTINEL_FILTER_GLOBALS;
 
@@ -475,15 +476,19 @@ static NTSTATUS SentinelRegistryCallback(
             CmCallbackReleaseKeyObjectIDEx(keyName);
         }
         if (isProtected) {
+            uint32_t regEnabled = 0u;
+            uint32_t killActive = 0u;
             ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
             activeMode = g_SentinelGlobals.Ring.metrics.active_mode;
             protectedPid = g_SentinelGlobals.DefenderStats.protected_service_pid;
+            regEnabled = (g_SentinelGlobals.SurfacePolicy.enabled_surfaces & SENTINEL_MF_SURFACE_REGISTRY);
+            killActive = g_SentinelGlobals.SurfacePolicy.kill_switch_active;
             ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
 
-            if (callerPid <= 4u || (protectedPid != 0u && callerPid == protectedPid)) {
+            if (killActive || sentinel_mf_is_hard_allowlisted_caller(callerPid, protectedPid)) {
                 return STATUS_SUCCESS;
             }
-            if (activeMode == SENTINEL_MF_MODE_CONTROLLED_ENFORCE) {
+            if (activeMode == SENTINEL_MF_MODE_CONTROLLED_ENFORCE && regEnabled != 0u) {
                 ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
                 g_SentinelGlobals.DefenderStats.cm_registry_blocks += 1u;
                 ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
@@ -695,6 +700,13 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
         return FLT_POSTOP_FINISHED_PROCESSING;
     }
 
+    if (FsRtlIsPagingFile(FltObjects->FileObject) ||
+        FlagOn(Data->Iopb->OperationFlags, SL_OPEN_PAGING_FILE) ||
+        FlagOn(Data->Iopb->Parameters.Create.Options, FILE_OPEN_REPARSE_POINT) ||
+        FlagOn(Data->Iopb->Parameters.Create.Options, FILE_OPEN_BY_FILE_ID)) {
+        return FLT_POSTOP_FINISHED_PROCESSING;
+    }
+
     RtlZeroMemory(&stdInfo, sizeof(stdInfo));
     RtlZeroMemory(&basicInfo, sizeof(basicInfo));
     qStatus = FltQueryInformationFile(
@@ -723,6 +735,14 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
                 (const uint16_t*)nameInfo->Name.Buffer,
                 (uint16_t)(nameInfo->Name.Length / sizeof(WCHAR))
             );
+            uint32_t isProtectedPath = (uint32_t)sentinel_mf_is_protected_sentinel_path(
+                (const uint16_t*)nameInfo->Name.Buffer,
+                (uint16_t)(nameInfo->Name.Length / sizeof(WCHAR))
+            );
+            PEPROCESS requestor = FltGetRequestorProcess(Data);
+            uint32_t callerPid = (requestor != NULL)
+                ? (uint32_t)(ULONG_PTR)PsGetProcessId(requestor)
+                : (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
             SentinelMfVerdictAction postAction;
             FltReleaseFileNameInformation(nameInfo);
 
@@ -731,9 +751,15 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
             ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
 
             ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
-            postAction = sentinel_mf_evaluate_pre_create(
+            postAction = sentinel_mf_evaluate_surface_decision(
+                &g_SentinelGlobals.SurfacePolicy,
                 &g_SentinelGlobals.Ring,
                 &g_SentinelGlobals.VerdictCache,
+                SENTINEL_MF_SURFACE_FILEOPEN,
+                callerPid,
+                g_SentinelGlobals.DefenderStats.protected_service_pid,
+                0u,
+                isProtectedPath,
                 pathHash,
                 1u,
                 0u,
@@ -743,6 +769,8 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
                     : 0u,
                 0u,
                 portConnected,
+                0u,
+                0u,
                 SentinelGetTickMs32()
             );
             ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
@@ -1195,6 +1223,7 @@ NTSTATUS DriverEntry(
     KeInitializeEvent(&g_SentinelGlobals.StopEvent, NotificationEvent, FALSE);
     sentinel_mf_ring_init(&g_SentinelGlobals.Ring);
     sentinel_mf_verdict_cache_init(&g_SentinelGlobals.VerdictCache);
+    sentinel_mf_surface_policy_init(&g_SentinelGlobals.SurfacePolicy);
     sentinel_mf_defender_stats_init(&g_SentinelGlobals.DefenderStats);
 
     status = FltRegisterFilter(DriverObject, &g_FilterRegistration, &g_SentinelGlobals.Filter);

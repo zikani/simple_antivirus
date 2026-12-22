@@ -57,6 +57,7 @@ class HashDefinition:
     revoked: bool = False
     superseded_by: str = ""
     reference: str = ""
+    license: str = ""
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class YaraRuleDefinition:
     expires_at: str = ""
     revoked: bool = False
     superseded_by: str = ""
+    license: str = ""
 
 
 _BASELINE_JSON_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
@@ -326,6 +328,13 @@ class DefinitionStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        try:
+            row = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            if row and str(row[0]).lower() == "wal":
+                conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.OperationalError:
+            pass
         return conn
 
     def _init_schema(self) -> None:
@@ -406,6 +415,7 @@ class DefinitionStore:
                 ("revoked", "INTEGER NOT NULL DEFAULT 0"),
                 ("superseded_by", "TEXT NOT NULL DEFAULT ''"),
                 ("reference", "TEXT NOT NULL DEFAULT ''"),
+                ("license", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col_name not in sha_cols:
                     conn.execute(f"ALTER TABLE sha256_definitions ADD COLUMN {col_name} {col_def}")
@@ -421,6 +431,7 @@ class DefinitionStore:
                 ("expires_at", "TEXT NOT NULL DEFAULT ''"),
                 ("revoked", "INTEGER NOT NULL DEFAULT 0"),
                 ("superseded_by", "TEXT NOT NULL DEFAULT ''"),
+                ("license", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col_name not in yara_cols:
                     conn.execute(f"ALTER TABLE yara_definitions ADD COLUMN {col_name} {col_def}")
