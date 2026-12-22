@@ -49,7 +49,10 @@ typedef enum SentinelMessageType {
     SENTINEL_MSG_EVENT_POLL = 10,
     SENTINEL_MSG_EVENT_EMPTY = 11,
     SENTINEL_MSG_PROCESS_EVENT = 12,
-    SENTINEL_MSG_VERDICT_UPDATE = 13
+    SENTINEL_MSG_VERDICT_UPDATE = 13,
+    SENTINEL_MSG_SURFACE_POLICY_UPDATE = 14,
+    SENTINEL_MSG_SURFACE_STATUS_QUERY = 15,
+    SENTINEL_MSG_SURFACE_STATUS_REPORT = 16
 } SentinelMessageType;
 
 typedef enum SentinelStatusCode {
@@ -214,6 +217,44 @@ typedef struct SentinelElamBootTelemetry {
     uint64_t early_boot_blocked_count;
 } SentinelElamBootTelemetry;
 
+/* Additive independent enforcement surface controls & offline kill-switch */
+#define SENTINEL_SURFACE_CFG_MAGIC        0x5346434Eu /* 'NCFS' */
+#define SENTINEL_SURFACE_NONE             0x00u
+#define SENTINEL_SURFACE_REGISTRY         0x01u
+#define SENTINEL_SURFACE_FILEOPEN         0x02u
+#define SENTINEL_SURFACE_TAMPER_WRITE     0x04u
+#define SENTINEL_SURFACE_ALL \
+    (SENTINEL_SURFACE_REGISTRY | SENTINEL_SURFACE_FILEOPEN | SENTINEL_SURFACE_TAMPER_WRITE)
+
+typedef enum SentinelSurfaceAction {
+    SENTINEL_SURFACE_ACTION_DISABLE = 0,
+    SENTINEL_SURFACE_ACTION_ENABLE = 1,
+    SENTINEL_SURFACE_ACTION_ROLLBACK = 2,
+    SENTINEL_SURFACE_ACTION_KILL_SWITCH = 3
+} SentinelSurfaceAction;
+
+typedef struct SentinelSurfacePolicyCommand {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t policy_version;
+    uint32_t surface_mask;
+    uint32_t action;
+    uint32_t flags;
+    uint32_t reserved;
+} SentinelSurfacePolicyCommand;
+
+typedef struct SentinelSurfaceStatus {
+    uint32_t protocol_version;
+    uint32_t enabled_surfaces;
+    uint32_t kill_switch_active;
+    uint32_t policy_version;
+    uint32_t active_mode;
+    uint32_t decision_deadline_ms;
+    uint64_t kill_switch_activations;
+    uint64_t hard_allowlist_bypasses;
+    uint64_t fail_open_fallbacks;
+} SentinelSurfaceStatus;
+
 SentinelStatusCode sentinel_validate_header(const SentinelMessageHeader* header);
 SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg);
 SentinelStatusCode sentinel_validate_policy_snapshot(
@@ -227,6 +268,10 @@ SentinelStatusCode sentinel_validate_driver_record(
 SentinelStatusCode sentinel_validate_kernel_verdict(
     const SentinelKernelVerdictUpdate* verdict,
     size_t verdict_size
+);
+SentinelStatusCode sentinel_validate_surface_command(
+    const SentinelSurfacePolicyCommand* cmd,
+    size_t cmd_size
 );
 SentinelStatusCode sentinel_validate_amsi_request(const SentinelAmsiInspectRequest* req);
 SentinelStatusCode sentinel_validate_wfp_event(const SentinelWfpNetworkEvent* evt);

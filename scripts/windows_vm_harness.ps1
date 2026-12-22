@@ -107,8 +107,33 @@ try {
     $svcInstalled = $false
 }
 
+$verifierQuery = ""
+$verifierQueryAvailable = $false
+try {
+    $verifierQuery = (& verifier /querysettings 2>&1 | Out-String).Trim()
+    $verifierQueryAvailable = ($LASTEXITCODE -eq 0)
+} catch {
+    $verifierQueryAvailable = $false
+}
+
+$poolmonCmd = Get-Command poolmon.exe -ErrorAction SilentlyContinue
+$poolmonAvailable = [bool]$poolmonCmd
+
+$latencySampleMs = $null
+if ($svcInstalled) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        & sc.exe query SentinelService | Out-Null
+        $sw.Stop()
+        $latencySampleMs = [math]::Round($sw.Elapsed.TotalMilliseconds, 2)
+    } catch {
+        $sw.Stop()
+        $latencySampleMs = $null
+    }
+}
+
 $report = @{
-    schema_version = "1.0.0"
+    schema_version = "1.1.0"
     generated_at_utc = (Get-Date).ToUniversalTime().ToString("o")
     host = @{
         os_caption = $osCaption
@@ -128,9 +153,35 @@ $report = @{
         sentinel_service = @{
             installed = $svcInstalled
             query_output = $svcQuery.Trim()
+            query_latency_ms = $latencySampleMs
         }
         sentinel_minifilter = $mfResult
         sentinel_wfp = $wfpResult
+    }
+    acceptance_checks = @{
+        independent_surface_rollback = @{
+            status = if ($RunLabScripts -and $mfResult.loaded) { "manual_review_required" } else { "not_run" }
+            command_hint = "sentinel kernel surface --rollback fileopen"
+            note = "Verify rolling back FILEOPEN leaves REGISTRY and TAMPER_WRITE policy state unchanged."
+        }
+        offline_kill_switch = @{
+            status = if ($RunLabScripts -and $mfResult.loaded) { "manual_review_required" } else { "not_run" }
+            command_hint = "sentinel kernel kill-switch"
+            note = "Verify active_mode transitions to telemetry_only, enabled_surfaces=0, and re-enable is rejected."
+        }
+        fail_open_service_stop = @{
+            status = if ($RunLabScripts -and $svcInstalled) { "manual_review_required" } else { "not_run" }
+            note = "Stop SentinelService and confirm file opens and outbound network traffic continue unaffected."
+        }
+        pool_tag_leak_check = @{
+            status = if ($poolmonAvailable) { "manual_review_required" } else { "not_run" }
+            poolmon_available = $poolmonAvailable
+            tags = @("SnMf", "SnWf")
+        }
+        driver_verifier_snapshot = @{
+            available = $verifierQueryAvailable
+            output = $verifierQuery
+        }
     }
     diagnostics = @{
         minidump_dir = $minidumpDir

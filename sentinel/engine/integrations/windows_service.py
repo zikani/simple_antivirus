@@ -97,6 +97,9 @@ class MessageType(str, Enum):
     EVENT_EMPTY = "event_empty"
     PROCESS_EVENT = "process_event"
     VERDICT_UPDATE = "verdict_update"
+    SURFACE_POLICY_UPDATE = "surface_policy_update"
+    SURFACE_STATUS_QUERY = "surface_status_query"
+    SURFACE_STATUS_REPORT = "surface_status_report"
 
 
 class StatusCode(str, Enum):
@@ -117,6 +120,84 @@ class PolicyMode(str, Enum):
     TELEMETRY_ONLY = "telemetry_only"
     AUDIT_ONLY = "audit_only"
     CONTROLLED_ENFORCE = "controlled_enforce"
+
+
+SURFACE_CFG_MAGIC = 0x5346434E
+
+
+class SurfaceFlag(IntFlag):
+    NONE = 0x00
+    REGISTRY = 0x01
+    FILEOPEN = 0x02
+    TAMPER_WRITE = 0x04
+    ALL = 0x07
+
+
+class SurfaceAction(int, Enum):
+    DISABLE = 0
+    ENABLE = 1
+    ROLLBACK = 2
+    KILL_SWITCH = 3
+
+
+@dataclass(frozen=True)
+class SurfaceStatus:
+    """Read-only snapshot of independent kernel enforcement surfaces & kill-switch."""
+
+    protocol_version: int = PROTOCOL_VERSION
+    enabled_surfaces: int = 0
+    kill_switch_active: bool = False
+    policy_version: int = 1
+    active_mode: PolicyMode = PolicyMode.TELEMETRY_ONLY
+    decision_deadline_ms: int = DEFAULT_DEADLINE_MS
+    kill_switch_activations: int = 0
+    hard_allowlist_bypasses: int = 0
+    fail_open_fallbacks: int = 0
+    driver_connected: bool = False
+    implementation_status: str = "implemented_not_validated"
+
+    def active_surface_names(self) -> list[str]:
+        names: list[str] = []
+        if self.enabled_surfaces & int(SurfaceFlag.REGISTRY):
+            names.append("registry")
+        if self.enabled_surfaces & int(SurfaceFlag.FILEOPEN):
+            names.append("fileopen")
+        if self.enabled_surfaces & int(SurfaceFlag.TAMPER_WRITE):
+            names.append("tamper_write")
+        return names
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "protocol_version": int(self.protocol_version),
+            "enabled_surfaces": int(self.enabled_surfaces),
+            "active_surfaces": self.active_surface_names(),
+            "kill_switch_active": bool(self.kill_switch_active),
+            "policy_version": int(self.policy_version),
+            "active_mode": self.active_mode.value,
+            "decision_deadline_ms": int(self.decision_deadline_ms),
+            "kill_switch_activations": int(self.kill_switch_activations),
+            "hard_allowlist_bypasses": int(self.hard_allowlist_bypasses),
+            "fail_open_fallbacks": int(self.fail_open_fallbacks),
+            "driver_connected": bool(self.driver_connected),
+            "implementation_status": self.implementation_status,
+        }
+
+
+def parse_surface_flag(name: str) -> SurfaceFlag:
+    normalized = name.strip().lower().replace("-", "_")
+    mapping = {
+        "registry": SurfaceFlag.REGISTRY,
+        "fileopen": SurfaceFlag.FILEOPEN,
+        "file_open": SurfaceFlag.FILEOPEN,
+        "tamper_write": SurfaceFlag.TAMPER_WRITE,
+        "tamper": SurfaceFlag.TAMPER_WRITE,
+        "all": SurfaceFlag.ALL,
+    }
+    if normalized not in mapping:
+        raise ValueError(
+            f"Unknown kernel surface {name!r}; expected one of: registry, fileopen, tamper_write"
+        )
+    return mapping[normalized]
 
 
 class TimeoutFallback(str, Enum):
@@ -714,6 +795,9 @@ _MESSAGE_TYPE_TO_INT = {
     MessageType.EVENT_EMPTY: 11,
     MessageType.PROCESS_EVENT: 12,
     MessageType.VERDICT_UPDATE: 13,
+    MessageType.SURFACE_POLICY_UPDATE: 14,
+    MessageType.SURFACE_STATUS_QUERY: 15,
+    MessageType.SURFACE_STATUS_REPORT: 16,
 }
 _INT_TO_MESSAGE_TYPE = {v: k for k, v in _MESSAGE_TYPE_TO_INT.items()}
 
@@ -847,12 +931,40 @@ class CBinaryKernelVerdictUpdate(ctypes.LittleEndianStructure):
     ]
 
 
+class CBinarySurfacePolicyCommand(ctypes.Structure):
+    _fields_ = [
+        ("magic", ctypes.c_uint32),
+        ("protocol_version", ctypes.c_uint32),
+        ("policy_version", ctypes.c_uint32),
+        ("surface_mask", ctypes.c_uint32),
+        ("action", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+    ]
+
+
+class CBinarySurfaceStatus(ctypes.Structure):
+    _fields_ = [
+        ("protocol_version", ctypes.c_uint32),
+        ("enabled_surfaces", ctypes.c_uint32),
+        ("kill_switch_active", ctypes.c_uint32),
+        ("policy_version", ctypes.c_uint32),
+        ("active_mode", ctypes.c_uint32),
+        ("decision_deadline_ms", ctypes.c_uint32),
+        ("kill_switch_activations", ctypes.c_uint64),
+        ("hard_allowlist_bypasses", ctypes.c_uint64),
+        ("fail_open_fallbacks", ctypes.c_uint64),
+    ]
+
+
 class BinaryProtocolCodec:
     """Packs/unpacks exact C ABI SentinelIpcMessage, SentinelPolicySnapshot, and Health structs."""
 
     IPC_MESSAGE_SIZE = ctypes.sizeof(CBinaryIpcMessage)
     DRIVER_RECORD_SIZE = ctypes.sizeof(CBinaryDriverRecordWire)
     VERDICT_UPDATE_SIZE = ctypes.sizeof(CBinaryKernelVerdictUpdate)
+    SURFACE_CMD_SIZE = ctypes.sizeof(CBinarySurfacePolicyCommand)
+    SURFACE_STATUS_SIZE = ctypes.sizeof(CBinarySurfaceStatus)
     HEALTH_SIZE = ctypes.sizeof(CBinaryServiceHealth)
     POLICY_SIZE = ctypes.sizeof(CBinaryPolicySnapshot)
 
@@ -974,6 +1086,45 @@ class BinaryProtocolCodec:
             payload={},
         )
         return cls.encode_ipc_message(msg, raw_payload=bytes(upd))
+
+    @classmethod
+    def encode_surface_policy_command(
+        cls,
+        *,
+        action: SurfaceAction | int,
+        surface_mask: SurfaceFlag | int = SurfaceFlag.NONE,
+        policy_version: int = 2,
+        request_id: str = "surface-cmd",
+    ) -> bytes:
+        act = int(action)
+        mask = int(surface_mask)
+        if act < int(SurfaceAction.DISABLE) or act > int(SurfaceAction.KILL_SWITCH):
+            raise ProtocolValidationError(
+                StatusCode.INVALID_TYPE, f"Invalid surface action: {act}"
+            )
+        if act != int(SurfaceAction.KILL_SWITCH):
+            if mask == 0 or (mask & ~int(SurfaceFlag.ALL)) != 0:
+                raise ProtocolValidationError(
+                    StatusCode.POLICY_REJECTED, f"Invalid surface_mask: {mask:#x}"
+                )
+        cmd = CBinarySurfacePolicyCommand()
+        cmd.magic = SURFACE_CFG_MAGIC
+        cmd.protocol_version = PROTOCOL_VERSION
+        cmd.policy_version = max(0, int(policy_version))
+        cmd.surface_mask = mask & 0xFFFFFFFF
+        cmd.action = act & 0xFFFFFFFF
+        cmd.flags = 0
+        cmd.reserved = 0
+        msg = DriverMessage(
+            protocol_version=PROTOCOL_VERSION,
+            message_type=MessageType.SURFACE_POLICY_UPDATE,
+            payload_length=cls.SURFACE_CMD_SIZE,
+            request_id=request_id,
+            correlation_id="surface-policy",
+            timestamp_utc_ns=time.time_ns(),
+            payload={},
+        )
+        return cls.encode_ipc_message(msg, raw_payload=bytes(cmd))
 
     @classmethod
     def encode_ipc_message(
@@ -1140,6 +1291,25 @@ class BinaryProtocolCodec:
                 rejected_messages=int(ch.rejected_messages),
                 disconnect_count=int(ch.disconnect_count),
                 timeout_fallbacks=int(ch.timeout_fallbacks),
+            ).to_dict()
+        elif (
+            msg_type == MessageType.SURFACE_STATUS_REPORT
+            and plen == cls.SURFACE_STATUS_SIZE
+        ):
+            raw_s = bytes(cmsg.payload[: cls.SURFACE_STATUS_SIZE])
+            cs = CBinarySurfaceStatus.from_buffer_copy(raw_s)
+            pol_mode = _INT_TO_POLICY_MODE.get(cs.active_mode, PolicyMode.TELEMETRY_ONLY)
+            payload_dict = SurfaceStatus(
+                protocol_version=int(cs.protocol_version),
+                enabled_surfaces=int(cs.enabled_surfaces),
+                kill_switch_active=bool(cs.kill_switch_active),
+                policy_version=int(cs.policy_version),
+                active_mode=pol_mode,
+                decision_deadline_ms=int(cs.decision_deadline_ms),
+                kill_switch_activations=int(cs.kill_switch_activations),
+                hard_allowlist_bypasses=int(cs.hard_allowlist_bypasses),
+                fail_open_fallbacks=int(cs.fail_open_fallbacks),
+                driver_connected=False,
             ).to_dict()
         elif plen > 0 and msg_type != MessageType.POLICY_SNAPSHOT_PUSH:
             raw_p = bytes(cmsg.payload[:plen])
@@ -1314,6 +1484,72 @@ class NativeServiceTransport:
             timeout_fallbacks=int(p["timeout_fallbacks"]),
         )
         return reply.status_code, health
+
+    def send_surface_command(
+        self,
+        *,
+        action: SurfaceAction | int,
+        surface_mask: SurfaceFlag | int = SurfaceFlag.NONE,
+        policy_version: int = 2,
+    ) -> tuple[StatusCode, Optional[SurfaceStatus]]:
+        req_id = f"surf-{time.time_ns()}"
+        raw_req = BinaryProtocolCodec.encode_surface_policy_command(
+            action=action,
+            surface_mask=surface_mask,
+            policy_version=policy_version,
+            request_id=req_id,
+        )
+        raw_reply = self.exchange(raw_req)
+        reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.request_id != req_id:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD,
+                f"IPC surface command request_id mismatch: expected {req_id}, got {reply.request_id}",
+            )
+        if reply.message_type != MessageType.SURFACE_STATUS_REPORT or not reply.payload:
+            return reply.status_code, None
+        return reply.status_code, _surface_status_from_payload(reply.payload)
+
+    def query_surface_status(self) -> tuple[StatusCode, Optional[SurfaceStatus]]:
+        req_id = f"surfq-{time.time_ns()}"
+        req = DriverMessage(
+            protocol_version=PROTOCOL_VERSION,
+            message_type=MessageType.SURFACE_STATUS_QUERY,
+            payload_length=0,
+            request_id=req_id,
+            correlation_id="surface-query",
+            timestamp_utc_ns=time.time_ns(),
+        )
+        raw_reply = self.exchange(BinaryProtocolCodec.encode_ipc_message(req))
+        reply = BinaryProtocolCodec.decode_ipc_message(raw_reply)
+        if reply.request_id != req_id:
+            raise ProtocolValidationError(
+                StatusCode.MALFORMED_PAYLOAD,
+                f"IPC surface query request_id mismatch: expected {req_id}, got {reply.request_id}",
+            )
+        if reply.message_type != MessageType.SURFACE_STATUS_REPORT or not reply.payload:
+            return reply.status_code, None
+        return reply.status_code, _surface_status_from_payload(reply.payload)
+
+
+def _surface_status_from_payload(payload: dict[str, Any]) -> SurfaceStatus:
+    mode_raw = payload.get("active_mode", PolicyMode.TELEMETRY_ONLY.value)
+    try:
+        mode = PolicyMode(mode_raw)
+    except ValueError:
+        mode = PolicyMode.TELEMETRY_ONLY
+    return SurfaceStatus(
+        protocol_version=int(payload.get("protocol_version", PROTOCOL_VERSION)),
+        enabled_surfaces=int(payload.get("enabled_surfaces", 0)),
+        kill_switch_active=bool(payload.get("kill_switch_active", False)),
+        policy_version=int(payload.get("policy_version", 1)),
+        active_mode=mode,
+        decision_deadline_ms=int(payload.get("decision_deadline_ms", DEFAULT_DEADLINE_MS)),
+        kill_switch_activations=int(payload.get("kill_switch_activations", 0)),
+        hard_allowlist_bypasses=int(payload.get("hard_allowlist_bypasses", 0)),
+        fail_open_fallbacks=int(payload.get("fail_open_fallbacks", 0)),
+        driver_connected=bool(payload.get("driver_connected", False)),
+    )
 
 
 def _configure_kernel32(kernel32: Any) -> Any:
@@ -2846,3 +3082,107 @@ class NativeComponentManager:
         except NativeComponentError:
             pass
         return self.delete_service()
+
+    # -- Independent kernel surface controls & kill-switch -------------------------
+    def _open_ipc_transport(
+        self,
+        *,
+        transport: Optional[NativeServiceTransport] = None,
+        socket_path: Optional[Path] = None,
+    ) -> NativeServiceTransport:
+        if transport is not None:
+            return transport
+        if socket_path is not None:
+            return UnixDomainServiceTransport(socket_path)
+        self._require_windows_elevated("Kernel surface control")
+        return WindowsNamedPipeTransport()
+
+    def query_surface_status(
+        self,
+        *,
+        transport: Optional[NativeServiceTransport] = None,
+        socket_path: Optional[Path] = None,
+    ) -> dict[str, Any]:
+        """Return read-only surface policy status; defaults honestly when disconnected."""
+        if transport is None and socket_path is None and not self.is_supported():
+            return {
+                **SurfaceStatus().to_dict(),
+                "ipc_connected": False,
+                "control_channel": "cli_only_windows_elevated",
+                "note": "Non-Windows host; kernel surface enforcement is unavailable.",
+            }
+        try:
+            tr = (
+                transport
+                if transport is not None
+                else (
+                    UnixDomainServiceTransport(socket_path)
+                    if socket_path is not None
+                    else WindowsNamedPipeTransport()
+                )
+            )
+            code, st = tr.query_surface_status()
+            if code == StatusCode.OK and st is not None:
+                return {
+                    **st.to_dict(),
+                    "ipc_connected": True,
+                    "control_channel": "cli_only",
+                    "note": "Surface controls are opt-in via CLI only; desktop UI is read-only.",
+                }
+            return {
+                **SurfaceStatus().to_dict(),
+                "ipc_connected": False,
+                "ipc_status": code.value,
+                "control_channel": "cli_only",
+                "note": f"Service returned {code.value} for surface status query.",
+            }
+        except Exception as exc:
+            return {
+                **SurfaceStatus().to_dict(),
+                "ipc_connected": False,
+                "control_channel": "cli_only",
+                "note": f"Native service IPC unavailable: {exc}",
+            }
+
+    def apply_surface_command(
+        self,
+        *,
+        action: SurfaceAction,
+        surface: SurfaceFlag = SurfaceFlag.NONE,
+        policy_version: int = 2,
+        transport: Optional[NativeServiceTransport] = None,
+        socket_path: Optional[Path] = None,
+    ) -> dict[str, Any]:
+        """Send an opt-in surface control or offline kill-switch command over IPC."""
+        tr = self._open_ipc_transport(transport=transport, socket_path=socket_path)
+        try:
+            code, st = tr.send_surface_command(
+                action=action,
+                surface_mask=surface,
+                policy_version=policy_version,
+            )
+        except Exception as exc:
+            raise NativeComponentError(f"Surface control IPC failed: {exc}") from exc
+        if code != StatusCode.OK or st is None:
+            raise NativeComponentError(f"Surface command rejected by service: {code.value}")
+        return {
+            **st.to_dict(),
+            "ipc_connected": True,
+            "action_applied": action.name.lower(),
+            "control_channel": "cli_only",
+        }
+
+    def engage_kill_switch(
+        self,
+        *,
+        transport: Optional[NativeServiceTransport] = None,
+        socket_path: Optional[Path] = None,
+    ) -> dict[str, Any]:
+        """Engage the offline kernel kill-switch (forces telemetry_only & clears surfaces)."""
+        return self.apply_surface_command(
+            action=SurfaceAction.KILL_SWITCH,
+            surface=SurfaceFlag.NONE,
+            policy_version=0,
+            transport=transport,
+            socket_path=socket_path,
+        )

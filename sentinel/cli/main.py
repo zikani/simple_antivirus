@@ -823,10 +823,80 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
     from sentinel.engine.integrations.windows_service import (
         NativeComponentError,
         NativeComponentManager,
+        SurfaceAction,
+        SurfaceFlag,
+        parse_surface_flag,
     )
 
     sub = getattr(args, "kernel_cmd", "status")
+    sock_raw = getattr(args, "socket_path", None)
+    socket_path = Path(sock_raw) if sock_raw else None
     mgr = NativeComponentManager(service_bin_path=getattr(args, "service_bin", None))
+
+    if sub == "surface":
+        enable_name = getattr(args, "enable", None)
+        disable_name = getattr(args, "disable", None)
+        rollback_name = getattr(args, "rollback", None)
+        selected = [x for x in (enable_name, disable_name, rollback_name) if x]
+        if len(selected) > 1:
+            print("Specify only one of --enable, --disable, or --rollback.", file=sys.stderr)
+            return EXIT_ERROR
+        try:
+            if not selected:
+                payload = mgr.query_surface_status(socket_path=socket_path)
+            else:
+                if enable_name:
+                    action, target = SurfaceAction.ENABLE, parse_surface_flag(enable_name)
+                elif disable_name:
+                    action, target = SurfaceAction.DISABLE, parse_surface_flag(disable_name)
+                else:
+                    action, target = SurfaceAction.ROLLBACK, parse_surface_flag(str(rollback_name))
+                payload = mgr.apply_surface_command(
+                    action=action,
+                    surface=target,
+                    policy_version=int(getattr(args, "policy_version", 2)),
+                    socket_path=socket_path,
+                )
+        except (NativeComponentError, ValueError) as exc:
+            err_payload = {"error": str(exc), "kernel_cmd": sub}
+            if args.json:
+                print(json.dumps(err_payload, indent=2))
+            else:
+                print(f"Kernel surface error: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Kernel surface policy ({payload.get('implementation_status')}):")
+            print(f"  Mode:              {payload.get('active_mode')}")
+            print(f"  Enabled surfaces:  {', '.join(payload.get('active_surfaces') or []) or 'none'}")
+            print(f"  Kill-switch:       {payload.get('kill_switch_active')}")
+            print(f"  Policy version:    {payload.get('policy_version')}")
+            print(f"  IPC connected:     {payload.get('ipc_connected')}")
+            if payload.get("note"):
+                print(f"  note: {payload['note']}")
+        return EXIT_CLEAN
+
+    if sub == "kill-switch":
+        try:
+            payload = mgr.engage_kill_switch(socket_path=socket_path)
+        except NativeComponentError as exc:
+            err_payload = {"error": str(exc), "kernel_cmd": sub}
+            if args.json:
+                print(json.dumps(err_payload, indent=2))
+            else:
+                print(f"Kernel kill-switch error: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print("Kernel offline kill-switch engaged:")
+            print(f"  Mode:              {payload.get('active_mode')}")
+            print(f"  Enabled surfaces:  {', '.join(payload.get('active_surfaces') or []) or 'none'}")
+            print(f"  Kill-switch:       {payload.get('kill_switch_active')}")
+            print(f"  Activations:       {payload.get('kill_switch_activations')}")
+        return EXIT_CLEAN
+
     try:
         if sub == "status":
             status = mgr.query_status()
@@ -853,6 +923,8 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     data = status.to_dict()
+    if sub == "status":
+        data["surface_policy"] = mgr.query_surface_status(socket_path=socket_path)
     if args.json:
         print(json.dumps(data, indent=2))
     else:
@@ -861,6 +933,13 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
         print(f"  Elevated:          {data['is_elevated']}")
         print(f"  Service:           {data['service_name']} installed={data['service_installed']} state={data['service_state']} pid={data['service_pid']}")
         print(f"  Minifilter:        {data['driver_name']} loaded={data['driver_loaded']}")
+        if "surface_policy" in data:
+            sp = data["surface_policy"]
+            print(
+                f"  Surface policy:    mode={sp.get('active_mode')} "
+                f"surfaces={','.join(sp.get('active_surfaces') or []) or 'none'} "
+                f"kill_switch={sp.get('kill_switch_active')}"
+            )
         for inst in data["driver_instances"]:
             print(f"    instance: {inst}")
         for note in data["notes"]:
@@ -899,15 +978,71 @@ def _cmd_diagnostics(args: argparse.Namespace) -> int:
         else:
             caps = bundle.get("capabilities", {}).get("summary", {})
             prot = bundle.get("protection_health", {})
+            ds = bundle.get("definition_sources", {})
+            sp = bundle.get("kernel_surface_policy", {})
             print(f"Sentinel support diagnostics (schema={bundle['schema_version']}, redacted={bundle['redacted']}):")
             print(f"  App / Engine:   {bundle['app_version']} / {bundle['engine']['engine_version']}")
             print(f"  Platform:       {bundle['runtime']['system']} {bundle['runtime']['machine']} (Python {bundle['runtime']['python_version']})")
             print(f"  Protection:     {prot.get('state')} (scope={prot.get('coverage_scope')})")
             print(f"  Capabilities:   implemented={caps.get('implemented')}/{caps.get('total')}, validated={caps.get('validated')}")
+            print(
+                f"  Definitions:    entries={ds.get('total_entries', 0)} "
+                f"unique={ds.get('unique_entries', 0)} "
+                f"dupes={ds.get('duplicate_entries', 0)} "
+                f"license_cov={ds.get('license_coverage_pct', 0.0)}%"
+            )
+            print(
+                f"  Kernel surface: mode={sp.get('active_mode', 'telemetry_only')} "
+                f"surfaces={','.join(sp.get('active_surfaces') or []) or 'none'} "
+                f"kill_switch={sp.get('kill_switch_active', False)}"
+            )
             print(f"  Detectors:      {len(bundle['engine'].get('detectors', []))}")
         return EXIT_CLEAN
     finally:
         engine.shutdown()
+
+
+def _cmd_definitions(args: argparse.Namespace) -> int:
+    from sentinel.engine.diagnostics import collect_definition_freshness_report
+
+    sig_arg = getattr(args, "signatures", None)
+    def_health: Optional[dict[str, object]] = None
+    try:
+        engine = _build_engine(args)
+        try:
+            def_health = engine.get_definition_health()
+        finally:
+            engine.shutdown()
+    except Exception:
+        def_health = None
+
+    report = collect_definition_freshness_report(
+        signatures_path=Path(sig_arg) if sig_arg else None,
+        def_health=def_health,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return EXIT_CLEAN
+
+    print(f"Definition source freshness report ({report.get('signatures_path')}):")
+    print(f"  Entries:         {report.get('total_entries', 0)} total, {report.get('unique_entries', 0)} unique, {report.get('duplicate_entries', 0)} duplicates")
+    print(
+        f"  License meta:    {report.get('license_present_entries', 0)} present / "
+        f"{report.get('license_missing_entries', 0)} missing "
+        f"({report.get('license_coverage_pct', 0.0)}%)"
+    )
+    print(
+        f"  YARA rules:      {report.get('yara_rules', 0)} total "
+        f"(license present={report.get('yara_license_present', 0)}, missing={report.get('yara_license_missing', 0)})"
+    )
+    for src, bucket in sorted((report.get("sources") or {}).items()):
+        age = bucket.get("newest_age_days")
+        age_str = f"{age:.1f}d" if isinstance(age, (int, float)) else "n/a"
+        print(
+            f"  - {src}: total={bucket.get('total', 0)} unique={bucket.get('unique', 0)} "
+            f"dupes={bucket.get('duplicates', 0)} newest_age={age_str} license={bucket.get('has_license', 0)}"
+        )
+    return EXIT_CLEAN
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1156,7 +1291,28 @@ def build_parser() -> argparse.ArgumentParser:
     k_sub = p_ker.add_subparsers(dest="kernel_cmd", required=True)
 
     p_k_status = k_sub.add_parser("status", parents=[common], help="Query service and minifilter state.")
+    p_k_status.add_argument("--socket-path", help="Optional Unix domain socket path for IPC testing.")
     p_k_status.set_defaults(func=_cmd_kernel)
+
+    p_k_surface = k_sub.add_parser(
+        "surface",
+        parents=[common],
+        help="Inspect or opt-in control independent kernel enforcement surfaces (CLI only).",
+    )
+    p_k_surface.add_argument("--enable", choices=["registry", "fileopen", "tamper_write"], help="Enable an enforcement surface.")
+    p_k_surface.add_argument("--disable", choices=["registry", "fileopen", "tamper_write"], help="Disable an enforcement surface.")
+    p_k_surface.add_argument("--rollback", choices=["registry", "fileopen", "tamper_write"], help="Roll back a single enforcement surface.")
+    p_k_surface.add_argument("--policy-version", type=int, default=2, help="Monotonic policy version for enable/disable.")
+    p_k_surface.add_argument("--socket-path", help="Optional Unix domain socket path for IPC testing.")
+    p_k_surface.set_defaults(func=_cmd_kernel)
+
+    p_k_kill = k_sub.add_parser(
+        "kill-switch",
+        parents=[common],
+        help="Engage the offline kernel kill-switch (forces telemetry_only and disables all surfaces).",
+    )
+    p_k_kill.add_argument("--socket-path", help="Optional Unix domain socket path for IPC testing.")
+    p_k_kill.set_defaults(func=_cmd_kernel)
 
     p_k_install = k_sub.add_parser("install", parents=[common], help="Create, start SentinelService and load the minifilter.")
     p_k_install.add_argument("--service-bin", help="Full path to SentinelService.exe.")
@@ -1190,6 +1346,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum redacted incident timeline entries to include (1-200).",
     )
     p_diag.set_defaults(func=_cmd_diagnostics)
+
+    p_defs = sub.add_parser(
+        "definitions",
+        parents=[common],
+        help="Inspect definition source freshness, overlap, and license metadata.",
+    )
+    d_sub = p_defs.add_subparsers(dest="definitions_cmd", required=True)
+    p_d_fresh = d_sub.add_parser(
+        "freshness",
+        parents=[common],
+        help="Report per-source definition counts, duplicates, age, and license coverage.",
+    )
+    p_d_fresh.add_argument("--signatures", help="Path to signatures JSON file (default: data/signatures.json).")
+    p_d_fresh.set_defaults(func=_cmd_definitions)
 
     return parser
 

@@ -614,6 +614,99 @@ static void test_wfp_ioctl_client_builders_and_guards(void) {
     sentinel_wfp_client_close(&client);
 }
 
+static void test_surface_policy_ipc_and_kill_switch(void) {
+    SentinelServiceContext ctx;
+    SentinelIpcMessage req;
+    SentinelIpcMessage reply;
+    SentinelSurfacePolicyCommand cmd;
+    SentinelSurfacePolicyCommand drained[4];
+    SentinelSurfaceStatus st;
+
+    sentinel_svc_init(&ctx);
+    TEST_CHECK(sentinel_svc_start(&ctx) == SENTINEL_STATUS_OK);
+    TEST_CHECK(sizeof(SentinelSurfacePolicyCommand) == 28u);
+    TEST_CHECK(sizeof(SentinelSurfaceStatus) == 48u);
+
+    /* Query default surface status (telemetry-only, zero surfaces enabled) */
+    memset(&req, 0, sizeof(req));
+    req.header.magic = SENTINEL_PROTO_MAGIC;
+    req.header.protocol_version = SENTINEL_PROTO_VERSION;
+    req.header.message_type = SENTINEL_MSG_SURFACE_STATUS_QUERY;
+    req.header.timestamp_utc_ns = 100u;
+    snprintf(req.header.request_id, sizeof(req.header.request_id), "surf-q1");
+    snprintf(req.header.correlation_id, sizeof(req.header.correlation_id), "surf-c1");
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    TEST_CHECK(reply.header.message_type == SENTINEL_MSG_SURFACE_STATUS_REPORT);
+    TEST_CHECK(reply.header.payload_length == sizeof(SentinelSurfaceStatus));
+    memcpy(&st, reply.payload, sizeof(st));
+    TEST_CHECK(st.enabled_surfaces == SENTINEL_SURFACE_NONE);
+    TEST_CHECK(st.kill_switch_active == 0u);
+    TEST_CHECK(st.active_mode == SENTINEL_POLICY_TELEMETRY_ONLY);
+
+    /* Unauthorized client is rejected */
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 0u, &reply) == SENTINEL_STATUS_UNAUTHORIZED_CLIENT);
+
+    /* Enable REGISTRY and FILEOPEN */
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.magic = SENTINEL_SURFACE_CFG_MAGIC;
+    cmd.protocol_version = SENTINEL_PROTO_VERSION;
+    cmd.policy_version = 2u;
+    cmd.surface_mask = SENTINEL_SURFACE_REGISTRY | SENTINEL_SURFACE_FILEOPEN;
+    cmd.action = SENTINEL_SURFACE_ACTION_ENABLE;
+    memset(&req, 0, sizeof(req));
+    req.header.magic = SENTINEL_PROTO_MAGIC;
+    req.header.protocol_version = SENTINEL_PROTO_VERSION;
+    req.header.message_type = SENTINEL_MSG_SURFACE_POLICY_UPDATE;
+    req.header.payload_length = sizeof(cmd);
+    req.header.timestamp_utc_ns = 101u;
+    snprintf(req.header.request_id, sizeof(req.header.request_id), "surf-u1");
+    snprintf(req.header.correlation_id, sizeof(req.header.correlation_id), "surf-c2");
+    memcpy(req.payload, &cmd, sizeof(cmd));
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    memcpy(&st, reply.payload, sizeof(st));
+    TEST_CHECK(st.enabled_surfaces == (SENTINEL_SURFACE_REGISTRY | SENTINEL_SURFACE_FILEOPEN));
+
+    /* Reject rollback policy version */
+    cmd.policy_version = 1u;
+    memcpy(req.payload, &cmd, sizeof(cmd));
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_POLICY_REJECTED);
+
+    /* Rollback FILEOPEN independently */
+    cmd.action = SENTINEL_SURFACE_ACTION_ROLLBACK;
+    cmd.surface_mask = SENTINEL_SURFACE_FILEOPEN;
+    cmd.policy_version = 0u;
+    memcpy(req.payload, &cmd, sizeof(cmd));
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    memcpy(&st, reply.payload, sizeof(st));
+    TEST_CHECK(st.enabled_surfaces == SENTINEL_SURFACE_REGISTRY);
+
+    /* Engage offline kill-switch */
+    cmd.action = SENTINEL_SURFACE_ACTION_KILL_SWITCH;
+    cmd.surface_mask = 0u;
+    memcpy(req.payload, &cmd, sizeof(cmd));
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_OK);
+    memcpy(&st, reply.payload, sizeof(st));
+    TEST_CHECK(st.kill_switch_active == 1u);
+    TEST_CHECK(st.enabled_surfaces == SENTINEL_SURFACE_NONE);
+    TEST_CHECK(st.active_mode == SENTINEL_POLICY_TELEMETRY_ONLY);
+
+    /* Re-enable rejected once kill-switch is active */
+    cmd.action = SENTINEL_SURFACE_ACTION_ENABLE;
+    cmd.surface_mask = SENTINEL_SURFACE_REGISTRY;
+    cmd.policy_version = 99u;
+    memcpy(req.payload, &cmd, sizeof(cmd));
+    TEST_CHECK(sentinel_svc_handle_rpc_request(&ctx, &req, 1u, &reply) == SENTINEL_STATUS_POLICY_REJECTED);
+
+    /* Verify FIFO drain of queued driver commands (enable, rollback, kill-switch) */
+    TEST_CHECK(sentinel_svc_take_surface_commands(&ctx, drained, 4u) == 3u);
+    TEST_CHECK(drained[0].action == SENTINEL_SURFACE_ACTION_ENABLE);
+    TEST_CHECK(drained[1].action == SENTINEL_SURFACE_ACTION_ROLLBACK);
+    TEST_CHECK(drained[2].action == SENTINEL_SURFACE_ACTION_KILL_SWITCH);
+    TEST_CHECK(sentinel_svc_take_surface_commands(&ctx, drained, 4u) == 0u);
+
+    sentinel_svc_stop(&ctx);
+}
+
 int main(void) {
     test_kernel_verdict_queue_roundtrip();
     test_protocol_validation_rejects_bad_messages();
@@ -625,6 +718,7 @@ int main(void) {
     test_defender_parity_ops_amsi_and_wfp_validators();
     test_utf16_malformed_boundaries_and_overflows();
     test_wfp_ioctl_client_builders_and_guards();
+    test_surface_policy_ipc_and_kill_switch();
     printf("All native service & protocol C tests passed.\n");
     return 0;
 }

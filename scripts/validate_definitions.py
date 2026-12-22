@@ -29,6 +29,8 @@ from sentinel.engine.errors import ValidationError  # noqa: E402
 from sentinel.engine.intelligence.validator import (  # noqa: E402
     DISALLOWED_TRIVIAL_SHA256,
     YARA_AVAILABLE,
+    analyze_definition_sources,
+    lint_yara_rule_structure,
     parse_yara_metadata,
     validate_definition_entry,
     validate_yara_rule,
@@ -64,6 +66,22 @@ class DefinitionInventoryReport:
     contextual_indicators: int
     contextual_breakdown: dict[str, int]
     yara_batch_compiled: bool
+    yara_lint_findings: tuple[str, ...] = ()
+    missing_hash_license_count: int = 0
+    missing_yara_license_count: int = 0
+    source_analysis: dict[str, Any] = None  # type: ignore[assignment]
+
+    def warnings(self) -> list[str]:
+        items = list(self.yara_lint_findings)
+        if self.missing_hash_license_count > 0:
+            items.append(
+                f"{self.missing_hash_license_count} verified hash definition(s) missing 'license' metadata"
+            )
+        if self.missing_yara_license_count > 0:
+            items.append(
+                f"{self.missing_yara_license_count} YARA rule(s) missing 'license' metadata"
+            )
+        return items
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -77,6 +95,13 @@ class DefinitionInventoryReport:
             "contextual_indicators": self.contextual_indicators,
             "contextual_breakdown": dict(self.contextual_breakdown),
             "yara_batch_compiled": self.yara_batch_compiled,
+            "yara_lint_findings": list(self.yara_lint_findings),
+            "license_coverage": {
+                "missing_hash_licenses": self.missing_hash_license_count,
+                "missing_yara_licenses": self.missing_yara_license_count,
+            },
+            "source_analysis": dict(self.source_analysis or {}),
+            "warnings": self.warnings(),
         }
 
 
@@ -277,6 +302,21 @@ def validate_definitions_file(
         validate_yara_rule(rule_name, raw_rule, require_provenance=True)
         yara_sources[rule_name] = raw_rule
 
+    yara_lint_findings: list[str] = []
+    missing_yara_licenses = 0
+    for rule_name, raw_rule in yara_sources.items():
+        yara_lint_findings.extend(lint_yara_rule_structure(rule_name, raw_rule))
+        meta = parse_yara_metadata(raw_rule)
+        if not meta.get("license", "").strip():
+            missing_yara_licenses += 1
+
+    missing_hash_licenses = sum(
+        1
+        for entry in verified_entries
+        if isinstance(entry, dict) and not str(entry.get("license", "")).strip()
+    )
+    source_analysis = analyze_definition_sources(data)
+
     yara_batch_compiled = False
     if compile_yara and YARA_AVAILABLE and yara is not None and yara_sources:
         try:
@@ -302,6 +342,10 @@ def validate_definitions_file(
         contextual_indicators=ctx_total,
         contextual_breakdown=ctx_breakdown,
         yara_batch_compiled=yara_batch_compiled,
+        yara_lint_findings=tuple(yara_lint_findings),
+        missing_hash_license_count=missing_hash_licenses,
+        missing_yara_license_count=missing_yara_licenses,
+        source_analysis=source_analysis,
     )
 
 
@@ -418,6 +462,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Emit validation report as JSON.",
     )
+    parser.add_argument(
+        "--strict-lint",
+        action="store_true",
+        help="Exit non-zero when YARA structural lint warnings or missing license metadata are found.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -447,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
+    warnings = report.warnings()
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
     else:
@@ -456,6 +506,22 @@ def main(argv: list[str] | None = None) -> int:
             f"(batch_compiled={report.yara_batch_compiled}), "
             f"{report.contextual_indicators:,} contextual indicators"
         )
+        src_count = len((report.source_analysis or {}).get("sources") or {})
+        dup_count = int((report.source_analysis or {}).get("duplicate_entries", 0))
+        print(f"Source analysis: {src_count} sources, {dup_count} duplicate hash entries")
+        if warnings:
+            print(f"WARNING ({len(warnings)} advisory finding(s)):", file=sys.stderr)
+            for item in warnings[:15]:
+                print(f"  - {item}", file=sys.stderr)
+            if len(warnings) > 15:
+                print(f"  - ... ({len(warnings) - 15} more; use --json to inspect all)", file=sys.stderr)
+
+    if args.strict_lint and warnings:
+        print(
+            f"ERROR: --strict-lint failed with {len(warnings)} warning(s).",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

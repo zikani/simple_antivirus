@@ -612,6 +612,18 @@ class SettingsPage(QWidget):
         desc.setWordWrap(True)
         lay.addWidget(desc)
 
+        self.freshness_status_lbl = QLabel(self._format_freshness_summary())
+        self.freshness_status_lbl.setObjectName("definitionFreshnessSummary")
+        self.freshness_status_lbl.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
+        self.freshness_status_lbl.setWordWrap(True)
+        lay.addWidget(self.freshness_status_lbl)
+
+        self.kernel_surface_lbl = QLabel(self._format_kernel_surface_summary())
+        self.kernel_surface_lbl.setObjectName("kernelSurfaceReadOnlyStatus")
+        self.kernel_surface_lbl.setStyleSheet(f"font-size: 11.5px; color: {TEXT_DIM};")
+        self.kernel_surface_lbl.setWordWrap(True)
+        lay.addWidget(self.kernel_surface_lbl)
+
         row = QHBoxLayout()
         export_diag_btn = QPushButton("Export Redacted Support Bundle...")
         export_diag_btn.setProperty("class", "secondaryBtn")
@@ -627,6 +639,41 @@ class SettingsPage(QWidget):
         self.diag_status_lbl.hide()
         lay.addWidget(self.diag_status_lbl)
         return card
+
+    def _format_freshness_summary(self) -> str:
+        try:
+            from sentinel.engine.diagnostics import collect_definition_freshness_report
+
+            rep = collect_definition_freshness_report()
+            src_count = len(rep.get("sources") or {})
+            return (
+                f"Definition sources (read-only): {rep.get('total_entries', 0):,} entries "
+                f"({rep.get('unique_entries', 0):,} unique, {rep.get('duplicate_entries', 0):,} duplicates) "
+                f"across {src_count} sources · License metadata: {rep.get('license_coverage_pct', 0.0)}% · "
+                f"YARA rules: {rep.get('yara_rules', 0):,}"
+            )
+        except Exception:
+            return "Definition sources (read-only): unavailable"
+
+    def _format_kernel_surface_summary(self) -> str:
+        try:
+            from sentinel.engine.integrations.windows_service import NativeComponentManager
+
+            sp = NativeComponentManager().query_surface_status()
+            active = ", ".join(sp.get("active_surfaces") or []) or "none"
+            return (
+                f"Kernel surface policy (read-only · CLI opt-in only): "
+                f"mode={sp.get('active_mode', 'telemetry_only')} | "
+                f"enabled_surfaces={active} | "
+                f"kill_switch={sp.get('kill_switch_active', False)} | "
+                f"status={sp.get('implementation_status', 'implemented_not_validated')}"
+            )
+        except Exception:
+            return (
+                "Kernel surface policy (read-only · CLI opt-in only): "
+                "mode=telemetry_only | enabled_surfaces=none | kill_switch=False | "
+                "status=implemented_not_validated"
+            )
 
     def _build_exclusions(self):
         card = QFrame()

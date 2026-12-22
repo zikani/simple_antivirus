@@ -41,6 +41,9 @@ typedef struct SentinelServiceContext {
     uint32_t pending_verdicts;
     uint32_t verdict_drops;
     SentinelKernelVerdictUpdate verdicts[64];
+    SentinelSurfaceStatus surface_status;
+    uint32_t pending_surface_cmds;
+    SentinelSurfacePolicyCommand surface_cmds[16];
 } SentinelServiceContext;
 
 void sentinel_svc_init(SentinelServiceContext* ctx);
@@ -97,6 +100,19 @@ SentinelStatusCode sentinel_svc_handle_rpc_request(
     uint32_t client_authorized,
     SentinelIpcMessage* out_reply
 );
+
+SentinelStatusCode sentinel_svc_apply_surface_command(
+    SentinelServiceContext* ctx,
+    const SentinelSurfacePolicyCommand* cmd
+);
+
+uint32_t sentinel_svc_take_surface_commands(
+    SentinelServiceContext* ctx,
+    SentinelSurfacePolicyCommand* out_cmds,
+    uint32_t max_count
+);
+
+SentinelSurfaceStatus sentinel_svc_get_surface_status(const SentinelServiceContext* ctx);
 
 SentinelServiceHealth sentinel_svc_get_health(const SentinelServiceContext* ctx);
 

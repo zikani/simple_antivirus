@@ -788,6 +788,30 @@ class StatusPage(QWidget):
         wfp_label.setWordWrap(True)
         lay.addWidget(wfp_label)
 
+        try:
+            from sentinel.engine.integrations.windows_service import NativeComponentManager
+
+            sp = NativeComponentManager().query_surface_status()
+            active = ", ".join(sp.get("active_surfaces") or []) or "none"
+            surface_summary = (
+                "Kernel Surface Policy (read-only, CLI opt-in only): "
+                f"mode={sp.get('active_mode', 'telemetry_only')} | "
+                f"surfaces={active} | "
+                f"kill_switch={sp.get('kill_switch_active', False)} | "
+                f"status={sp.get('implementation_status', 'implemented_not_validated')}"
+            )
+        except Exception:
+            surface_summary = (
+                "Kernel Surface Policy (read-only, CLI opt-in only): "
+                "mode=telemetry_only | surfaces=none | kill_switch=False | "
+                "status=implemented_not_validated"
+            )
+        surface_label = QLabel(surface_summary)
+        surface_label.setObjectName("kernelSurfaceStatusLabel")
+        surface_label.setStyleSheet(f"color: {TEXT_DIM}; font-family: '{FONT_MONO}'; font-size: 11px;")
+        surface_label.setWordWrap(True)
+        lay.addWidget(surface_label)
+
         pg_head = QLabel("Process Graph & Correlated Behavioral Chains")
         pg_head.setObjectName("sectionHead")
         lay.addWidget(pg_head)

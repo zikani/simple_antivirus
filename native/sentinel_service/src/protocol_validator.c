@@ -51,7 +51,7 @@ static int has_valid_bounded_cstr(const char* buf, size_t max_len, int allow_emp
 
 static int is_valid_message_type(uint32_t message_type) {
     return message_type >= SENTINEL_MSG_FILE_EVENT &&
-           message_type <= SENTINEL_MSG_VERDICT_UPDATE;
+           message_type <= SENTINEL_MSG_SURFACE_STATUS_REPORT;
 }
 
 static int is_valid_status_code(uint32_t status_code) {
@@ -139,9 +139,20 @@ SentinelStatusCode sentinel_validate_message(const SentinelIpcMessage* msg) {
         return SENTINEL_STATUS_INVALID_LENGTH;
     }
 
+    if (msg->header.message_type == SENTINEL_MSG_SURFACE_POLICY_UPDATE &&
+        msg->header.payload_length != (uint32_t)sizeof(SentinelSurfacePolicyCommand)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+
+    if (msg->header.message_type == SENTINEL_MSG_SURFACE_STATUS_REPORT &&
+        msg->header.payload_length != (uint32_t)sizeof(SentinelSurfaceStatus)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+
     if ((msg->header.message_type == SENTINEL_MSG_HEALTH_QUERY ||
          msg->header.message_type == SENTINEL_MSG_EVENT_POLL ||
-         msg->header.message_type == SENTINEL_MSG_EVENT_EMPTY) &&
+         msg->header.message_type == SENTINEL_MSG_EVENT_EMPTY ||
+         msg->header.message_type == SENTINEL_MSG_SURFACE_STATUS_QUERY) &&
         msg->header.payload_length != 0u) {
         return SENTINEL_STATUS_INVALID_LENGTH;
     }
@@ -258,6 +269,36 @@ SentinelStatusCode sentinel_validate_kernel_verdict(
         return SENTINEL_STATUS_INVALID_TYPE;
     }
     /* expires_at_tick_ms == 0 is valid: win_service_main.c computes expiry from active_policy.cache_ttl_seconds. */
+    return SENTINEL_STATUS_OK;
+}
+
+SentinelStatusCode sentinel_validate_surface_command(
+    const SentinelSurfacePolicyCommand* cmd,
+    size_t cmd_size
+) {
+    if (cmd == NULL || cmd_size != sizeof(SentinelSurfacePolicyCommand)) {
+        return SENTINEL_STATUS_INVALID_LENGTH;
+    }
+    if (cmd->magic != SENTINEL_SURFACE_CFG_MAGIC ||
+        cmd->flags != 0u ||
+        cmd->reserved != 0u) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (cmd->protocol_version != SENTINEL_PROTO_VERSION) {
+        return SENTINEL_STATUS_INVALID_VERSION;
+    }
+    if (cmd->action > (uint32_t)SENTINEL_SURFACE_ACTION_KILL_SWITCH) {
+        return SENTINEL_STATUS_INVALID_TYPE;
+    }
+    if (cmd->action == (uint32_t)SENTINEL_SURFACE_ACTION_KILL_SWITCH) {
+        return SENTINEL_STATUS_OK;
+    }
+    if (cmd->surface_mask == 0u || (cmd->surface_mask & ~SENTINEL_SURFACE_ALL) != 0u) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
+    if (cmd->action != (uint32_t)SENTINEL_SURFACE_ACTION_ROLLBACK && cmd->policy_version == 0u) {
+        return SENTINEL_STATUS_POLICY_REJECTED;
+    }
     return SENTINEL_STATUS_OK;
 }
 

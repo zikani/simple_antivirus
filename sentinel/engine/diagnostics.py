@@ -19,12 +19,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Optional
 
+from sentinel.engine.intelligence.validator import (
+    analyze_definition_sources,
+    parse_yara_metadata,
+)
 from sentinel.version import __version__
 
 if TYPE_CHECKING:
     from sentinel.engine.api import SentinelEngine
 
-DIAGNOSTICS_SCHEMA_VERSION = "1.0.0"
+DIAGNOSTICS_SCHEMA_VERSION = "1.1.0"
+DEFAULT_SIGNATURES_JSON = Path(__file__).resolve().parents[2] / "data" / "signatures.json"
 
 _SECRET_KEY_SUBSTRINGS = (
     "token",
@@ -109,6 +114,77 @@ def redact_value(obj: Any, *, key_hint: str = "") -> Any:
     return obj
 
 
+def collect_definition_freshness_report(
+    signatures_path: Optional[Path | str] = None,
+    *,
+    def_health: Optional[Mapping[str, Any]] = None,
+) -> dict[str, Any]:
+    """Summarize definition source counts, overlap, freshness age, and license coverage."""
+    sig_path = Path(signatures_path) if signatures_path is not None else DEFAULT_SIGNATURES_JSON
+    report: dict[str, Any] = {
+        "signatures_path": redact_path_string(str(sig_path)),
+        "source_file_present": sig_path.is_file(),
+        "total_entries": 0,
+        "unique_entries": 0,
+        "duplicate_entries": 0,
+        "rejected_entries": 0,
+        "license_present_entries": 0,
+        "license_missing_entries": 0,
+        "license_coverage_pct": 0.0,
+        "yara_rules": 0,
+        "yara_license_present": 0,
+        "yara_license_missing": 0,
+        "sources": {},
+    }
+    if def_health:
+        report["store_version"] = str(def_health.get("current_version", ""))
+        report["store_stale"] = bool(def_health.get("stale", False))
+        report["store_hash_count"] = int(def_health.get("hash_count", 0))
+        report["store_yara_count"] = int(def_health.get("yara_count", 0))
+        report["store_last_updated"] = str(def_health.get("last_updated", ""))
+
+    if not sig_path.is_file():
+        return report
+
+    try:
+        raw = json.loads(sig_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        report["error"] = redact_text(str(exc))
+        return report
+
+    analysis = analyze_definition_sources(raw)
+    total = int(analysis.get("total_entries", 0))
+    sources = analysis.get("sources", {})
+    lic_present = sum(int(bucket.get("has_license", 0)) for bucket in sources.values())
+    lic_missing = max(0, total - lic_present)
+
+    yara_rules = raw.get("yara_rules", []) or []
+    yara_lic_present = 0
+    for rule_text in yara_rules:
+        if isinstance(rule_text, str) and parse_yara_metadata(rule_text).get("license", "").strip():
+            yara_lic_present += 1
+    yara_total = len(yara_rules)
+
+    report.update(
+        {
+            "version": str(raw.get("version", "")),
+            "schema_version": str(raw.get("schema_version", "")),
+            "total_entries": total,
+            "unique_entries": int(analysis.get("unique_entries", 0)),
+            "duplicate_entries": int(analysis.get("duplicate_entries", 0)),
+            "rejected_entries": int(analysis.get("rejected_entries", 0)),
+            "license_present_entries": lic_present,
+            "license_missing_entries": lic_missing,
+            "license_coverage_pct": round((lic_present / total) * 100.0, 2) if total > 0 else 0.0,
+            "yara_rules": yara_total,
+            "yara_license_present": yara_lic_present,
+            "yara_license_missing": max(0, yara_total - yara_lic_present),
+            "sources": sources,
+        }
+    )
+    return report
+
+
 def collect_support_diagnostics(
     engine: "SentinelEngine",
     *,
@@ -116,9 +192,12 @@ def collect_support_diagnostics(
     quarantine_summary: Optional[Mapping[str, Any]] = None,
     timeline_limit: int = 25,
     include_windows_diagnostics: bool = False,
+    signatures_path: Optional[Path | str] = None,
     redact: bool = True,
 ) -> dict[str, Any]:
     """Build a structured support diagnostics snapshot from live engine components."""
+    from sentinel.engine.integrations.windows_service import NativeComponentManager
+
     def_health = engine.get_definition_health()
     det_health = [d.to_dict() for d in engine.get_detector_health()]
     caps = engine.get_capabilities(include_windows_diagnostics=include_windows_diagnostics)
@@ -129,9 +208,34 @@ def collect_support_diagnostics(
     timeline = engine.get_incident_timeline(limit=max(1, min(200, int(timeline_limit))))
     cache_stats: dict[str, Any] = {}
     try:
-        cache_stats = {"entries": int(engine.cache.count())}
+        cache_stats = dict(engine.get_cache_stats())
     except Exception:
-        cache_stats = {"entries": 0}
+        try:
+            cache_stats = {"entries": int(engine.cache.count())}
+        except Exception:
+            cache_stats = {"entries": 0}
+    if "journal_mode" not in cache_stats:
+        cache_stats["journal_mode"] = str(getattr(engine.cache, "journal_mode", "unknown"))
+
+    def_sources = collect_definition_freshness_report(
+        signatures_path=signatures_path,
+        def_health=def_health,
+    )
+    try:
+        surface_policy = NativeComponentManager().query_surface_status()
+    except Exception:
+        surface_policy = {
+            "enabled_surfaces": 0,
+            "active_surfaces": [],
+            "kill_switch_active": False,
+            "active_mode": "telemetry_only",
+            "driver_connected": False,
+            "ipc_connected": False,
+            "implementation_status": "implemented_not_validated",
+        }
+    backpressure = protection.get("pipeline_backpressure")
+    if backpressure is None:
+        backpressure = {"status": "idle", "queue_depth": 0, "dropped_events": 0}
 
     payload: dict[str, Any] = {
         "schema_version": DIAGNOSTICS_SCHEMA_VERSION,
@@ -152,6 +256,9 @@ def collect_support_diagnostics(
             "scan_cache": cache_stats,
             "registry_policy": engine.registry_policy_engine.stats(),
         },
+        "definition_sources": def_sources,
+        "kernel_surface_policy": surface_policy,
+        "pipeline_backpressure": backpressure,
         "protection_health": protection,
         "capabilities": caps,
         "self_defense": self_defense,
@@ -175,6 +282,7 @@ def export_support_diagnostics(
     quarantine_summary: Optional[Mapping[str, Any]] = None,
     timeline_limit: int = 25,
     include_windows_diagnostics: bool = False,
+    signatures_path: Optional[Path | str] = None,
     redact: bool = True,
 ) -> dict[str, Any]:
     """Collect and atomically write support diagnostics JSON with restrictive permissions."""
@@ -189,6 +297,7 @@ def export_support_diagnostics(
         quarantine_summary=quarantine_summary,
         timeline_limit=timeline_limit,
         include_windows_diagnostics=include_windows_diagnostics,
+        signatures_path=signatures_path,
         redact=redact,
     )
     serialized = json.dumps(bundle, indent=2, sort_keys=False)

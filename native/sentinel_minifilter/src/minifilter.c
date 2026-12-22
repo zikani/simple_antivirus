@@ -630,6 +630,10 @@ FLT_PREOP_CALLBACK_STATUS SentinelPreCreate(
 
     ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
     activeMode = g_SentinelGlobals.Ring.metrics.active_mode;
+    if (g_SentinelGlobals.SurfacePolicy.kill_switch_active != 0u ||
+        (g_SentinelGlobals.SurfacePolicy.enabled_surfaces & SENTINEL_MF_SURFACE_FILEOPEN) == 0u) {
+        activeMode = SENTINEL_MF_MODE_TELEMETRY_ONLY;
+    }
     ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
 
     if (activeMode == SENTINEL_MF_MODE_TELEMETRY_ONLY) {
@@ -649,26 +653,44 @@ FLT_PREOP_CALLBACK_STATUS SentinelPreCreate(
         (const uint16_t*)nameInfo->Name.Buffer,
         (uint16_t)(nameInfo->Name.Length / sizeof(WCHAR))
     );
-    FltReleaseFileNameInformation(nameInfo);
+    {
+        uint32_t isProtectedPath = (uint32_t)sentinel_mf_is_protected_sentinel_path(
+            (const uint16_t*)nameInfo->Name.Buffer,
+            (uint16_t)(nameInfo->Name.Length / sizeof(WCHAR))
+        );
+        PEPROCESS requestor = FltGetRequestorProcess(Data);
+        uint32_t callerPid = (requestor != NULL)
+            ? (uint32_t)(ULONG_PTR)PsGetProcessId(requestor)
+            : (uint32_t)(ULONG_PTR)PsGetCurrentProcessId();
+        FltReleaseFileNameInformation(nameInfo);
 
-    ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
-    portConnected = (g_SentinelGlobals.ClientPort != NULL) ? 1u : 0u;
-    ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
+        ExAcquireFastMutex(&g_SentinelGlobals.PortLock);
+        portConnected = (g_SentinelGlobals.ClientPort != NULL) ? 1u : 0u;
+        ExReleaseFastMutex(&g_SentinelGlobals.PortLock);
 
-    ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
-    action = sentinel_mf_evaluate_pre_create(
-        &g_SentinelGlobals.Ring,
-        &g_SentinelGlobals.VerdictCache,
-        pathHash,
-        0u,
-        0u,
-        0u,
-        0u,
-        0u,
-        portConnected,
-        SentinelGetTickMs32()
-    );
-    ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+        ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+        action = sentinel_mf_evaluate_surface_decision(
+            &g_SentinelGlobals.SurfacePolicy,
+            &g_SentinelGlobals.Ring,
+            &g_SentinelGlobals.VerdictCache,
+            SENTINEL_MF_SURFACE_FILEOPEN,
+            callerPid,
+            g_SentinelGlobals.DefenderStats.protected_service_pid,
+            0u,
+            isProtectedPath,
+            pathHash,
+            0u,
+            0u,
+            0u,
+            0u,
+            0u,
+            portConnected,
+            0u,
+            0u,
+            SentinelGetTickMs32()
+        );
+        ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+    }
 
     if (action == SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS) {
         Data->IoStatus.Status = STATUS_ACCESS_DENIED;
@@ -851,7 +873,10 @@ static FLT_PREOP_CALLBACK_STATUS SentinelEvaluateProtectedFilePreOp(
 
     ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
     protectedPid = g_SentinelGlobals.DefenderStats.protected_service_pid;
-    {
+    if (g_SentinelGlobals.SurfacePolicy.kill_switch_active != 0u ||
+        (g_SentinelGlobals.SurfacePolicy.enabled_surfaces & SENTINEL_MF_SURFACE_TAMPER_WRITE) == 0u) {
+        action = SENTINEL_MF_ACTION_ALLOW;
+    } else {
         uint32_t isSelf = (callerPid <= 4u || (protectedPid != 0u && callerPid == protectedPid)) ? 1u : 0u;
         action = sentinel_mf_evaluate_tamper_write(&g_SentinelGlobals.Ring, 1u, isSelf);
     }
@@ -1119,6 +1144,48 @@ NTSTATUS SentinelPortMessageNotify(
             RtlCopyMemory(OutputBuffer, &snap, sizeof(snap));
             if (ReturnOutputBufferLength != NULL) {
                 *ReturnOutputBufferLength = sizeof(snap);
+            }
+            return STATUS_SUCCESS;
+        }
+    }
+
+    if (InputBufferLength == sizeof(SentinelMfSurfacePolicyUpdate)) {
+        SentinelMfSurfacePolicyUpdate surfCmd;
+        RtlCopyMemory(&surfCmd, InputBuffer, sizeof(surfCmd));
+        if (surfCmd.magic == SENTINEL_MF_SURFACE_CFG_MAGIC) {
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            applied = sentinel_mf_apply_surface_command(
+                &g_SentinelGlobals.SurfacePolicy,
+                &g_SentinelGlobals.Ring,
+                &g_SentinelGlobals.VerdictCache,
+                &surfCmd
+            );
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+            return applied ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+        }
+    }
+
+    if (InputBufferLength == sizeof(SentinelMfSurfacePolicyQuery)) {
+        SentinelMfSurfacePolicyQuery surfQry;
+        RtlCopyMemory(&surfQry, InputBuffer, sizeof(surfQry));
+        if (surfQry.magic == SENTINEL_MF_SURFACE_QUERY_MAGIC &&
+            surfQry.protocol_version == SENTINEL_MF_PROTO_VERSION &&
+            surfQry.reserved == 0u) {
+            SentinelMfSurfaceStatusSnapshot surfSnap;
+            if (OutputBuffer == NULL || OutputBufferLength < sizeof(surfSnap)) {
+                return STATUS_BUFFER_TOO_SMALL;
+            }
+            RtlZeroMemory(&surfSnap, sizeof(surfSnap));
+            ExAcquireFastMutex(&g_SentinelGlobals.RingLock);
+            sentinel_mf_fill_surface_status(
+                &g_SentinelGlobals.SurfacePolicy,
+                &g_SentinelGlobals.Ring,
+                &surfSnap
+            );
+            ExReleaseFastMutex(&g_SentinelGlobals.RingLock);
+            RtlCopyMemory(OutputBuffer, &surfSnap, sizeof(surfSnap));
+            if (ReturnOutputBufferLength != NULL) {
+                *ReturnOutputBufferLength = sizeof(surfSnap);
             }
             return STATUS_SUCCESS;
         }

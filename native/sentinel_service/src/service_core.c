@@ -103,6 +103,13 @@ void sentinel_svc_init(SentinelServiceContext* ctx) {
     ctx->active_policy.timeout_fallback = SENTINEL_FALLBACK_ALLOW_AND_LOG;
     ctx->active_policy.cache_ttl_seconds = 60u;
     ctx->active_policy.enforce_known_malicious_only = 1u;
+
+    ctx->surface_status.protocol_version = SENTINEL_PROTO_VERSION;
+    ctx->surface_status.enabled_surfaces = SENTINEL_SURFACE_NONE;
+    ctx->surface_status.kill_switch_active = 0u;
+    ctx->surface_status.policy_version = 1u;
+    ctx->surface_status.active_mode = SENTINEL_POLICY_TELEMETRY_ONLY;
+    ctx->surface_status.decision_deadline_ms = SENTINEL_DEFAULT_DEADLINE_MS;
 }
 
 SentinelStatusCode sentinel_svc_start(SentinelServiceContext* ctx) {
@@ -457,6 +464,10 @@ SentinelStatusCode sentinel_svc_apply_policy(
     memset(ctx->verdicts, 0, sizeof(ctx->verdicts));
     ctx->health.active_policy_version = snapshot->policy_version;
     ctx->health.policy_mode = snapshot->mode;
+    if (!ctx->surface_status.kill_switch_active) {
+        ctx->surface_status.active_mode = snapshot->mode;
+    }
+    ctx->surface_status.decision_deadline_ms = snapshot->decision_deadline_ms;
     return SENTINEL_STATUS_OK;
 }
 
@@ -603,6 +614,33 @@ SentinelStatusCode sentinel_svc_handle_rpc_request(
         return status;
     }
 
+    if (req->header.message_type == SENTINEL_MSG_SURFACE_STATUS_QUERY) {
+        SentinelSurfaceStatus st = sentinel_svc_get_surface_status(ctx);
+        init_reply_envelope(out_reply, req, SENTINEL_MSG_SURFACE_STATUS_REPORT, SENTINEL_STATUS_OK);
+        out_reply->header.payload_length = (uint32_t)sizeof(SentinelSurfaceStatus);
+        memcpy(out_reply->payload, &st, sizeof(SentinelSurfaceStatus));
+        return SENTINEL_STATUS_OK;
+    }
+
+    if (req->header.message_type == SENTINEL_MSG_SURFACE_POLICY_UPDATE) {
+        SentinelSurfacePolicyCommand cmd;
+        SentinelSurfaceStatus st;
+        memcpy(&cmd, req->payload, sizeof(cmd));
+        status = sentinel_svc_apply_surface_command(ctx, &cmd);
+        st = sentinel_svc_get_surface_status(ctx);
+        init_reply_envelope(
+            out_reply,
+            req,
+            (status == SENTINEL_STATUS_OK) ? SENTINEL_MSG_SURFACE_STATUS_REPORT : SENTINEL_MSG_ERROR,
+            status
+        );
+        if (status == SENTINEL_STATUS_OK) {
+            out_reply->header.payload_length = (uint32_t)sizeof(SentinelSurfaceStatus);
+            memcpy(out_reply->payload, &st, sizeof(SentinelSurfaceStatus));
+        }
+        return status;
+    }
+
     status = sentinel_svc_submit_message(ctx, req, client_authorized);
     init_reply_envelope(
         out_reply,
@@ -611,6 +649,95 @@ SentinelStatusCode sentinel_svc_handle_rpc_request(
         status
     );
     return status;
+}
+
+SentinelStatusCode sentinel_svc_apply_surface_command(
+    SentinelServiceContext* ctx,
+    const SentinelSurfacePolicyCommand* cmd
+) {
+    SentinelStatusCode status;
+
+    if (ctx == NULL) {
+        return SENTINEL_STATUS_MALFORMED_PAYLOAD;
+    }
+    if (!ctx->health.service_running) {
+        return SENTINEL_STATUS_DISCONNECTED;
+    }
+
+    status = sentinel_validate_surface_command(cmd, sizeof(*cmd));
+    if (status != SENTINEL_STATUS_OK) {
+        ctx->health.rejected_messages += 1u;
+        return status;
+    }
+
+    if (cmd->action == (uint32_t)SENTINEL_SURFACE_ACTION_KILL_SWITCH) {
+        ctx->surface_status.kill_switch_active = 1u;
+        ctx->surface_status.enabled_surfaces = SENTINEL_SURFACE_NONE;
+        ctx->surface_status.kill_switch_activations += 1u;
+        ctx->surface_status.policy_version += 1u;
+        ctx->surface_status.active_mode = SENTINEL_POLICY_TELEMETRY_ONLY;
+        ctx->active_policy.mode = SENTINEL_POLICY_TELEMETRY_ONLY;
+        ctx->health.policy_mode = SENTINEL_POLICY_TELEMETRY_ONLY;
+    } else if (cmd->action == (uint32_t)SENTINEL_SURFACE_ACTION_ROLLBACK) {
+        ctx->surface_status.enabled_surfaces &= ~cmd->surface_mask;
+        ctx->surface_status.policy_version += 1u;
+    } else if (cmd->action == (uint32_t)SENTINEL_SURFACE_ACTION_ENABLE) {
+        if (cmd->policy_version < ctx->surface_status.policy_version ||
+            ctx->surface_status.kill_switch_active) {
+            ctx->health.rejected_messages += 1u;
+            return SENTINEL_STATUS_POLICY_REJECTED;
+        }
+        ctx->surface_status.enabled_surfaces |= cmd->surface_mask;
+        ctx->surface_status.policy_version = cmd->policy_version;
+    } else if (cmd->action == (uint32_t)SENTINEL_SURFACE_ACTION_DISABLE) {
+        if (cmd->policy_version < ctx->surface_status.policy_version) {
+            ctx->health.rejected_messages += 1u;
+            return SENTINEL_STATUS_POLICY_REJECTED;
+        }
+        ctx->surface_status.enabled_surfaces &= ~cmd->surface_mask;
+        ctx->surface_status.policy_version = cmd->policy_version;
+    }
+
+    if (ctx->pending_surface_cmds < 16u) {
+        ctx->surface_cmds[ctx->pending_surface_cmds++] = *cmd;
+    } else {
+        ctx->health.overflow_drops += 1u;
+    }
+    return SENTINEL_STATUS_OK;
+}
+
+uint32_t sentinel_svc_take_surface_commands(
+    SentinelServiceContext* ctx,
+    SentinelSurfacePolicyCommand* out_cmds,
+    uint32_t max_count
+) {
+    uint32_t count;
+    uint32_t i;
+    if (ctx == NULL || out_cmds == NULL || max_count == 0u || ctx->pending_surface_cmds == 0u) {
+        return 0u;
+    }
+    count = (ctx->pending_surface_cmds < max_count) ? ctx->pending_surface_cmds : max_count;
+    for (i = 0u; i < count; ++i) {
+        out_cmds[i] = ctx->surface_cmds[i];
+    }
+    if (count < ctx->pending_surface_cmds) {
+        memmove(
+            ctx->surface_cmds,
+            ctx->surface_cmds + count,
+            (ctx->pending_surface_cmds - count) * sizeof(ctx->surface_cmds[0])
+        );
+    }
+    ctx->pending_surface_cmds -= count;
+    return count;
+}
+
+SentinelSurfaceStatus sentinel_svc_get_surface_status(const SentinelServiceContext* ctx) {
+    SentinelSurfaceStatus empty;
+    if (ctx == NULL) {
+        memset(&empty, 0, sizeof(empty));
+        return empty;
+    }
+    return ctx->surface_status;
 }
 
 SentinelServiceHealth sentinel_svc_get_health(const SentinelServiceContext* ctx) {

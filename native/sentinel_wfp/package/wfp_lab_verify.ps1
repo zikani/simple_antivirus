@@ -41,6 +41,25 @@ if ($svcStatus -notmatch 'RUNNING') {
     throw "sentinel_wfp service did not reach RUNNING state."
 }
 
+Write-Host "=== SENTINEL WFP ACCEPTANCE CHECKLIST ==="
+try {
+    $dvQuery = (& verifier /querysettings 2>&1 | Out-String)
+    Write-Host "DRIVER_VERIFIER_SETTINGS:"
+    Write-Host $dvQuery.Trim()
+} catch {
+    Write-Host "DRIVER_VERIFIER_SETTINGS: unavailable"
+}
+
+$poolmon = Get-Command poolmon.exe -ErrorAction SilentlyContinue
+if ($poolmon) {
+    Write-Host "POOL_TAG_SNAPSHOT: poolmon_available_run_before_and_after_soak (tag=SnWf)"
+} else {
+    Write-Host "POOL_TAG_SNAPSHOT: not_run_poolmon_missing"
+}
+
+Write-Host "FAIL_OPEN_SERVICE_STOP_CHECK: manual_review_required (verify outbound traffic continues when SentinelService stops)"
+Write-Host "EMERGENCY_AUDIT_CHECK: manual_review_required (verify IOCTL emergency audit revert clears block enforcement)"
+
 if ($TeardownAfterCheck) {
     & sc.exe stop sentinel_wfp | Out-Null
     & rundll32.exe setupapi.dll,InstallHinfSection DefaultUninstall 132 (Resolve-Path $infPath).Path

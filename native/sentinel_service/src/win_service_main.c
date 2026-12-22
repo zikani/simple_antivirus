@@ -266,6 +266,23 @@ static void push_pending_kernel_verdicts(
     }
 }
 
+static void push_pending_surface_commands(HANDLE port) {
+    SentinelSurfacePolicyCommand pending[16];
+    uint32_t count;
+    uint32_t i;
+    DWORD bytes_out = 0;
+
+    if (port == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    EnterCriticalSection(&g_ctx_lock);
+    count = sentinel_svc_take_surface_commands(&g_service_ctx, pending, 16u);
+    LeaveCriticalSection(&g_ctx_lock);
+    for (i = 0u; i < count; ++i) {
+        (void)FilterSendMessage(port, &pending[i], (DWORD)sizeof(pending[i]), NULL, 0, &bytes_out);
+    }
+}
+
 static DWORD WINAPI filter_port_worker(LPVOID unused) {
     HANDLE port = INVALID_HANDLE_VALUE;
     HANDLE msg_event = NULL;
@@ -322,6 +339,7 @@ static DWORD WINAPI filter_port_worker(LPVOID unused) {
             LeaveCriticalSection(&g_ctx_lock);
             push_policy_config_to_driver(port, &current_policy, &last_pushed_version);
             push_pending_kernel_verdicts(port, &current_policy);
+            push_pending_surface_commands(port);
 
             memset(&kmsg, 0, sizeof(kmsg));
             memset(&ov, 0, sizeof(ov));

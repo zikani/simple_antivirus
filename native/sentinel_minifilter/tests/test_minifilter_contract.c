@@ -446,6 +446,73 @@ static void test_independent_surfaces_kill_switch_and_fault_injection(void) {
     );
 }
 
+static void test_surface_command_dispatcher_and_wire_sizes(void) {
+    SentinelMfSurfacePolicy policy;
+    SentinelMfRingBuffer ring;
+    SentinelMfVerdictCache cache;
+    SentinelMfSurfacePolicyUpdate cmd;
+    SentinelMfSurfaceStatusSnapshot snap;
+
+    /* Ensure zero sizeof collisions with existing port messages (8, 16, 24, 48) */
+    TEST_CHECK(sizeof(SentinelMfSurfacePolicyUpdate) == 28u);
+    TEST_CHECK(sizeof(SentinelMfSurfacePolicyQuery) == 12u);
+    TEST_CHECK(sizeof(SentinelMfSurfaceStatusSnapshot) == 48u);
+
+    sentinel_mf_surface_policy_init(&policy);
+    sentinel_mf_ring_init(&ring);
+    sentinel_mf_verdict_cache_init(&cache);
+    ring.metrics.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.magic = SENTINEL_MF_SURFACE_CFG_MAGIC;
+    cmd.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    cmd.policy_version = 2u;
+    cmd.surface_mask = SENTINEL_MF_SURFACE_TAMPER_WRITE | SENTINEL_MF_SURFACE_REGISTRY;
+    cmd.action = SENTINEL_MF_SURFACE_ACTION_ENABLE;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 1);
+    TEST_CHECK(policy.enabled_surfaces == (SENTINEL_MF_SURFACE_TAMPER_WRITE | SENTINEL_MF_SURFACE_REGISTRY));
+
+    /* Reject bad magic, nonzero flags/reserved, rollback policy version, unknown action */
+    cmd.magic = 0xDEADBEEFu;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 0);
+    cmd.magic = SENTINEL_MF_SURFACE_CFG_MAGIC;
+    cmd.flags = 1u;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 0);
+    cmd.flags = 0u;
+    cmd.reserved = 1u;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 0);
+    cmd.reserved = 0u;
+    cmd.policy_version = 1u;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 0);
+    cmd.policy_version = 3u;
+    cmd.action = 99u;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 0);
+
+    /* Rollback single surface leaves other surface enabled */
+    cmd.surface_mask = SENTINEL_MF_SURFACE_TAMPER_WRITE;
+    cmd.action = SENTINEL_MF_SURFACE_ACTION_ROLLBACK;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 1);
+    TEST_CHECK(policy.enabled_surfaces == SENTINEL_MF_SURFACE_REGISTRY);
+
+    /* Offline kill-switch clears all surfaces and forces telemetry-only */
+    cmd.action = SENTINEL_MF_SURFACE_ACTION_KILL_SWITCH;
+    cmd.surface_mask = 0u;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 1);
+    memset(&snap, 0, sizeof(snap));
+    sentinel_mf_fill_surface_status(&policy, &ring, &snap);
+    TEST_CHECK(snap.protocol_version == SENTINEL_MF_PROTO_VERSION);
+    TEST_CHECK(snap.enabled_surfaces == SENTINEL_MF_SURFACE_NONE);
+    TEST_CHECK(snap.kill_switch_active == 1u);
+    TEST_CHECK(snap.active_mode == SENTINEL_MF_MODE_TELEMETRY_ONLY);
+    TEST_CHECK(snap.kill_switch_activations == 1u);
+
+    /* Cannot re-enable after kill-switch */
+    cmd.action = SENTINEL_MF_SURFACE_ACTION_ENABLE;
+    cmd.surface_mask = SENTINEL_MF_SURFACE_REGISTRY;
+    cmd.policy_version = 99u;
+    TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 0);
+}
+
 int main(void) {
     test_ring_buffer_bounds_and_overflow_accounting();
     test_deadline_timeout_and_audit_mode_fallback();
@@ -454,6 +521,7 @@ int main(void) {
     test_defender_parity_ob_strip_registry_guard_and_cache_epoch();
     test_tamper_write_and_emergency_audit_revert();
     test_independent_surfaces_kill_switch_and_fault_injection();
+    test_surface_command_dispatcher_and_wire_sizes();
     printf("All minifilter contract tests passed.\n");
     return 0;
 }

@@ -816,6 +816,97 @@ static __inline SentinelMfVerdictAction sentinel_mf_evaluate_surface_decision(
     return SENTINEL_MF_ACTION_ALLOW;
 }
 
+#define SENTINEL_MF_SURFACE_CFG_MAGIC    0x5346434Eu /* 'NCFS' */
+#define SENTINEL_MF_SURFACE_QUERY_MAGIC  0x5346514Eu /* 'NQFS' */
+
+typedef enum SentinelMfSurfaceAction {
+    SENTINEL_MF_SURFACE_ACTION_DISABLE = 0,
+    SENTINEL_MF_SURFACE_ACTION_ENABLE = 1,
+    SENTINEL_MF_SURFACE_ACTION_ROLLBACK = 2,
+    SENTINEL_MF_SURFACE_ACTION_KILL_SWITCH = 3
+} SentinelMfSurfaceAction;
+
+/* 28 bytes — distinct from 8, 16, 24, and 48 byte message structs */
+typedef struct SentinelMfSurfacePolicyUpdate {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t policy_version;
+    uint32_t surface_mask;
+    uint32_t action;
+    uint32_t flags;
+    uint32_t reserved;
+} SentinelMfSurfacePolicyUpdate;
+
+/* 12 bytes — distinct from 8, 16, 24, 28, and 48 byte message structs */
+typedef struct SentinelMfSurfacePolicyQuery {
+    uint32_t magic;
+    uint32_t protocol_version;
+    uint32_t reserved;
+} SentinelMfSurfacePolicyQuery;
+
+/* 48 bytes naturally aligned */
+typedef struct SentinelMfSurfaceStatusSnapshot {
+    uint32_t protocol_version;
+    uint32_t enabled_surfaces;
+    uint32_t kill_switch_active;
+    uint32_t policy_version;
+    uint32_t active_mode;
+    uint32_t decision_deadline_ms;
+    uint64_t kill_switch_activations;
+    uint64_t hard_allowlist_bypasses;
+    uint64_t fail_open_fallbacks;
+} SentinelMfSurfaceStatusSnapshot;
+
+static __inline int sentinel_mf_apply_surface_command(
+    SentinelMfSurfacePolicy* policy,
+    SentinelMfRingBuffer* ring,
+    SentinelMfVerdictCache* cache,
+    const SentinelMfSurfacePolicyUpdate* cmd
+) {
+    if (!policy || !ring || !cache || !cmd) {
+        return 0;
+    }
+    if (cmd->magic != SENTINEL_MF_SURFACE_CFG_MAGIC ||
+        cmd->protocol_version != SENTINEL_MF_PROTO_VERSION ||
+        cmd->flags != 0u ||
+        cmd->reserved != 0u) {
+        return 0;
+    }
+    if (cmd->action == (uint32_t)SENTINEL_MF_SURFACE_ACTION_KILL_SWITCH) {
+        sentinel_mf_engage_offline_kill_switch(policy, ring, cache);
+        return 1;
+    }
+    if (cmd->action == (uint32_t)SENTINEL_MF_SURFACE_ACTION_ROLLBACK) {
+        return sentinel_mf_surface_policy_rollback_surface(policy, cache, cmd->surface_mask);
+    }
+    if (cmd->action == (uint32_t)SENTINEL_MF_SURFACE_ACTION_ENABLE) {
+        return sentinel_mf_surface_policy_set(policy, cmd->surface_mask, 1u, cmd->policy_version);
+    }
+    if (cmd->action == (uint32_t)SENTINEL_MF_SURFACE_ACTION_DISABLE) {
+        return sentinel_mf_surface_policy_set(policy, cmd->surface_mask, 0u, cmd->policy_version);
+    }
+    return 0;
+}
+
+static __inline void sentinel_mf_fill_surface_status(
+    const SentinelMfSurfacePolicy* policy,
+    const SentinelMfRingBuffer* ring,
+    SentinelMfSurfaceStatusSnapshot* out_snap
+) {
+    if (!policy || !ring || !out_snap) {
+        return;
+    }
+    out_snap->protocol_version = SENTINEL_MF_PROTO_VERSION;
+    out_snap->enabled_surfaces = policy->enabled_surfaces;
+    out_snap->kill_switch_active = policy->kill_switch_active;
+    out_snap->policy_version = policy->policy_version;
+    out_snap->active_mode = ring->metrics.active_mode;
+    out_snap->decision_deadline_ms = policy->decision_deadline_ms;
+    out_snap->kill_switch_activations = policy->kill_switch_activations;
+    out_snap->hard_allowlist_bypasses = policy->hard_allowlist_bypasses;
+    out_snap->fail_open_fallbacks = policy->fail_open_fallbacks;
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -38,6 +38,27 @@ if ($EnableDriverVerifier) {
 $instances = (& fltmc instances -f sentinel_minifilter | Out-String)
 Write-Host $instances
 
+# Verification evidence markers (honest status: never fabricate pass results)
+Write-Host "=== SENTINEL MINIFILTER ACCEPTANCE CHECKLIST ==="
+try {
+    $dvQuery = (& verifier /querysettings 2>&1 | Out-String)
+    Write-Host "DRIVER_VERIFIER_SETTINGS:"
+    Write-Host $dvQuery.Trim()
+} catch {
+    Write-Host "DRIVER_VERIFIER_SETTINGS: unavailable"
+}
+
+$poolmon = Get-Command poolmon.exe -ErrorAction SilentlyContinue
+if ($poolmon) {
+    Write-Host "POOL_TAG_SNAPSHOT: poolmon_available_run_before_and_after_soak (tag=SnMf)"
+} else {
+    Write-Host "POOL_TAG_SNAPSHOT: not_run_poolmon_missing"
+}
+
+Write-Host "SURFACE_ROLLBACK_CHECK: manual_review_required (verify rolling back FILEOPEN leaves REGISTRY/TAMPER_WRITE unchanged)"
+Write-Host "OFFLINE_KILL_SWITCH_CHECK: manual_review_required (run 'sentinel kernel kill-switch' and verify telemetry_only + zero surfaces)"
+Write-Host "FAIL_OPEN_SERVICE_STOP_CHECK: manual_review_required (stop SentinelService and verify normal file opens succeed)"
+
 if ($TeardownAfterCheck) {
     & fltmc unload sentinel_minifilter
     & rundll32.exe setupapi.dll,InstallHinfSection DefaultUninstall 132 (Resolve-Path $infPath).Path
