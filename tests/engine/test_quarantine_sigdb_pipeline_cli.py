@@ -416,3 +416,66 @@ def test_signature_database_mutations_write_to_authoritative_store(tmp_path: Pat
     assert blacklist_hash not in sig_db.hash_categories
     assert blacklist_hash not in sig_db.hash_blacklist
 
+
+
+def test_pipeline_scan_performance_smoke_reports_latency_and_throughput(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+    import time
+
+    from sentinel.engine.config import EngineConfig
+    from sentinel.engine.orchestrator import ScanOrchestrator
+    from sentinel.engine.scanning.cache import ScanCache
+    from sentinel.engine.models import ScanRequest
+
+    corpus = tmp_path / "perf_corpus"
+    corpus.mkdir()
+    for index in range(32):
+        (corpus / f"sample_{index:03d}.txt").write_bytes(
+            (f"benign sentinel pipeline benchmark payload {index}\n" * 8).encode()
+        )
+
+    definitions = DefinitionStore(tmp_path / "perf_definitions.db")
+    cache = ScanCache(tmp_path / "perf_cache.db")
+    orchestrator = ScanOrchestrator(
+        config=EngineConfig(),
+        definition_store=definitions,
+        detectors=[],
+        cache=cache,
+        system_exclusions=[tmp_path],
+    )
+    try:
+        started = time.perf_counter()
+        result = orchestrator.scan(
+            ScanRequest(
+                target=corpus,
+                max_workers=2,
+                io_workers=2,
+                batch_size=8,
+                queue_maxsize=16,
+                use_cache=False,
+                scan_archives=False,
+            )
+        )
+        elapsed = max(time.perf_counter() - started, 1e-9)
+        latencies = sorted(item.duration_ms for item in result.files)
+        p50 = latencies[len(latencies) // 2] if latencies else 0.0
+        p95 = latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))] if latencies else 0.0
+        metrics = {
+            "files": len(result.files),
+            "elapsed_seconds": round(elapsed, 6),
+            "files_per_second": round(len(result.files) / elapsed, 2),
+            "file_latency_p50_ms": round(p50, 3),
+            "file_latency_p95_ms": round(p95, 3),
+            "pipeline_workers": 2,
+            "detectors": 0,
+        }
+        print("SENTINEL_PIPELINE_PERF " + json.dumps(metrics, sort_keys=True))
+        assert len(result.files) == 32
+        assert all(item.inspection_complete for item in result.files)
+        assert metrics["files_per_second"] > 0
+        assert "SENTINEL_PIPELINE_PERF" in capsys.readouterr().out
+    finally:
+        orchestrator._timeout_executor.shutdown(join_timeout=1.0)
+
