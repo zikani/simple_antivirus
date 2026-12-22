@@ -170,6 +170,7 @@ class _FakeSurfaceIpcServer:
         self._thread.join(timeout=2.0)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="This fixture exercises Unix-domain IPC; Windows uses the named-pipe transport tested separately.")
 def test_surface_policy_binary_sizes_and_cli_ipc_roundtrip(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert BinaryProtocolCodec.SURFACE_CMD_SIZE == 28
     assert BinaryProtocolCodec.SURFACE_STATUS_SIZE == 48
