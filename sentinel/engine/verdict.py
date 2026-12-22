@@ -33,10 +33,10 @@ def _is_trusted_threat_evidence(ev: DetectionEvidence, *, now: datetime | None =
     if not tier and not definition_id:
         return True
 
-    review_status = str(ev.metadata.get("review_status", "verified")).strip().lower()
-    if review_status != "verified":
+    raw_review_status = ev.metadata.get("review_status")
+    if raw_review_status is None or str(raw_review_status).strip().lower() != "verified":
         return False
-    if ev.metadata.get("revoked") is True:
+    if bool(ev.metadata.get("revoked", False)):
         return False
     if tier not in {"upstream_feed", "locally_curated", "independently_validated"}:
         return False
