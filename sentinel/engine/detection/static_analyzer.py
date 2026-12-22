@@ -443,6 +443,8 @@ class PEStaticAnalyzer(BaseDetector):
                     DetectionEvidence(
                         engine=self.name,
                         engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                         identifier="malformed_pe_headers",
                         category="pe_structure",
                         strength=EvidenceStrength.WEAK_CONTEXT,
@@ -460,6 +462,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_unsigned",
                     category="pe_signature",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -472,6 +476,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_malformed_authenticode",
                     category="pe_signature",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -490,6 +496,8 @@ class PEStaticAnalyzer(BaseDetector):
                     DetectionEvidence(
                         engine=self.name,
                         engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                         identifier="pe_authenticode_untrusted",
                         category="pe_signature",
                         strength=EvidenceStrength.WEAK_CONTEXT,
@@ -504,6 +512,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_large_unsigned_overlay",
                     category="pe_structure",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -518,6 +528,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_rwx_section",
                     category="pe_structure",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -540,6 +552,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_packer_layout",
                     category="pe_packer",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -557,6 +571,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_tls_callbacks",
                     category="pe_structure",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -570,6 +586,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_high_entropy_section",
                     category="pe_entropy",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -607,6 +625,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_injection_api_cluster",
                     category="pe_imports",
                     strength=strength,
@@ -626,6 +646,8 @@ class PEStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
                     identifier="pe_packed_anomalous_cluster",
                     category="pe_packer",
                     strength=EvidenceStrength.MODERATE,
