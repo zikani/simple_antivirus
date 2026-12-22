@@ -66,7 +66,7 @@ rule Short_Generic_Match {
         rationale = "test rule"
         severity = "malicious"
     strings:
-        $a = "MZ"
+        $a = "MZ!!"
     condition:
         $a
 }
