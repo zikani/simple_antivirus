@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from sentinel.engine.models import DetectionEvidence, EvidenceStrength, Verdict
 from sentinel.engine.verdict import VerdictPolicy
-from sentinel.engine.errors import ValidationError
 from sentinel.engine.intelligence.validator import lint_yara_rule_structure, validate_yara_rule
-import pytest
+from sentinel.engine.intelligence.definitions import DefinitionStore
 
 
 def _evidence(*, definition_id: str, source: str = "curated-feed") -> DetectionEvidence:
@@ -90,3 +89,94 @@ rule Specific_Test_Match {
 }
 """
     validate_yara_rule("Specific_Test_Match", rule, require_provenance=True)
+
+
+
+def test_unverified_definition_backed_strong_evidence_is_review_only() -> None:
+    evidence = DetectionEvidence(
+        engine="hash_engine",
+        engine_version="1.1.0",
+        detector_id="sentinel.detector.hash",
+        detector_version="1.1.0",
+        identifier="unreviewed-hash",
+        definition_id="sha256:unreviewed",
+        category="verified_hash",
+        strength=EvidenceStrength.DEFINITIVE,
+        description="Unreviewed hash definition match",
+        source="external-feed",
+        confidence="high",
+        validation_tier="upstream_feed",
+        metadata={"review_status": "experimental"},
+    )
+
+    decision = VerdictPolicy.evaluate([evidence])
+
+    assert decision.verdict == Verdict.SUSPICIOUS
+    assert decision.reason_code == "single_moderate_indicator"
+    assert decision.auto_quarantine_eligible is False
+
+
+def test_expired_or_low_confidence_definition_cannot_authorize_malicious_verdict() -> None:
+    expired = _evidence(definition_id="sha256:expired")
+    expired = DetectionEvidence(
+        **{
+            **expired.__dict__,
+            "strength": EvidenceStrength.DEFINITIVE,
+            "category": "verified_hash",
+            "confidence": "high",
+            "validation_tier": "upstream_feed",
+            "metadata": {"review_status": "verified", "expires_at": "2020-01-01T00:00:00Z"},
+        }
+    )
+    low_confidence = DetectionEvidence(
+        **{
+            **expired.__dict__,
+            "identifier": "low-confidence",
+            "definition_id": "sha256:low-confidence",
+            "metadata": {"review_status": "verified"},
+            "confidence": "low",
+            "metadata": {"review_status": "verified"},
+        }
+    )
+
+    for evidence in (expired, low_confidence):
+        decision = VerdictPolicy.evaluate([evidence])
+        assert decision.verdict == Verdict.SUSPICIOUS
+        assert decision.auto_quarantine_eligible is False
+
+
+def test_definition_content_digest_changes_for_same_version_and_counts(tmp_path: Path) -> None:
+    store = DefinitionStore(tmp_path / "definitions.db")
+    store.set_version("1.0.0")
+    sha = "c" * 64
+    store.add_sha256_definition(
+        {
+            "sha256": sha,
+            "category": "malware",
+            "family": "family-a",
+            "source": "unit-test",
+            "identifier": "sample",
+            "version": "1.0.0",
+            "review_status": "verified",
+            "confidence": "high",
+            "validation_tier": "independently_validated",
+        }
+    )
+    first = store.content_digest()
+    store.add_sha256_definition(
+        {
+            "sha256": sha,
+            "category": "malware",
+            "family": "family-b",
+            "source": "unit-test",
+            "identifier": "sample",
+            "version": "1.0.0",
+            "review_status": "verified",
+            "confidence": "high",
+            "validation_tier": "independently_validated",
+        }
+    )
+
+    assert store.summary()["sha256_count"] == 1
+    assert store.version == "1.0.0"
+    assert store.content_digest() != first
