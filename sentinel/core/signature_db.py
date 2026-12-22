@@ -224,11 +224,12 @@ class SignatureDatabase:
             for item in self.definition_store.get_sha256_definitions(only_enabled=True):
                 if item.category != "test_artifact":
                     mapping[item.sha256.lower()] = str(item.category)
-        with closing(self._get_connection()) as conn:
-            for row in conn.execute("SELECT hash, category FROM hash_blacklist"):
-                mapping.setdefault(str(row["hash"]).lower(), "blacklist")
-            for row in conn.execute("SELECT hash, category FROM known_malware_hashes"):
-                mapping.setdefault(str(row["hash"]).lower(), str(row["category"]))
+        if self.definition_store is None:
+            with closing(self._get_connection()) as conn:
+                for row in conn.execute("SELECT hash, category FROM hash_blacklist"):
+                    mapping.setdefault(str(row["hash"]).lower(), "blacklist")
+                for row in conn.execute("SELECT hash, category FROM known_malware_hashes"):
+                    mapping.setdefault(str(row["hash"]).lower(), str(row["category"]))
         self._hash_category_cache = mapping
         self._hash_store_token = token
         return mapping
@@ -343,6 +344,12 @@ class SignatureDatabase:
     @property
     def hash_blacklist(self) -> list[str]:
         """Get hash blacklist."""
+        if self.definition_store is not None:
+            return [
+                item.sha256
+                for item in self.definition_store.get_sha256_definitions(only_enabled=True)
+                if item.category == "blacklist"
+            ]
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT hash FROM hash_blacklist").fetchall()
             return [row["hash"] for row in rows]
@@ -368,9 +375,7 @@ class SignatureDatabase:
     def suspicious_extensions(self) -> list[str]:
         """Get suspicious extensions."""
         if self.definition_store is not None:
-            vals = self.definition_store.get_indicators("suspicious_extensions")
-            if vals:
-                return list(vals)
+            return self.definition_store.get_indicators("suspicious_extensions")
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT extension FROM suspicious_extensions").fetchall()
             return [row["extension"] for row in rows]
@@ -388,9 +393,7 @@ class SignatureDatabase:
     def double_extension_patterns(self) -> list[str]:
         """Get double extension patterns."""
         if self.definition_store is not None:
-            vals = self.definition_store.get_indicators("double_extension_patterns")
-            if vals:
-                return list(vals)
+            return self.definition_store.get_indicators("double_extension_patterns")
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT pattern FROM double_extension_patterns").fetchall()
             return [row["pattern"] for row in rows]
@@ -408,9 +411,7 @@ class SignatureDatabase:
     def heuristic_folders(self) -> list[str]:
         """Get heuristic folders."""
         if self.definition_store is not None:
-            vals = self.definition_store.get_indicators("heuristic_folders")
-            if vals:
-                return list(vals)
+            return self.definition_store.get_indicators("heuristic_folders")
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT folder_path FROM heuristic_folders").fetchall()
             return [row["folder_path"] for row in rows]
@@ -428,9 +429,7 @@ class SignatureDatabase:
     def heuristic_extensions(self) -> list[str]:
         """Get heuristic extensions."""
         if self.definition_store is not None:
-            vals = self.definition_store.get_indicators("heuristic_extensions")
-            if vals:
-                return list(vals)
+            return self.definition_store.get_indicators("heuristic_extensions")
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT extension FROM heuristic_extensions").fetchall()
             return [row["extension"] for row in rows]
@@ -491,6 +490,14 @@ class SignatureDatabase:
     def file_type_priorities(self) -> dict:
         """Get file type priorities."""
         priorities: dict[str, list[str]] = {"high": [], "medium": [], "low": []}
+        if self.definition_store is not None:
+            for kind in self.definition_store.indicator_kinds():
+                if not kind.startswith("file_type_priorities:"):
+                    continue
+                priority = kind.split(":", 1)[1]
+                if priority in priorities:
+                    priorities[priority].extend(self.definition_store.get_indicators(kind))
+            return priorities
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT extension, priority FROM file_type_priorities").fetchall()
         for row in rows:
@@ -517,8 +524,7 @@ class SignatureDatabase:
             for item in self.definition_store.get_sha256_definitions(only_enabled=True):
                 if item.category != "test_artifact":
                     hashes.setdefault(item.category, []).append(item.sha256)
-            if hashes:
-                return hashes
+            return hashes
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT hash, category FROM known_malware_hashes").fetchall()
         for row in rows:
@@ -544,6 +550,12 @@ class SignatureDatabase:
             "suspicious_registry_keys": [],
             "suspicious_network_ports": [],
         }
+        if self.definition_store is not None:
+            for kind in self.definition_store.indicator_kinds():
+                if kind in self._STRUCTURAL_INDICATOR_KINDS or kind.startswith("file_type_priorities:"):
+                    continue
+                signatures[kind] = self.definition_store.get_indicators(kind)
+            return signatures
         with closing(self._get_connection()) as conn:
             rows = conn.execute(
                 "SELECT type, value, description FROM behavioral_signatures"
