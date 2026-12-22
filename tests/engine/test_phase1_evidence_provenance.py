@@ -5,6 +5,9 @@ from sentinel.engine.verdict import VerdictPolicy
 from sentinel.engine.intelligence.validator import lint_yara_rule_structure, validate_yara_rule
 from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.scanning.cache import ScanCache
+from sentinel.engine.scanning.archive.base import ArchiveScanContext
+from sentinel.engine.scanning.archive.limits import ResourceBudget
+from sentinel.engine.scanning.archive.result import ArchiveScanOutcome
 
 
 def _evidence(*, definition_id: str, source: str = "curated-feed") -> DetectionEvidence:
@@ -289,3 +292,52 @@ def test_response_policy_rejects_unverified_strong_definition_evidence(tmp_path:
 
     assert allowed is False
     assert "lacks definitive or strong" in reason
+
+
+
+def test_archive_member_preserves_detection_definition_provenance(tmp_path: Path) -> None:
+    member = tmp_path / "member.bin"
+    member.write_bytes(b"archive member")
+    evidence = DetectionEvidence(
+        engine="hash_engine",
+        engine_version="1.1.0",
+        detector_id="sentinel.detector.hash",
+        detector_version="1.1.0",
+        identifier="archive-match",
+        definition_id="sha256:archive-match",
+        category="verified_hash",
+        strength=EvidenceStrength.DEFINITIVE,
+        description="Verified archive member match",
+        source="unit-test-feed",
+        confidence="high",
+        validation_tier="independently_validated",
+    )
+    context = ArchiveScanContext(
+        inspect_file_fn=lambda _path: [evidence],
+        scan_nested_fn=lambda _path, _budget: None,
+        budget=ResourceBudget(),
+    )
+    outcome = ArchiveScanOutcome()
+
+    context.inspect_extracted_member(
+        outcome,
+        "nested/member.bin",
+        member,
+        plugin_id="zip",
+    )
+
+    assert len(outcome.evidence) == 1
+    copied = outcome.evidence[0]
+    assert copied.detector_id == "sentinel.detector.hash"
+    assert copied.definition_id == "sha256:archive-match"
+    assert copied.validation_tier == "independently_validated"
+    assert copied.source == "unit-test-feed"
+
+
+def test_nested_archive_budget_is_shared_across_parent_and_child() -> None:
+    budget = ResourceBudget(max_entries=1, max_expanded_bytes=1024)
+    child = budget.child()
+
+    assert child.reserve_entry(128) is None
+    assert "entry count exceeded" in str(budget.reserve_entry(128))
+    assert budget.state["entries"] == 2
