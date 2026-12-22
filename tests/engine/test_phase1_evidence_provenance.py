@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from sentinel.engine.models import DetectionEvidence, EvidenceStrength, FileOutcome, FileScanResult, Verdict
 from sentinel.engine.verdict import VerdictPolicy
 from sentinel.engine.intelligence.validator import lint_yara_rule_structure, validate_yara_rule
@@ -448,3 +450,60 @@ def test_untrusted_detector_cannot_promote_verified_definition_to_malicious() ->
 
     assert decision.verdict == Verdict.SUSPICIOUS
     assert decision.auto_quarantine_eligible is False
+
+
+
+@pytest.mark.skipif(
+    not yara_engine.YARA_AVAILABLE,
+    reason="yara-python is not installed",
+)
+def test_yara_detector_reloads_same_version_rule_replacement(tmp_path: Path) -> None:
+    store = DefinitionStore(tmp_path / "live-yara.db")
+    store.set_version("1.0.0")
+
+    def rule(marker: str) -> str:
+        return f"""
+rule Phase1_Live_Update {{
+    meta:
+        source = "phase1-live-update-test"
+        rationale = "Verify same-version YARA rule replacement"
+        severity = "malicious"
+        confidence = "high"
+    strings:
+        $marker = "{marker}"
+    condition:
+        $marker
+}}
+"""
+
+    store.add_yara_rule(
+        "Phase1_Live_Update",
+        rule("SENTINEL_OLD_MARKER"),
+        source="phase1-live-update-test",
+        rationale="Initial rule",
+        version="1.0.0",
+        review_status="verified",
+        severity="malicious",
+        validation_tier="independently_validated",
+    )
+    detector = yara_engine.YaraDetector(store)
+    first = detector.scan_buffer(b"SENTINEL_OLD_MARKER")
+    assert any(item.identifier == "Phase1_Live_Update" for item in first)
+    first_digest = detector.rules_digest
+
+    # Replace the rule without changing definition version or row count.
+    store.add_yara_rule(
+        "Phase1_Live_Update",
+        rule("SENTINEL_NEW_MARKER"),
+        source="phase1-live-update-test",
+        rationale="Replacement rule",
+        version="1.0.0",
+        review_status="verified",
+        severity="malicious",
+        validation_tier="independently_validated",
+    )
+
+    second = detector.scan_buffer(b"SENTINEL_NEW_MARKER")
+    assert any(item.identifier == "Phase1_Live_Update" for item in second)
+    assert detector.rules_digest != first_digest
+    assert detector.health()["loaded_definition_digest"] == store.content_digest()
