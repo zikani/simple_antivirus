@@ -1184,17 +1184,17 @@ class DefinitionStore:
         with self._lock:
             if self._content_digest_cache is not None:
                 return self._content_digest_cache
-            tables = (
-                "engine_metadata",
-                "sha256_definitions",
-                "yara_definitions",
-                "contextual_indicators",
-                "revoked_keys",
+            queries = (
+                ("engine_metadata", "SELECT * FROM engine_metadata"),
+                ("sha256_definitions", "SELECT * FROM sha256_definitions"),
+                ("yara_definitions", "SELECT * FROM yara_definitions"),
+                ("contextual_indicators", "SELECT * FROM contextual_indicators"),
+                ("revoked_keys", "SELECT * FROM revoked_keys"),
             )
             payload: dict[str, Any] = {}
             with closing(self._connect()) as conn:
-                for table in tables:
-                    rows = conn.execute(f"SELECT * FROM {table}").fetchall()
+                for table, query in queries:
+                    rows = conn.execute(query).fetchall()
                     normalized = [dict(row) for row in rows]
                     normalized.sort(
                         key=lambda row: json.dumps(
