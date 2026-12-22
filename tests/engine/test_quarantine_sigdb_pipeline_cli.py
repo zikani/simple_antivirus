@@ -260,3 +260,125 @@ def test_cli_json_commands_include_versioned_envelope(
     assert scan_payload["cli_schema_version"] == CLI_JSON_SCHEMA_VERSION
     assert scan_payload["cli_command"] == "scan"
     assert "summary" in scan_payload
+
+
+
+def test_quarantine_restore_audit_failure_rolls_back_without_losing_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sentinel.engine.response.quarantine import QuarantineState
+
+    vault = tmp_path / "restore_rollback_vault"
+    source = tmp_path / "restore_me.bin"
+    source.write_bytes(b"important-user-file")
+    service = RecoverableQuarantineService(vault)
+    entry = service.isolate(source, verdict="malicious", reason="rollback test")
+    storage = Path(entry.storage_path)
+
+    def fail_audit(**_kwargs: object) -> None:
+        raise OSError("simulated audit storage failure")
+
+    monkeypatch.setattr(service.audit, "record", fail_audit)
+    with pytest.raises(QuarantineError):
+        service.restore(entry.entry_id)
+
+    assert not source.exists()
+    assert storage.is_file()
+    restored = service.get_entry(entry.entry_id)
+    assert restored is not None
+    assert restored.state == QuarantineState.VERIFIED
+    assert service.verify_entry_integrity(entry.entry_id)
+
+
+def test_quarantine_overwrite_restore_audit_failure_preserves_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vault = tmp_path / "overwrite_rollback_vault"
+    source = tmp_path / "existing.bin"
+    source.write_bytes(b"original-user-content")
+    service = RecoverableQuarantineService(vault)
+    entry = service.isolate(source, verdict="malicious", reason="overwrite rollback")
+    source.write_bytes(b"newer-user-content")
+
+    def fail_audit(**_kwargs: object) -> None:
+        raise OSError("simulated audit storage failure")
+
+    monkeypatch.setattr(service.audit, "record", fail_audit)
+    with pytest.raises(QuarantineError):
+        service.restore(entry.entry_id, overwrite=True)
+
+    assert source.read_bytes() == b"newer-user-content"
+    assert Path(entry.storage_path).is_file()
+
+
+def test_detector_executor_shutdown_and_hung_worker_recovery() -> None:
+    import threading
+    import time
+
+    from sentinel.engine.pipeline.executor import (
+        DetectorHungError,
+        _DaemonTimeoutExecutor,
+    )
+
+    executor = _DaemonTimeoutExecutor(max_workers=2, max_queue_size=4)
+    started = threading.Event()
+    release = threading.Event()
+    outcome: list[BaseException] = []
+
+    def blocked() -> str:
+        started.set()
+        release.wait(2.0)
+        return "recovered"
+
+    def invoke() -> None:
+        try:
+            executor.run(blocked, timeout=0.05, detector_id="hung-test")
+        except BaseException as exc:
+            outcome.append(exc)
+
+    caller = threading.Thread(target=invoke)
+    caller.start()
+    assert started.wait(1.0)
+    caller.join(1.0)
+    assert outcome and isinstance(outcome[0], TimeoutError)
+    with pytest.raises(DetectorHungError):
+        executor.run(lambda: "must-not-run", timeout=0.2, detector_id="hung-test")
+
+    release.set()
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline and executor.telemetry()["hung_detector_ids"]:
+        time.sleep(0.01)
+    assert executor.telemetry()["hung_detector_ids"] == []
+    shutdown = executor.shutdown(join_timeout=1.0)
+    assert shutdown["closed"] is True
+    with pytest.raises(RuntimeError):
+        executor.run(lambda: None, timeout=0.1)
+
+
+def test_pipeline_routing_covers_pe_elf_documents_and_scripts() -> None:
+    from types import SimpleNamespace
+
+    from sentinel.engine.models import DetectorCapability
+    from sentinel.engine.pipeline.routing import _detector_applies
+
+    cases = (
+        (DetectorCapability.STATIC_PE.value, "sample.exe", b"MZ", "pe_executable"),
+        (DetectorCapability.STATIC_ELF.value, "sample", b"\\x7fELF", "elf_binary"),
+        (DetectorCapability.STATIC_DOCUMENT.value, "sample.pdf", b"%PDF-", "pdf_document"),
+        (DetectorCapability.STATIC_SCRIPT.value, "sample.ps1", b"Write-Output", "script"),
+    )
+    for capability, filename, header, file_type in cases:
+        detector = SimpleNamespace(capabilities=(capability,))
+        context = SimpleNamespace(
+            path=Path(filename), header=header, file_type=file_type
+        )
+        assert _detector_applies(detector, context), filename
+
+    # Specialized detectors must not be routed to unrelated known formats.
+    detector = SimpleNamespace(capabilities=(DetectorCapability.STATIC_PE.value,))
+    context = SimpleNamespace(
+        path=Path("sample.pdf"), header=b"%PDF-", file_type="pdf_document"
+    )
+    assert not _detector_applies(detector, context)
+
+
