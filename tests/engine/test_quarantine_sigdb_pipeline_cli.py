@@ -412,6 +412,10 @@ def test_signature_database_mutations_write_to_authoritative_store(tmp_path: Pat
     assert ".sentinel-test" in sig_db.file_type_priorities["high"]
     assert "sentinel-test.exe" in sig_db.behavioral_signatures["suspicious_process_names"]
 
+    sig_db.set_file_type_priority(".sentinel-test", "low")
+    assert ".sentinel-test" not in sig_db.file_type_priorities["high"]
+    assert ".sentinel-test" in sig_db.file_type_priorities["low"]
+
     sig_db.remove_hash(blacklist_hash)
     assert blacklist_hash not in sig_db.hash_categories
     assert blacklist_hash not in sig_db.hash_blacklist
