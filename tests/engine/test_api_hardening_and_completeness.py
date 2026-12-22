@@ -35,7 +35,9 @@ def _req(
     body: dict | None = None,
     headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, str], dict]:
-    conn = http.client.HTTPConnection(host, port, timeout=5)
+    # Windows hosted runners can be substantially slower while the local
+    # service initializes its scan worker and SQLite-backed health snapshot.
+    conn = http.client.HTTPConnection(host, port, timeout=30)
     try:
         hdrs = dict(headers or {})
         raw = None
