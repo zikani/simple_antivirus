@@ -32,6 +32,8 @@ def _is_trusted_threat_evidence(ev: DetectionEvidence, *, now: datetime | None =
     definition_id = str(ev.definition_id or "").strip()
     if not tier and not definition_id:
         return True
+    if str(ev.detector_trust or "unknown").strip().lower() not in {"builtin", "trusted", "verified"}:
+        return False
 
     raw_review_status = ev.metadata.get("review_status")
     if raw_review_status is None or str(raw_review_status).strip().lower() != "verified":
@@ -72,6 +74,7 @@ def _summarize_evidence(evidence: list[DetectionEvidence]) -> tuple[dict[str, An
             "engine_version": ev.engine_version,
             "detector_id": ev.detector_id or ev.engine,
             "detector_version": ev.detector_version or ev.engine_version,
+            "detector_trust": ev.detector_trust,
             "identifier": ev.identifier,
             "definition_id": ev.definition_id or ev.identifier,
             "category": ev.category,
