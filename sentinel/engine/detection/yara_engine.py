@@ -86,6 +86,7 @@ class YaraDetector(BaseDetector):
             self._rule_meta.clear()
             self._failed_rules.clear()
             self._namespaces_loaded.clear()
+            self._loaded_definition_digest = None
             self._rules_digest = ""
 
     def health(self) -> dict[str, Any]:
