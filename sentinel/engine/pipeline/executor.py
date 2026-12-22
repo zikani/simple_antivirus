@@ -77,12 +77,19 @@ def _wake_workers_for_gc(
     gc_stop: threading.Event,
     max_workers: int,
 ) -> None:
+    """Wake idle workers without blocking finalization indefinitely on a full queue."""
     gc_stop.set()
-    for _ in range(max_workers):
+    sent = 0
+    deadline = time.monotonic() + 1.0
+    while sent < max_workers and time.monotonic() < deadline:
         try:
-            tasks_queue.put_nowait(None)
+            tasks_queue.put(None, timeout=0.05)
+            sent += 1
         except queue.Full:
-            break
+            # A live worker may free a slot; a permanently hung pool must not
+            # make garbage collection block forever. Workers that finish a task
+            # also observe gc_stop and exit without requiring a sentinel.
+            continue
 
 
 def _executor_worker_entry(
