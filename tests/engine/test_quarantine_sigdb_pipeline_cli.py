@@ -443,7 +443,6 @@ def test_pipeline_scan_performance_smoke_reports_latency_and_throughput(
         definition_store=definitions,
         detectors=[],
         cache=cache,
-        system_exclusions=[tmp_path],
     )
     try:
         started = time.perf_counter()
