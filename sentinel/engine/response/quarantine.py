@@ -1049,9 +1049,13 @@ class RecoverableQuarantineService:
             raise QuarantineCollisionError(f"Restore destination already exists: {destination}")
 
         prev_state = entry.state
-        self._set_state(entry.entry_id, QuarantineState.RESTORE_PENDING)
         destination.parent.mkdir(parents=True, exist_ok=True)
         tmp_dest = destination.parent / f".sentinel_restore_{uuid.uuid4().hex}"
+        backup = destination.parent / f".sentinel_restore_backup_{uuid.uuid4().hex}"
+        had_destination = destination.exists()
+        self._set_state(entry.entry_id, QuarantineState.RESTORE_PENDING)
+        installed = False
+        backed_up = False
         try:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
             fd = os.open(tmp_dest, flags, 0o600)
@@ -1061,10 +1065,14 @@ class RecoverableQuarantineService:
                 handle.flush()
                 os.fsync(handle.fileno())
             _restore_normal_permissions(tmp_dest)
+
+            # Preserve an overwritten file until the new restore and audit record commit.
+            if had_destination:
+                os.replace(destination, backup)
+                backed_up = True
             os.replace(tmp_dest, destination)
+            installed = True
             self._set_state(entry.entry_id, QuarantineState.RESTORED)
-            if storage.exists():
-                storage.unlink()
             self.audit.record(
                 action=audit_action,
                 entry_id=entry.entry_id,
@@ -1074,16 +1082,39 @@ class RecoverableQuarantineService:
                 success=True,
                 details=audit_details,
             )
-            return destination
         except Exception as exc:
             if tmp_dest.exists():
                 try:
                     tmp_dest.unlink()
                 except OSError:
                     pass
-            if storage.exists():
-                self._set_state(entry.entry_id, prev_state)
+            if installed and destination.exists():
+                try:
+                    destination.unlink()
+                except OSError:
+                    pass
+            if backed_up and backup.exists():
+                try:
+                    os.replace(backup, destination)
+                except OSError:
+                    # Keep the backup artifact rather than destroying the user's prior file.
+                    pass
+            self._set_state(entry.entry_id, prev_state)
             raise QuarantineError(f"Failed restoring {entry.filename}: {exc}") from exc
+
+        if backup.exists():
+            try:
+                backup.unlink()
+            except OSError:
+                pass
+        # The restored file and durable audit record are authoritative. A failed vault
+        # cleanup leaves a recoverable duplicate instead of rolling back user data.
+        if storage.exists():
+            try:
+                storage.unlink()
+            except OSError:
+                pass
+        return destination
 
     def restore(self, entry_id: str, *, overwrite: bool = False) -> Path:
         """Verify metadata HMAC, vault containment, AEAD tag, size, and SHA-256 before restoring."""
