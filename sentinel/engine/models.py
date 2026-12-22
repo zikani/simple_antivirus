@@ -405,6 +405,12 @@ class FileScanResult:
                     "source": ev.source,
                     "definition_version": ev.definition_version,
                     "metadata": ev.metadata,
+                    "detector_id": ev.detector_id,
+                    "detector_version": ev.detector_version,
+                    "confidence": ev.confidence,
+                    "validation_tier": ev.validation_tier,
+                    "definition_id": ev.definition_id,
+                    "reference": ev.reference,
                 }
                 for ev in self.evidence
             ],
