@@ -494,6 +494,20 @@ class YaraDetector(BaseDetector):
             if family:
                 desc += f" ({family})"
 
+            # Verified high-severity definitions that predate explicit confidence
+            # metadata inherit a conservative high-confidence default. Unreviewed or
+            # experimental rules remain unknown and cannot authorize a malicious verdict.
+            raw_confidence = meta_dict.get("confidence")
+            if not raw_confidence and meta_def is not None:
+                if (
+                    meta_def.review_status.strip().lower() == "verified"
+                    and severity in ("malicious", "high")
+                ):
+                    raw_confidence = "high"
+            resolved_confidence = str(raw_confidence or "unknown").strip().lower()
+            if resolved_confidence != "unknown":
+                meta_out["confidence"] = resolved_confidence
+
             evidence.append(
                 DetectionEvidence(
                     engine=self.name,
@@ -509,7 +523,7 @@ class YaraDetector(BaseDetector):
                     detector_id=self.detector_id,
                     detector_version=self.version,
                     detector_trust="builtin",
-                    confidence=str(meta_dict.get("confidence") or "unknown").strip().lower(),
+                    confidence=resolved_confidence,
                     validation_tier=meta_def.validation_tier if meta_def else None,
                     definition_id=meta_def.definition_id if meta_def else f"yara:{rule_name}",
                 )
