@@ -732,20 +732,23 @@ The additions in Sections 12–15 are one coordinated audit programme. Resolve s
 
 - [x] Extend `DetectionEvidence` with detector ID/version, confidence, validation tier, definition ID, and reference fields while keeping defaults backward-compatible with existing detector constructors.
 - [x] Add a provenance-completeness property so callers can distinguish fully attributed evidence from legacy/incomplete evidence.
-- [x] Preserve the expanded provenance fields in verdict evidence summaries and user-facing explanations.
+- [x] Preserve provenance in verdict summaries, scan-result serialization, persistent cache serialization, and extracted archive-member evidence.
+- [x] Populate detector identity consistently across the built-in PE, ELF, document, script, signature, ClamAV, heuristic, similarity, and ML detector evidence producers.
+- [x] Populate definition provenance and lifecycle metadata from exact SHA-256 matches and YARA rule definitions.
+- [x] Enforce review status, revocation, expiry, confidence, and validation-tier gates before definition-backed strong/definitive evidence can produce a MALICIOUS verdict or authorize automatic quarantine/deletion. Untrusted strong claims remain visible as review-only suspicious evidence.
 - [x] Refine evidence de-duplication so repeated reports for the same detector/definition/provenance collapse, while distinct definition IDs or sources remain independently visible.
-- [x] Populate definition provenance from exact SHA-256 matches and YARA rule definitions.
-- [x] Apply structural YARA safety linting whenever validation explicitly requires provenance; reject unreviewed rules whose condition can match solely on a short literal.
-- [x] Add focused regression coverage for evidence provenance, distinct-definition aggregation, and YARA structural validation.
+- [x] Keep structural YARA lint findings in the inventory report's warning channel; `--strict-lint` fails on those findings. Syntax and required provenance validation remain hard errors.
+- [x] Add a stable content digest over definition content and lifecycle metadata, invalidated by DefinitionStore mutations and used by the orchestrator's scan-cache key. Same-version, same-count definition replacements now invalidate prior scan results.
+- [x] Preserve all new evidence fields through cache round trips.
+- [x] Add regression coverage for verified/unverified/expired/low-confidence definitions, response-action refusal, conflicting and weak signals, cache provenance, archive provenance, recursive archive budget sharing, and definition-content fingerprint changes.
 
-### 18.2 Remaining Phase 1 work
+### 18.2 Remaining Phase 1 validation and quality gates
 
-- [ ] Audit every detector and archive/memory scan evidence producer; populate detector identity, definition identity, confidence, validation tier, source, and reference consistently.
-- [ ] Define and enforce one evidence trust policy for strong/definitive findings. A severity label alone must not grant destructive-action authority; definition review state, expiry, revocation, validation tier, and detector trust must be considered.
-- [ ] Reconcile conflicting signals and duplicate/correlated detector families with explicit, deterministic aggregation tests.
-- [ ] Add false-positive regression fixtures for common benign installers, signed utilities, scripts, office documents, and archive contents.
-- [ ] Verify cache invalidation across definition digest, YARA digest, detector version, and verdict-policy version changes; add mutation/restart regression tests.
+- [ ] Add representative benign corpus fixtures for signed installers/utilities, common scripts, office documents, and nested archives; verify no automatic destructive response from contextual or unverified signals.
 - [ ] Test YARA imports and updates with both yara-python installed and unavailable. Unsupported compilation must be visible as degraded/failed validation, never silently reported as a successfully compiled rule.
-- [ ] Run the focused engine/intelligence tests, Ruff, security checks, and full Linux/Windows CI before marking this phase slice validated.
+- [ ] Run focused engine/intelligence/archive tests, Ruff, security checks, and full Linux/Windows CI; resolve all failures before marking Phase 1 complete.
+- [ ] Verify the cache invalidation behavior end-to-end through a scan before and after same-version definition replacement and after process restart.
+- [ ] Confirm detector reload and cache invalidation remain atomic from the scanner's perspective during live definition updates.
+
 
 **Safety gate:** This implementation adds provenance and stronger YARA quality checks but does not change the automatic-quarantine threshold or enable kernel enforcement. Do not mark Phase 1 complete until the remaining trust-policy, detector-coverage, cache-invalidation, false-positive, and cross-platform test gates pass.
