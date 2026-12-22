@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from sentinel.engine.models import DetectionEvidence, EvidenceStrength, Verdict
+from sentinel.engine.models import DetectionEvidence, EvidenceStrength, FileOutcome, FileScanResult, Verdict
 from sentinel.engine.verdict import VerdictPolicy
 from sentinel.engine.intelligence.validator import lint_yara_rule_structure, validate_yara_rule
 from sentinel.engine.intelligence.definitions import DefinitionStore
+from sentinel.engine.scanning.cache import ScanCache
 
 
 def _evidence(*, definition_id: str, source: str = "curated-feed") -> DetectionEvidence:
@@ -179,3 +180,59 @@ def test_definition_content_digest_changes_for_same_version_and_counts(tmp_path:
     assert store.summary()["sha256_count"] == 1
     assert store.version == "1.0.0"
     assert store.content_digest() != first
+
+
+
+def test_scan_cache_round_trip_preserves_evidence_provenance(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.bin"
+    sample.write_bytes(b"sample")
+    evidence = DetectionEvidence(
+        engine="hash_engine",
+        engine_version="1.1.0",
+        detector_id="sentinel.detector.hash",
+        detector_version="1.1.0",
+        identifier="sample-definition",
+        definition_id="sha256:sample",
+        category="verified_hash",
+        strength=EvidenceStrength.DEFINITIVE,
+        description="Verified sample match",
+        source="unit-test-feed",
+        confidence="high",
+        validation_tier="independently_validated",
+        metadata={"review_status": "verified"},
+        reference="https://example.invalid/sample",
+    )
+    result = FileScanResult(
+        path=sample,
+        status=FileOutcome.MALICIOUS,
+        verdict=Verdict.MALICIOUS,
+        file_type="binary",
+        size_bytes=sample.stat().st_size,
+        sha256="d" * 64,
+        evidence=[evidence],
+    )
+    cache = ScanCache(tmp_path / "scan-cache.db")
+    cache.store(
+        result,
+        mtime_ns=sample.stat().st_mtime_ns,
+        engine_version="1.0.0",
+        definition_version="1.0.0",
+        definition_digest="definitions-v1",
+        policy_sig="policy-v1",
+    )
+    cached = cache.lookup(
+        path=sample,
+        size_bytes=sample.stat().st_size,
+        mtime_ns=sample.stat().st_mtime_ns,
+        sha256="d" * 64,
+        engine_version="1.0.0",
+        definition_version="1.0.0",
+        definition_digest="definitions-v1",
+        policy_sig="policy-v1",
+    )
+
+    assert cached is not None
+    assert cached.evidence[0].detector_id == "sentinel.detector.hash"
+    assert cached.evidence[0].definition_id == "sha256:sample"
+    assert cached.evidence[0].validation_tier == "independently_validated"
+    assert cached.evidence[0].reference == "https://example.invalid/sample"
