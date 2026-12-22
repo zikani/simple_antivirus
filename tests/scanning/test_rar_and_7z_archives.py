@@ -269,3 +269,21 @@ def test_7z_lzma2_rejects_truncated_stream():
         _decode_7z_stream(
             b"\x21", bytes([12]), packed[:-1], len(payload), max_output=4096
         )
+
+
+def test_7z_lzma1_rejects_truncated_stream():
+    """LZMA1 streams must reach their end marker as well as match declared size."""
+    import pytest
+
+    payload = b"legacy compression payload" * 8
+    encoded = lzma.compress(payload, format=lzma.FORMAT_ALONE)
+    props = encoded[:5]
+    packed = encoded[13:]
+    with pytest.raises(ValueError, match="Truncated or size-mismatched"):
+        _decode_7z_stream(
+            b"\x03\x01\x01",
+            props,
+            packed[:-1],
+            len(payload),
+            max_output=4096,
+        )
