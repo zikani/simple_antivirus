@@ -129,8 +129,8 @@ class DocumentStaticAnalyzer(BaseDetector):
                             DetectionEvidence(
                                 engine=self.name,
                                 engine_version=self.version,
-                    detector_id=self.detector_id,
-                    detector_version=self.version,
+                                detector_id=self.detector_id,
+                                detector_version=self.version,
                                 identifier="ooxml_vba_autoexec_dropper",
                                 category="document_macro",
                                 strength=EvidenceStrength.MODERATE,
@@ -150,8 +150,8 @@ class DocumentStaticAnalyzer(BaseDetector):
                             DetectionEvidence(
                                 engine=self.name,
                                 engine_version=self.version,
-                    detector_id=self.detector_id,
-                    detector_version=self.version,
+                                detector_id=self.detector_id,
+                                detector_version=self.version,
                                 identifier="ooxml_vba_macro_present",
                                 category="document_macro",
                                 strength=EvidenceStrength.WEAK_CONTEXT,
@@ -171,8 +171,8 @@ class DocumentStaticAnalyzer(BaseDetector):
                             DetectionEvidence(
                                 engine=self.name,
                                 engine_version=self.version,
-                    detector_id=self.detector_id,
-                    detector_version=self.version,
+                                detector_id=self.detector_id,
+                                detector_version=self.version,
                                 identifier="ooxml_external_template_injection",
                                 category="document_exploit",
                                 strength=EvidenceStrength.MODERATE,
