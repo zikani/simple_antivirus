@@ -423,3 +423,28 @@ def test_yara_unavailable_is_reported_as_disabled_not_compiled(tmp_path: Path, m
     assert health["status"] == "disabled"
     assert health["rules_loaded"] == 0
     assert health["rules_digest"] == ""
+
+
+
+def test_untrusted_detector_cannot_promote_verified_definition_to_malicious() -> None:
+    evidence = DetectionEvidence(
+        engine="external_detector",
+        engine_version="1.0.0",
+        detector_id="third-party.detector",
+        detector_version="1.0.0",
+        detector_trust="untrusted",
+        identifier="feed-match",
+        definition_id="sha256:feed-match",
+        category="verified_hash",
+        strength=EvidenceStrength.DEFINITIVE,
+        description="Third-party detector reported a match",
+        source="trusted-feed",
+        confidence="high",
+        validation_tier="independently_validated",
+        metadata={"review_status": "verified", "revoked": False},
+    )
+
+    decision = VerdictPolicy.evaluate([evidence])
+
+    assert decision.verdict == Verdict.SUSPICIOUS
+    assert decision.auto_quarantine_eligible is False
