@@ -552,7 +552,11 @@ class SignatureDatabase:
         if self.definition_store is not None:
             if priority not in {"high", "medium", "low"}:
                 raise ValueError(f"Unsupported file type priority: {priority}")
-            self.definition_store.add_indicator(f"file_type_priorities:{priority}", extension, "File type priority")
+            for tier in ("high", "medium", "low"):
+                self.definition_store.remove_indicator(f"file_type_priorities:{tier}", extension)
+            self.definition_store.add_indicator(
+                f"file_type_priorities:{priority}", extension, "File type priority"
+            )
             return
         with closing(self._get_connection()) as conn:
             conn.execute(
