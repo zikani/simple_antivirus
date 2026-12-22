@@ -8,6 +8,7 @@ import struct
 import tempfile
 import zlib
 from pathlib import Path
+from typing import Optional
 
 from sentinel.engine.scanning.archive.base import (
     ArchivePlugin,
@@ -40,13 +41,20 @@ def _decode_7z_stream(
             f"7z stream unpack size ({expected_unpack_size}) exceeds budget ({max_output})."
         )
     if codec_id == b"\x00":
-        return packed[:expected_unpack_size]
+        if len(packed) != expected_unpack_size:
+            raise ValueError(
+                "7z Copy stream length does not match its declared unpack size."
+            )
+        return packed
     if codec_id == b"\x03\x01\x01":
         if len(props) != 5:
             raise ValueError("Invalid LZMA1 properties length.")
         lzma_hdr = props + struct.pack("<Q", expected_unpack_size)
         dec = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
-        return dec.decompress(lzma_hdr + packed, max_length=max_output)
+        decoded = dec.decompress(lzma_hdr + packed, max_length=max_output)
+        if len(decoded) != expected_unpack_size or not dec.eof:
+            raise ValueError("Truncated or size-mismatched 7z LZMA1 stream.")
+        return decoded
     if codec_id == b"\x21":
         if len(props) != 1:
             raise ValueError("Invalid LZMA2 property byte.")
@@ -61,7 +69,10 @@ def _decode_7z_stream(
                 }
             ],
         )
-        return dec.decompress(packed, max_length=max_output)
+        decoded = dec.decompress(packed, max_length=max_output)
+        if len(decoded) != expected_unpack_size or not dec.eof:
+            raise ValueError("Truncated or size-mismatched 7z LZMA2 stream.")
+        return decoded
     if codec_id == b"\x06\xf1\x07\x01":
         raise PermissionError("7zAES encrypted stream")
     raise NotImplementedError(f"Unsupported 7z codec id: {codec_id.hex()}")
@@ -72,6 +83,7 @@ def _parse_7z_streams_info(
 ) -> tuple[int, list[int], list[list[tuple[bytes, bytes]]], list[int], list[list[int]]]:
     pack_pos = 0
     pack_sizes: list[int] = []
+    num_pack_streams: Optional[int] = None
     folders_coders: list[list[tuple[bytes, bytes]]] = []
     folder_unpack_sizes: list[int] = []
     substream_sizes: list[list[int]] = []
@@ -85,6 +97,7 @@ def _parse_7z_streams_info(
             num_pack = cur.read_7z_uint64()
             if num_pack > 4096:
                 raise ValueError("Too many 7z pack streams.")
+            num_pack_streams = num_pack
             while True:
                 sub = cur.read_byte()
                 if sub == 0x00:
@@ -113,6 +126,8 @@ def _parse_7z_streams_info(
                 raise NotImplementedError("External 7z folder stream references are not supported.")
             for _ in range(num_folders):
                 num_coders = cur.read_7z_uint64()
+                if num_coders < 1:
+                    raise ValueError("7z folder declares no coder.")
                 if num_coders > 8:
                     raise ValueError("Excessive coder pipeline in 7z folder.")
                 coders: list[tuple[bytes, bytes]] = []
@@ -123,8 +138,12 @@ def _parse_7z_streams_info(
                     has_attr = bool(flags & 0x20)
                     codec_id = cur.read_bytes(id_size)
                     if is_complex:
-                        _num_in = cur.read_7z_uint64()
-                        _num_out = cur.read_7z_uint64()
+                        num_in = cur.read_7z_uint64()
+                        num_out = cur.read_7z_uint64()
+                        if num_in != 1 or num_out != 1:
+                            raise NotImplementedError(
+                                "7z coder with multiple input/output streams is unsupported."
+                            )
                     props = b""
                     if has_attr:
                         prop_sz = cur.read_7z_uint64()
@@ -140,6 +159,8 @@ def _parse_7z_streams_info(
                 raise ValueError("Expected 7z kCodersUnpackSize.")
             for _ in range(num_folders):
                 folder_unpack_sizes.append(cur.read_7z_uint64())
+            if len(folder_unpack_sizes) != num_folders:
+                raise ValueError("7z folder unpack-size count does not match folder count.")
             while True:
                 tail = cur.read_byte()
                 if tail == 0x00:
@@ -163,6 +184,8 @@ def _parse_7z_streams_info(
                     break
                 if sub == 0x0D:
                     num_unpack_streams = [cur.read_7z_uint64() for _ in range(num_folders)]
+                    if any(count < 1 or count > 4096 for count in num_unpack_streams):
+                        raise ValueError("Invalid or excessive 7z unpack substream count.")
                 elif sub == 0x09:
                     substream_sizes = []
                     for f_idx, cnt in enumerate(num_unpack_streams):
@@ -172,7 +195,11 @@ def _parse_7z_streams_info(
                             sz = cur.read_7z_uint64()
                             sizes_f.append(sz)
                             running += sz
-                        rem = max(0, folder_unpack_sizes[f_idx] - running)
+                        if running > folder_unpack_sizes[f_idx]:
+                            raise ValueError(
+                                "7z substream sizes exceed the folder unpack size."
+                            )
+                        rem = folder_unpack_sizes[f_idx] - running
                         sizes_f.append(rem)
                         substream_sizes.append(sizes_f)
                 elif sub == 0x0A:
@@ -191,6 +218,20 @@ def _parse_7z_streams_info(
 
     if not substream_sizes and folder_unpack_sizes:
         substream_sizes = [[sz] for sz in folder_unpack_sizes]
+    if folders_coders:
+        if num_pack_streams is None or len(pack_sizes) != num_pack_streams:
+            raise ValueError("7z pack stream sizes are missing or inconsistent.")
+        if num_pack_streams != len(folders_coders):
+            raise NotImplementedError(
+                "7z folders with multiple packed streams are unsupported."
+            )
+        if len(folder_unpack_sizes) != len(folders_coders):
+            raise ValueError("7z folder unpack-size metadata is incomplete.")
+        if len(substream_sizes) != len(folders_coders):
+            raise ValueError("7z folder substream metadata is incomplete.")
+        for folder_size, sizes in zip(folder_unpack_sizes, substream_sizes):
+            if any(size < 0 for size in sizes) or sum(sizes) != folder_size:
+                raise ValueError("7z substream sizes do not match folder unpack size.")
     return pack_pos, pack_sizes, folders_coders, folder_unpack_sizes, substream_sizes
 
 
@@ -358,9 +399,20 @@ class SevenZipArchivePlugin(ArchivePlugin):
                                 if parsed_names:
                                     file_names = parsed_names
                     else:
-                        break
+                        raise NotImplementedError(
+                            f"Unsupported 7z header section: {sect_id:#x}"
+                        )
 
                 if not folders_coders:
+                    # A header with non-empty entries but no decoded stream metadata
+                    # is not a successful scan. Empty archives and archives whose
+                    # entries are explicitly marked as empty remain valid.
+                    if any(not is_empty for is_empty in empty_streams):
+                        outcome.unsupported_reason = (
+                            "7z archive contains non-empty entries without supported stream metadata."
+                        )
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.unsupported_reason)
                     return outcome
 
                 non_empty_names = [
@@ -368,6 +420,14 @@ class SevenZipArchivePlugin(ArchivePlugin):
                     for idx in range(num_files)
                     if idx >= len(empty_streams) or not empty_streams[idx]
                 ]
+                declared_substreams = sum(len(sizes) for sizes in substream_sizes)
+                if declared_substreams != len(non_empty_names):
+                    outcome.unsupported_reason = (
+                        "7z file-entry count does not match decoded substream metadata."
+                    )
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.unsupported_reason)
+                    return outcome
 
                 cur_pack_off = 32 + pack_pos
                 file_cursor = 0

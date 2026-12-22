@@ -10,6 +10,7 @@ from pathlib import Path
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.models import FileOutcome
 from sentinel.engine.scanning.archive_scanner import ArchiveScanner
+from sentinel.engine.scanning.archive.sevenzip_plugin import _decode_7z_stream
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
@@ -201,3 +202,88 @@ def test_rar4_and_rar5_stored_detection_and_compressed_unsupported(tmp_path: Pat
     trav_out = scanner.scan_rar(rar_trav, lambda _p: [])
     assert trav_out.partial_scan is True
     assert any(e.identifier == "archive_path_traversal" for e in trav_out.evidence)
+
+
+def _rewrite_7z_next_header(archive: bytes, next_header: bytes) -> bytes:
+    """Replace the unencoded next header and keep the 7z header CRCs valid."""
+    packed_size = struct.unpack_from("<Q", archive, 12)[0]
+    packed_data = archive[32 : 32 + packed_size]
+    next_header_crc = zlib.crc32(next_header) & 0xFFFFFFFF
+    start_hdr_body = struct.pack(
+        "<QQI", len(packed_data), len(next_header), next_header_crc
+    )
+    start_hdr_crc = zlib.crc32(start_hdr_body) & 0xFFFFFFFF
+    sig_hdr = (
+        bytes.fromhex("377abcaf271c0004")
+        + struct.pack("<I", start_hdr_crc)
+        + start_hdr_body
+    )
+    return sig_hdr + packed_data + next_header
+
+
+def test_7z_unknown_header_section_is_unsupported_not_clean(tmp_path: Path):
+    """Unknown kHeader sections must not be silently treated as a complete scan."""
+    archive = _build_minimal_7z("payload.bin", b"safe-payload", use_lzma2=False)
+    next_header_offset = struct.unpack_from("<Q", archive, 12)[0]
+    next_header_size = struct.unpack_from("<Q", archive, 20)[0]
+    next_header = archive[
+        32 + next_header_offset : 32 + next_header_offset + next_header_size
+    ]
+
+    # Insert an unknown section before kHeader's end marker.
+    assert next_header.endswith(bytes([0]))
+    mutated_header = next_header[:-1] + bytes([0x99, 0])
+    archive_path = tmp_path / "unknown-section.7z"
+    archive_path.write_bytes(_rewrite_7z_next_header(archive, mutated_header))
+
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+    result = engine.scan_file(archive_path, use_cache=False)
+
+    assert result.status == FileOutcome.UNSUPPORTED
+    assert result.inspection_complete is False
+    assert any(
+        "Unsupported 7z header section" in reason
+        for reason in result.incomplete_reasons
+    )
+
+
+def test_7z_copy_stream_requires_exact_declared_size():
+    """A short stored stream must not be padded/truncated into a clean member."""
+    import pytest
+
+    with pytest.raises(ValueError, match="Copy stream length"):
+        _decode_7z_stream(b"\x00", b"", b"short", 10, max_output=1024)
+
+
+def test_7z_lzma2_rejects_truncated_stream():
+    """Decoded byte count alone is insufficient: the compression stream must end."""
+    import pytest
+
+    payload = b"bounded archive payload" * 8
+    packed = lzma.compress(
+        payload,
+        format=lzma.FORMAT_RAW,
+        filters=[{"id": lzma.FILTER_LZMA2, "dict_size": 4096}],
+    )
+    with pytest.raises(ValueError, match="Truncated or size-mismatched"):
+        _decode_7z_stream(
+            b"\x21", bytes([12]), packed[:-1], len(payload), max_output=4096
+        )
+
+
+def test_7z_lzma1_rejects_truncated_stream():
+    """LZMA1 streams must reach their end marker as well as match declared size."""
+    import pytest
+
+    payload = b"legacy compression payload" * 8
+    encoded = lzma.compress(payload, format=lzma.FORMAT_ALONE)
+    props = encoded[:5]
+    packed = encoded[13:]
+    with pytest.raises((ValueError, lzma.LZMAError)):
+        _decode_7z_stream(
+            b"\x03\x01\x01",
+            props,
+            packed[:-1],
+            len(payload),
+            max_output=4096,
+        )

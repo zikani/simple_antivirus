@@ -756,3 +756,49 @@ The additions in Sections 12–15 are one coordinated audit programme. Resolve s
 
 
 **Safety gate:** This implementation adds provenance and stronger YARA quality checks but does not change the automatic-quarantine threshold or enable kernel enforcement. Do not mark Phase 1 complete until the remaining trust-policy, detector-coverage, cache-invalidation, false-positive, and cross-platform test gates pass.
+
+
+## 19. Phase 2 Implementation — Stability and Inspection Completeness
+
+**Working branch:** `phase2-stability-hardening`  
+**Baseline:** merged Phase 1 head `0be8e879ea94a6a78418914ccf454c1f44a59768`.
+
+### 19.1 Phase 2 execution order
+
+Phase 2 hardens correctness and recovery before expanding prevention capability. Work is split into small, independently testable slices:
+
+1. **Inspection completeness:** ensure unsupported archive structures and parser branches cannot produce a clean result.
+2. **Native source reconciliation:** maintain an auditable lock/IRQL, allocation ownership, callback and file-name reference ledger; correct documentation only where source proves it.
+3. **Native fault-injection contracts:** cover service disconnect, cache expiry/miss, timeout and allocation failure with bounded fail-open behavior.
+4. **User-mode cache concurrency:** measure and test connection ownership, concurrent lookups, invalidation, recovery and shutdown before changing SQLite strategy.
+5. **Definition and parser lifecycle:** verify every scan result carries complete/incomplete state and that unsupported formats never enter clean cache paths.
+6. **Cross-platform and VM evidence:** run Linux/Windows CI and record VM-only Driver Verifier, lifecycle, coexistence and soak gates separately.
+
+### 19.2 Implemented in the first Phase 2 slice
+
+- [x] Unknown 7z header sections now raise an explicit unsupported-parser result instead of silently terminating header parsing.
+- [x] A 7z archive declaring non-empty entries without supported stream metadata is marked partial/unsupported rather than returning an apparently complete empty result.
+- [x] Added an end-to-end regression test with valid 7z CRCs proving an unknown header section maps to `FileOutcome.UNSUPPORTED` and `inspection_complete == False`.
+
+- [x] Corrected the new unknown-header regression fixture to construct actual binary 7z bytes (the first CI run exposed an escaped-literal fixture bug; all four Python matrix jobs hit the same assertion).
+- [x] 7z Copy streams now require an exact packed/unpacked size match.
+- [x] 7z LZMA1/LZMA2 streams now require both the declared decoded size and a completed decompressor stream; truncated streams are rejected as malformed/incomplete.
+- [x] Added direct regression tests for short Copy data and truncated LZMA2 data.
+- [x] Added truncated LZMA1 regression coverage as well as LZMA2, including the requirement that the decompressor reaches end-of-stream.
+- [x] Validate 7z pack-stream, folder unpack-size, coder input/output, and substream metadata consistency before iterating archive entries.
+- [x] Reject unsupported multiple packed-stream layouts and file-entry/substream count mismatches rather than silently omitting entries.
+
+- [x] ScanCache connection lifecycle now uses a generation counter: close/corruption recovery invalidates thread-local handles owned by other threads, and each owner replaces its stale handle on next access.
+- [x] Added a cross-thread close/reopen regression test to ensure worker threads do not reuse stale SQLite connections after cache shutdown.
+
+### 19.3 Remaining Phase 2 gates
+
+- [ ] Add final-outcome regression coverage for unsupported 7z codec IDs, external folder streams, multi-coder pipelines and external filenames.
+- [ ] Audit all archive plugins for unknown-section fallthroughs and missing-stream paths that could map to clean.
+- [ ] Complete native callback/lock/IRQL and name-reference review against the exact source commit; do not treat documentation claims as runtime proof.
+- [ ] Add native fault-injection coverage and preserve telemetry-only/default fail-open behavior.
+- [ ] Add concurrent ScanCache lookup/invalidation/recovery tests and collect repeatable latency metrics before altering connection ownership.
+- [ ] Run focused archive tests, full Linux/Windows Python matrix, native contract tests, WDK/package verification, Ruff and security checks.
+- [ ] Keep Driver Verifier, low-resource simulation, install/uninstall loops, and coexistence/soak tests as explicit Windows VM release gates; host CI does not substitute for them.
+
+**Safety rule:** Phase 2 does not enable file-open enforcement, change the default telemetry-only mode, or claim production kernel readiness. Unsupported or incomplete inspection must never be represented or cached as clean.
