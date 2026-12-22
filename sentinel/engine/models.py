@@ -233,6 +233,22 @@ class DetectionEvidence:
     source: Optional[str] = None
     definition_version: Optional[str] = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    detector_id: Optional[str] = None
+    detector_version: Optional[str] = None
+    confidence: str = "unknown"
+    validation_tier: Optional[str] = None
+    definition_id: Optional[str] = None
+    reference: Optional[str] = None
+
+    @property
+    def provenance_complete(self) -> bool:
+        """Whether this evidence identifies its detector and definition origin."""
+        return bool(
+            (self.detector_id or self.engine)
+            and (self.detector_version or self.engine_version)
+            and self.source
+            and (self.definition_id or self.identifier)
+        )
 
 
 @dataclass
