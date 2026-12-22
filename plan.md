@@ -491,3 +491,207 @@ Remaining verification:
 - Updated the sidebar regression test to assert immediate collapsed/expanded widths and navigation-label state instead of pumping Qt's animation event loop.
 - Latest validation before this change: Linux Python 3.12 passed; Linux Python 3.11 and both Windows Python versions failed in the sidebar animation test. Native service/minifilter contracts, both WDK driver builds/packages, Ruff, Bandit, definitions validation, and SBOM generation passed.
 - **Pending:** rerun the complete Linux/Windows matrix against this fix. Do not mark PR #13 CI-green until all required jobs pass.
+
+---
+
+## 12. Kernel Integration — Stability & Reliability Audit
+
+**Scope:** `native/sentinel_minifilter/`, `native/sentinel_wfp/`, and `native/sentinel_service/`.  
+**Goal:** Make the native driver stack predictable in production before adding enforcement capability. Kernel callbacks must be bounded, non-deadlocking, resource-safe, and recoverable. For file-system operations in this milestone, service/cache failure must degrade to the documented safe allow/audit behavior; do not convert missing evidence or timeouts into an accidental deny.
+
+### 12.1 Audit findings to reconcile against source
+
+These are audit observations to verify against the exact implementation commit before closing; they are not automatically proof of a runtime defect.
+
+| # | Finding | Location | Required disposition |
+|---|---|---|---|
+| KSA-1 | The documented minimal operation footprint lists create, set-information and cleanup, while the minifilter also registers write pre/post callbacks. | `minifilter.c:840–847,1156`; `DRIVER_REQUIREMENTS.md` | Document write registration and its self-protection rationale; subject it to the same IRQL, non-blocking and <=250 ms callback budget review, or narrow its scope. Add a write-latency test. |
+| KSA-2 | Threat-model and requirements documents describe reference-counted Filter Manager stream/instance contexts, but the audited `minifilter.c` had no `FltAllocateContext`/`FltReleaseContext` calls. | `minifilter.c`, `THREAT_MODEL.md`, `DRIVER_REQUIREMENTS.md` | Decide whether `SentinelMfVerdictCache` replaces Filter Manager contexts. If so, document cache lifetime, eviction and locking and remove stale context claims. If contexts are required, track their absence as an implementation gap. |
+| KSA-3 | The audit counted 26 lock/synchronization sites and 6 `ExAllocatePool2` sites. | `minifilter.c` | Inventory every synchronization site and identify the protected state, IRQL, hold-time bound, pairing, and whether any pageable operation can occur while held. Counts are audit prompts, not correctness conclusions. |
+| KSA-4 | Four `FltGetFileNameInformation` call sites require release-path verification. | `minifilter.c:168,634,717,801` | Prove every successful acquisition is paired with exactly one `FltReleaseFileNameInformation` on every exit path, including early returns and fail-open branches. Prefer a single cleanup path. |
+| KSA-5 | Minifilter INF altitude is still a placeholder. | `sentinel_minifilter.inf.in` | Keep distribution blocked until the appropriate altitude is assigned through the supported Microsoft process and signing requirements are met. |
+| KSA-6 | Default mode is `SENTINEL_MF_MODE_TELEMETRY_ONLY`; controlled enforcement is gated. | `minifilter.c` | **Pass / preserve:** telemetry-only remains the default. Do not regress this safety default. |
+
+### 12.2 Required static audit tasks
+
+- [ ] **Lock audit ledger:** record all 26 (or current-source recount) synchronization sites: protected structure, lock type, maximum hold time, IRQL at acquire/release, pairing, and whether allocation, logging, file-name lookup, or other pageable/blocking work occurs while held. Any pageable operation under a spinlock is a release-blocking defect.
+- [ ] **File-name reference audit:** verify all four audited name-information acquisitions release on every path; add tests or static assertions where practical.
+- [ ] **Context/cache design reconciliation:** make the source, `THREAT_MODEL.md`, and `DRIVER_REQUIREMENTS.md` describe one implemented lifetime/ownership model.
+- [ ] **Write callback review:** document `SentinelPreWrite`/`SentinelPostWrite`, IRQL constraints, self-protection rationale, bounded work and <=250 ms deadline. Add a dedicated latency/timeout test.
+- [ ] **Fail-open fault injection:** at every verdict-cache and Filter Manager port decision point inject disconnected service, cold/expired cache, timeout and allocation failure. Verify bounded completion and the documented ALLOW/AUDIT_LOG fallback; never wait indefinitely or accidentally interpret `STATUS_UNSUCCESSFUL` as a deny.
+- [ ] **Pool and ownership audit:** check every allocation result, matching free, tag, ownership transfer, reference count and teardown race. Exercise allocation failure at each allocation site.
+
+### 12.3 Native stability test matrix
+
+| Category | Test | Acceptance evidence |
+|---|---|---|
+| Lifecycle | Install/load/uninstall/reinstall loop (20 iterations) | No handle, registration or pool-tag growth; compare `!poolused` before/after |
+| Lifecycle | Driver Verifier: Special Pool, IRQL checking, force-pending-I/O and relevant verifier options | Zero unresolved verifier violations |
+| Lifecycle | Stop service during file writes and quarantine operations | Driver remains stable; callback behavior is bounded and follows documented fail-open policy |
+| Recovery | Crash/restart service while driver remains loaded | Port reconnect within documented 5000 ms timeout; event loss stays within ring-buffer bounds and is reported |
+| Concurrency | Parallel create/write/rename storm while switching TelemetryOnly and ControlledEnforce | No deadlock, double-free or cache corruption; mode transitions are race-safe |
+| Resource limits | Inject `ExAllocatePool2` failures and non-paged-pool pressure | All sites check failures; no null dereference; safe fallback |
+| Performance | Sustained large-file copy, archive extraction and repository build with driver attached/detached | Record throughput, latency, CPU and memory overhead; feed the existing performance/false-positive release gate |
+| Compatibility | Windows Defender passive/coexistence configuration and one other EDR in isolated VM | No filter/handle starvation or unexplained event-log errors |
+| Protocol | Malformed, truncated and oversized IOCTL/Filter Manager messages | Bounded rejection with diagnostic reason; no out-of-bounds read or unbounded allocation |
+| Uninstall | Interrupt installer/uninstaller during each stage; reboot and retry | Recovery to known-good state; no orphaned driver/service registration |
+
+Reuse `lab_vm_verify.ps1` and `wfp_lab_verify.ps1` as the starting point. Extend existing native contract tests rather than creating a competing test harness.
+
+### 12.4 Sequencing and exit gate
+
+1. Reconcile operation/documentation and context/cache findings.
+2. Complete lock, reference, pool and ownership audits.
+3. Prove fail-open behavior with fault injection.
+4. Implement the VM/CI test matrix and collect reproducible evidence.
+5. Only after all preceding gates pass, resume staged TelemetryOnly → AuditOnly → ControlledEnforce rollout.
+
+**Exit criteria:** no unresolved critical lock/lifetime/resource defect; all callback paths have bounded behavior and documented fallback; Driver Verifier and lifecycle stress pass in disposable VMs; measured performance and compatibility evidence is recorded. No production enforcement claim from source presence or contract tests alone.
+
+---
+
+## 13. Kernel Enforcement Logic & Windows Security Center Integration Plan
+
+**Dependency:** Section 12 (Kernel Stability & Reliability Audit) must pass first. The Microsoft signing/certification workstream in the existing roadmap remains a separate prerequisite for distribution.
+
+### 13.1 Enforcement architecture and current boundary
+
+The registry-protection path's existing `ControlledEnforce` structure is the reference pattern to review: check the active mode, exempt system/self-protection identities, update the relevant counter under the correct synchronization, and return a deterministic allow/deny status. Re-verify the current implementation before treating this as validated.
+
+File-open blocking has a higher compatibility and availability risk than registry denial. It must be separately gated and must not inherit registry enforcement merely because a shared mode flag is enabled.
+
+### 13.2 File-open enforcement requirements
+
+- [ ] **Independent surface controls:** introduce separately controllable registry and file-open enforcement states (for example, `ENFORCE_REGISTRY` and `ENFORCE_FILEOPEN`). A file-open rollback must not disable or silently alter registry protection.
+- [ ] **Strong verdict and identity:** deny only on a fresh, authoritative `MALICIOUS` verdict from the user-mode engine, retrieved from `SentinelMfVerdictCache`, with TOCTOU identity revalidation at decision time. Bind at minimum volume serial, file ID, size and modification time; document limitations and any stronger available identity.
+- [ ] **Create-path-only initial prototype:** evaluate denial at the supported create/post-create stage using the documented Filter Manager cancellation mechanism (including `FltCancelFileOpen` where its contract applies). Do not add write/cleanup denial as a shortcut; avoid partial-write corruption.
+- [ ] **Hard allow-list first:** system processes (PID <= 4), Sentinel's own service identity, paging files, and documented critical metadata/vault/database paths short-circuit to ALLOW before cache consultation. PID alone is not a durable identity; use process-generation identity where available.
+- [ ] **Bounded decision deadline:** preserve the <=250 ms cache decision budget. A cache miss requiring service round-trip must not hold a filesystem caller indefinitely; timeout/unavailable service resolves to the documented ALLOW/AUDIT_LOG fallback.
+- [ ] **Durable deny evidence:** every deny must have a durable `ResponseAuditLog` record containing the exact verdict, identity evidence, policy revision and reason. Audit failure behavior must be explicitly defined and tested; never silently issue an unexplained deny.
+- [ ] **Offline kill-switch:** provide a local, authenticated/restricted policy mechanism to force TelemetryOnly without network or service dependency. Test it during boot-time failure and service outage; define precedence and tamper protection.
+- [ ] **Reversibility:** define how a mistaken deny is rolled back, how the user recovers in safe mode, and how policy/driver versions return to last-known-good.
+
+### 13.3 File-open enforcement rollout gates
+
+1. Section 12 stability audit is green.
+2. Run file-open AuditOnly in a defined dogfood soak; compare would-block events with known-good package managers, compilers, installers, build tools and system workloads.
+3. Run the labeled benign regression corpus specifically through the file-open policy path.
+4. Repeat Defender and third-party EDR coexistence tests with the opt-in enforcement path enabled in disposable VMs.
+5. Validate kill-switch, signed policy rollback, upgrade, recovery and uninstall.
+6. Only then consider staged opt-in rollout; default-on requires a separate release decision and evidence.
+
+### 13.4 Windows Security Center (WSC) integration state machine
+
+Implement the safe, testable state-management layer in `sentinel/engine/integrations/windows_security_center.py`, extending the existing read-only bridge:
+
+`not_registered → pending → registered → health_reporting → deregistering`
+
+- [ ] Registration state must be derived from observed system state, not a hardcoded success flag.
+- [ ] Health-gate any registered/healthy state on current definitions, a running real-time monitor, and a loaded/responsive driver with the Section 12 fault-injection and recovery checks satisfied.
+- [ ] Implement and test deregistration/orphan detection on uninstall and service stop.
+- [ ] Add transition tests, partial-failure tests and restart reconciliation tests.
+- [ ] Keep the actual WSC write operation behind a named, unimplemented interface (for example, `_write_wsc_registration()`) until an explicitly reviewed, Microsoft-sanctioned integration path is established. Do not implement a mechanism whose effect is to suppress or disable another security product without verified replacement-protection and platform authorization.
+
+---
+
+## 14. General AV Stability, Performance & Completeness Audit
+
+**Scope:** `sentinel/engine/`, `sentinel/core/`, `sentinel/service/`, `sentinel/cli/`, and `sentinel/ui/`. This is a source-audit backlog; confirm each observation against the current head before changing implementation.
+
+### 14.1 Findings and required work
+
+| # | Finding | Location | Required action |
+|---|---|---|---|
+| AVS-1 | `ScanCache._connect()` reportedly opens a new SQLite connection per call, with instance-wide RLock held across connection/query/close. | `sentinel/engine/scanning/cache.py` | Measure contention and connection overhead. Evaluate a per-thread or safely serialized long-lived connection strategy; do not share SQLite connections across threads unless configured and synchronized correctly. Narrow lock scope only where transaction and connection semantics permit. |
+| AVS-2 | No `PRAGMA journal_mode=WAL` was found in the audited engine tree. | SQLite stores, including definitions | Inventory every database opened concurrently by multiple processes. Enable WAL where appropriate, with migration, filesystem compatibility, checkpoint and recovery tests; do not blindly apply it to every DB. |
+| AVS-3 | Test/source file ratio was 60/131 in the audited snapshot. | Repository inventory | Replace file-count inference with measured line/branch coverage, test quality and least-covered-module reporting. |
+
+### 14.2 Performance and stability passes to preserve
+
+- **Archive resource budgets — pass to preserve:** shared `ResourceBudget` limits (audited as depth 3, 250 entries, 64 MiB expanded bytes, 50x compression ratio and wall-clock timeout) are a security control. Keep them centralized and regression-tested.
+- **Bounded worker queues — pass to preserve:** the async batch pipeline's bounded queues provide backpressure. Add production-visible queue-full/backpressure counters through the existing health/telemetry path.
+
+### 14.3 Partial implementation and completeness checks
+
+- [ ] **7z unsupported branches:** for unsupported codec IDs, external folder streams, multi-coder pipelines and external filenames in `sevenzip_plugin.py`, assert the final file outcome is `unsupported` or `incomplete`, never `clean`.
+- [ ] **Native transport implementations:** enumerate every concrete `NativeServiceTransport` subclass and verify it implements connect, close and exchange; instantiate and exercise each concrete transport in tests.
+- [ ] **Exception hygiene:** preserve lint rules preventing bare `except:` and silent `except Exception: pass` patterns in security-sensitive engine/service paths.
+- [ ] **P0 cache correctness:** combine connection/concurrency work with cache binding to definition epoch, detector version and policy revision. Never cache incomplete, failed, cancelled or untrusted outcomes as clean.
+
+### 14.4 Implementation sequence
+
+1. Profile `cache.py` connection lifecycle, lock contention and p50/p95/p99 lookup latency under concurrent readers and invalidation.
+2. Implement the safest connection ownership strategy and test N concurrent readers plus invalidation; assert no database-lock errors and record before/after latency.
+3. Audit SQLite stores (`definitions.py`, `quarantine.py`, `audit.py`, `tamper.py`) for actual multi-process access; add WAL selectively with cross-process read/write, checkpoint and crash-recovery tests.
+4. Add one explicit final-outcome test for each unsupported 7z branch.
+5. Verify concrete native transport overrides and test all contract methods.
+6. Run `pytest --cov=sentinel --cov-report=term-missing`; record total coverage and the least-covered security-critical modules.
+7. Expose bounded-queue saturation/backpressure metrics in ProtectionHealth and production diagnostics.
+
+---
+
+## 15. Virus Definitions — Quality, Lifecycle, False-Positive Control & Expansion
+
+**Scope:** `data/signatures.json`, `sentinel/engine/intelligence/`, `scripts/update_ioc_definitions.py`, `scripts/validate_definitions.py`, and consumers under `sentinel/engine/detection/`.
+
+### 15.1 Existing implementation to reconcile with roadmap
+
+The audit reports that the current `DefinitionStore` already supports expiry, supersession and provenance checks; the validator enforces inventory floors, rejects trivial SHA-256 entries and compiles YARA rules; and the ingestion script fetches multiple established IOC sources. These are reported existing capabilities, not items to reimplement blindly.
+
+- [ ] Reconcile the P0 intelligence-store checklist against the actual `definitions.py` schema and import/update path. Mark implemented controls accurately and list only verified gaps.
+- [ ] Specifically verify whether per-entry license/redistribution metadata is actually stored, validated and retained through import/export. A source name or documentation attribution is not a license record.
+- [ ] Update the ingestion script docstring and source documentation so they enumerate the actual maintained fetchers and their license/attribution obligations.
+- [ ] Verify contextual indicators use the same expiry, supersession, revocation and provenance lifecycle as hashes/YARA where appropriate.
+
+### 15.2 YARA structural quality and false-positive controls
+
+The prior audit sampled short-string rules and found that the sampled rules combined generic strings with multi-condition logic. Preserve this pattern as an enforceable quality gate rather than relying on convention.
+
+- [ ] Add structural linting in `validator.py` for rules that can match on one generic/short string alone, or on an unrestricted set of short strings. Require an explicit verified-review status and human rationale for exceptions.
+- [ ] Test the linter against known-safe multi-indicator rules, deliberately broad rules, malformed conditions and explicitly reviewed exceptions.
+- [ ] Add per-rule false-positive telemetry against the labeled benign corpus. Auto-flag for human review when a rule exceeds the documented threshold; never auto-disable rules solely from a noisy metric.
+- [ ] Distinguish verified malware-family/signature hits from contextual or behavioral hits in UI, reports and audit records, with evidence strength and provenance visible to users.
+
+### 15.3 Contextual indicator evidence and benign corpus
+
+- [ ] Enforce `WEAK_CONTEXT` for contextual indicators at the data/schema validation layer, not solely by detector convention. Require review and rationale for any exception.
+- [ ] Expand the benign corpus with legitimate administration/IT tools, remote-management agents, NSIS/Inno installers, CI/build scripts, PowerShell modules and developer tooling that legitimately use encoded commands, base64 decoding or expression evaluation.
+- [ ] Run corpus regression through both detection and response-policy paths. Context-only evidence must not independently cause destructive remediation or kernel denial.
+- [ ] Report corpus scope, sample provenance, coverage and limitations; do not claim zero false positives from an unpublished or unrepresentative corpus.
+
+### 15.4 Definition-feed quality and expansion
+
+- [ ] Produce per-source deduplication/overlap reports: total entries, unique contribution, duplicates, rejected entries and source freshness.
+- [ ] Track newest-entry age and recent additions per source; publish freshness alongside inventory counts in release notes.
+- [ ] Evaluate a behaviorally distinct, reviewed community YARA source only after current ingestion, validation, provenance and license gates are complete. Imported rules must pass the same compile and structural lint as first-party rules.
+- [ ] Preserve source attribution, license terms, rationale, timestamps, expiry and supersession metadata through every ingestion and release path.
+- [ ] Measure intelligence quality by unique, fresh, validated coverage and regression outcomes—not raw record count.
+
+### 15.5 Sequencing
+
+1. Reconcile existing DefinitionStore and validator capabilities with P0 checklist; verify license metadata.
+2. Add YARA structural lint and tests.
+3. Enforce contextual evidence-strength and lifecycle constraints.
+4. Expand benign regression coverage and per-rule false-positive telemetry.
+5. Add source overlap and freshness reporting.
+6. Only then evaluate behaviorally distinct new feeds under the same quality, license and provenance gates.
+
+---
+
+## 16. Integrated Execution Order — Stability Before Capability Expansion
+
+The additions in Sections 12–15 are one coordinated audit programme. Resolve shared files once and avoid parallel refactors of the same locking, cache or policy code.
+
+1. **Source reconciliation:** verify all audit findings against the current commit; reconcile docs with actual callbacks, context/cache design, definitions schema and transport implementations.
+2. **Kernel static safety:** complete lock/IRQL, file-name reference, pool ownership and write-path review.
+3. **Kernel fault injection:** prove bounded fail-open behavior for service loss, cache miss/expiry, timeout and allocation failure.
+4. **User-mode cache/database stability:** profile connection ownership and concurrency; implement selective WAL and cache invalidation correctness.
+5. **Inspection completeness:** make every unsupported archive/parser path return unsupported/incomplete rather than clean; verify scan exceptions preserve incomplete/error state.
+6. **Intelligence quality gates:** license metadata, YARA structural lint, contextual evidence enforcement, benign corpus and feed freshness/overlap reporting.
+7. **CI and Windows VM harness:** extend existing scripts and contract suites; run Driver Verifier, lifecycle, concurrency, compatibility and performance scenarios.
+8. **AuditOnly soak:** collect would-block telemetry and false-positive evidence on real benign workloads.
+9. **Controlled enforcement:** only after all prior gates are green, enable narrowly scoped opt-in file-open enforcement with independent controls, durable audit, offline kill-switch and rollback.
+10. **WSC integration state management:** complete and test read/state/health/deregister lifecycle; keep any write-registration operation unimplemented until an approved platform path is established.
+
+**Global rule:** no new kernel enforcement surface, broad detection expansion or default-on prevention work should jump ahead of the stability, completeness, false-positive, recovery and platform-validation gates above. Update this roadmap with exact commit/CI/VM evidence and supported OS/build versions whenever an item changes status.
+
