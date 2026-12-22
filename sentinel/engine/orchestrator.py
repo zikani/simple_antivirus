@@ -263,6 +263,9 @@ class ScanOrchestrator:
         return self._timeout_executor.shutdown(join_timeout=join_timeout)
 
     def _definition_fingerprint(self) -> str:
+        digest_fn = getattr(self.definition_store, "content_digest", None)
+        if callable(digest_fn):
+            return str(digest_fn())
         summary = self.definition_store.summary()
         raw = (
             f"{self.definition_store.version}|"
