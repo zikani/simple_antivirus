@@ -338,59 +338,71 @@ class QuarantineManager:
             "eligibility_reason": str(reason),
         }
 
-    def get_record_inspection(self, record_id: int) -> dict[str, str | bool]:
-        """Return enriched integrity, detection source, hash, and restore-eligibility metadata."""
+    def verify_record_integrity(self, record_id: int) -> dict[str, object]:
+        """Run a live cryptographic integrity and restore-eligibility check for one record."""
+        info = self.get_record_inspection(record_id)
         if self.db is None:
-            return {
-                "filename": "",
-                "original_path": "",
-                "sha256": "",
-                "detection_source": "unknown",
-                "integrity_status": "Quarantine database unavailable",
-                "restore_eligible": False,
-                "eligibility_reason": "Quarantine database unavailable.",
-            }
+            return {**info, "integrity_ok": False, "category": "corrupted"}
         record = self.db.get_quarantine_by_id(record_id)
         if not record:
-            return {
-                "filename": "",
-                "original_path": "",
-                "sha256": "",
-                "detection_source": "unknown",
-                "integrity_status": "Record not found",
-                "restore_eligible": False,
-                "eligibility_reason": f"Quarantine record not found: {record_id}",
-            }
-
+            return {**info, "integrity_ok": False, "category": "corrupted"}
         entry = self._find_entry_for_record(record)
-        eligible, reason = self.is_restore_eligible(record_id)
-        sha_hex = (entry.sha256 if entry and entry.sha256 else record.sha256 or "").strip().lower()
-        source_label = record.threat_type or "Detected Threat"
-        if entry is not None and entry.evidence:
-            ev0 = entry.evidence[0]
-            eng = str(ev0.get("engine") or ev0.get("source") or "").strip()
-            ident = str(ev0.get("identifier") or "").strip()
-            if eng and ident:
-                source_label = f"{record.threat_type} ({eng}: {ident})"
-            elif eng:
-                source_label = f"{record.threat_type} ({eng})"
-
         if entry is not None:
-            integrity = "Verified (AEAD + HMAC + SHA-256)" if eligible else f"Ineligible ({entry.state.value})"
-        elif len(sha_hex) == 64:
-            integrity = "Legacy SHA-256 verified" if eligible else "Legacy mismatch"
-        else:
-            integrity = "Unverified legacy"
+            try:
+                ok = bool(self._service.verify_entry_integrity(entry.entry_id))
+            except Exception as exc:
+                return {
+                    **info,
+                    "integrity_ok": False,
+                    "restore_eligible": False,
+                    "integrity_status": "Integrity check failed",
+                    "eligibility_reason": str(exc),
+                    "category": "corrupted",
+                }
+            eligible, reason = self._service.is_restore_eligible(entry.entry_id)
+            if ok and eligible:
+                return {
+                    **info,
+                    "integrity_ok": True,
+                    "restore_eligible": True,
+                    "integrity_status": "Verified (AEAD + HMAC + SHA-256)",
+                    "eligibility_reason": str(reason),
+                    "category": "verified",
+                }
+            status_label = "Corrupt / tampered" if not ok else f"Ineligible ({entry.state.value})"
+            return {
+                **info,
+                "integrity_ok": ok,
+                "restore_eligible": False,
+                "integrity_status": status_label,
+                "eligibility_reason": str(reason) if ok else "Cryptographic vault integrity verification failed.",
+                "category": "corrupted" if not ok else "ineligible",
+            }
+        sha_hex = (record.sha256 or "").strip().lower()
+        if len(sha_hex) == 64:
+            return {**info, "integrity_ok": True, "category": "legacy"}
+        return {**info, "integrity_ok": False, "category": "legacy"}
 
-        return {
-            "filename": record.filename,
-            "original_path": record.original_path,
-            "sha256": sha_hex,
-            "detection_source": source_label,
-            "integrity_status": integrity,
-            "restore_eligible": bool(eligible),
-            "eligibility_reason": str(reason),
+    def verify_all_integrity(self) -> dict[str, object]:
+        """Audit every quarantine record and summarize integrity and restore eligibility."""
+        records = self.get_all_records()
+        counts = {
+            "total": len(records),
+            "verified": 0,
+            "legacy": 0,
+            "ineligible": 0,
+            "corrupted": 0,
         }
+        details: list[dict[str, object]] = []
+        for rec in records:
+            res = self.verify_record_integrity(rec.id)
+            cat = str(res.get("category") or "corrupted")
+            if cat in counts:
+                counts[cat] += 1
+            else:
+                counts["corrupted"] += 1
+            details.append({"id": rec.id, **res})
+        return {**counts, "details": details}
 
     def get_all_records(self) -> list[QuarantineRecord]:
         if not self.db:

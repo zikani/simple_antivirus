@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QCursor
+from PyQt6.QtGui import QColor, QCursor
 from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from sentinel.core.constants import CORAL, FONT_MONO, MINT, TEXT_DIM
+from sentinel.core.constants import AMBER, CORAL, FONT_MONO, MINT, TEXT_DIM
 
 
 class QuarantinePage(QWidget):
@@ -60,6 +60,13 @@ class QuarantinePage(QWidget):
         title.setObjectName("pageTitle")
         row.addWidget(title)
         row.addStretch()
+
+        self.verify_btn = QPushButton("Verify Integrity")
+        self.verify_btn.setObjectName("verifyIntegrityBtn")
+        self.verify_btn.setProperty("class", "secondaryBtn")
+        self.verify_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.verify_btn.clicked.connect(lambda: self._verify_all_integrity(show_dialog=True))
+        row.addWidget(self.verify_btn)
 
         cure_btn = QPushButton("Cure File...")
         cure_btn.setProperty("class", "secondaryBtn")
@@ -108,7 +115,23 @@ class QuarantinePage(QWidget):
         s_lay.addWidget(self.count_lbl)
 
         row.addWidget(stats_card)
-        row.addStretch()
+
+        integ_card = QFrame()
+        integ_card.setObjectName("quarantineIntegrityCard")
+        integ_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        i_lay = QVBoxLayout(integ_card)
+        i_lay.setContentsMargins(24, 22, 24, 22)
+        i_lay.setSpacing(6)
+
+        i_head = QLabel("Vault integrity & restore eligibility")
+        i_head.setObjectName("sectionHead")
+        i_lay.addWidget(i_head)
+        self.integrity_summary_lbl = QLabel("Click 'Verify Integrity' to run a cryptographic audit.")
+        self.integrity_summary_lbl.setObjectName("quarantineIntegritySummary")
+        self.integrity_summary_lbl.setWordWrap(True)
+        self.integrity_summary_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
+        i_lay.addWidget(self.integrity_summary_lbl)
+        row.addWidget(integ_card, 1)
 
         return row
 
@@ -186,8 +209,18 @@ class QuarantinePage(QWidget):
 
                 eligible = bool(inspected.get("restore_eligible", False))
                 elig_label = "Eligible" if eligible else "Ineligible"
-                integ_item = QTableWidgetItem(f"{inspected.get('integrity_status', '')} · {elig_label}")
+                integ_status = str(inspected.get("integrity_status", ""))
+                integ_item = QTableWidgetItem(f"{integ_status} · {elig_label}")
                 integ_item.setToolTip(str(inspected.get("eligibility_reason") or ""))
+                low_status = integ_status.lower()
+                if "corrupt" in low_status or "failed" in low_status or "mismatch" in low_status:
+                    integ_item.setForeground(QColor(CORAL))
+                elif "legacy" in low_status or "unverified" in low_status:
+                    integ_item.setForeground(QColor(AMBER))
+                elif eligible:
+                    integ_item.setForeground(QColor(MINT))
+                else:
+                    integ_item.setForeground(QColor(CORAL))
 
                 self.table.setItem(row, 0, QTableWidgetItem(record.filename))
                 path_item = QTableWidgetItem(record.original_path)
@@ -206,10 +239,18 @@ class QuarantinePage(QWidget):
                 actions_layout.setSpacing(6)
 
                 restore_btn = QPushButton("Restore")
-                restore_btn.setStyleSheet(
-                    f"background-color: {MINT}; color: #062017; border: none; border-radius: 4px;"
-                    " padding: 4px 10px; font-weight: 600; font-size: 11px;"
-                )
+                if eligible:
+                    restore_btn.setStyleSheet(
+                        f"background-color: {MINT}; color: #062017; border: none; border-radius: 4px;"
+                        " padding: 4px 10px; font-weight: 600; font-size: 11px;"
+                    )
+                    restore_btn.setToolTip("Restore after cryptographic integrity verification.")
+                else:
+                    restore_btn.setStyleSheet(
+                        f"background-color: rgba(255, 107, 107, 0.2); color: {CORAL}; border: 1px solid {CORAL};"
+                        " border-radius: 4px; padding: 3px 9px; font-weight: 600; font-size: 11px;"
+                    )
+                    restore_btn.setToolTip(str(inspected.get("eligibility_reason") or "Restore blocked."))
                 restore_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
                 restore_btn.clicked.connect(lambda checked, r=record.id: self._restore_item(r))
 
@@ -395,6 +436,62 @@ class QuarantinePage(QWidget):
                 )
         finally:
             engine.shutdown()
+
+    def _verify_all_integrity(self, *, show_dialog: bool = False) -> dict[str, object]:
+        """Run a cryptographic integrity audit across every quarantined item and update the UI."""
+        if hasattr(self.main_window.quarantine, "verify_all_integrity"):
+            audit = self.main_window.quarantine.verify_all_integrity()
+        else:
+            records = self.main_window.quarantine.get_all_records()
+            audit = {
+                "total": len(records),
+                "verified": 0,
+                "legacy": len(records),
+                "ineligible": 0,
+                "corrupted": 0,
+                "details": [],
+            }
+        total = int(audit.get("total", 0))
+        verified = int(audit.get("verified", 0))
+        legacy = int(audit.get("legacy", 0))
+        ineligible = int(audit.get("ineligible", 0))
+        corrupted = int(audit.get("corrupted", 0))
+
+        summary = (
+            f"Checked {total} item(s): {verified} verified, {legacy} legacy, "
+            f"{ineligible} ineligible, {corrupted} corrupt."
+        )
+        color = CORAL if corrupted > 0 else (AMBER if (legacy > 0 or ineligible > 0) else MINT)
+        self.integrity_summary_lbl.setStyleSheet(f"color: {color}; font-size: 13px; font-weight: 600;")
+        self.integrity_summary_lbl.setText(summary)
+
+        # Reflect live audit statuses in the table rows
+        by_id = {int(d["id"]): d for d in audit.get("details", []) if isinstance(d, dict) and "id" in d}
+        if by_id and total > 0:
+            records = self.main_window.quarantine.get_all_records()
+            for row_idx, rec in enumerate(records):
+                detail = by_id.get(rec.id)
+                if not detail or row_idx >= self.table.rowCount():
+                    continue
+                eligible = bool(detail.get("restore_eligible", False))
+                elig_label = "Eligible" if eligible else "Ineligible"
+                item = QTableWidgetItem(f"{detail.get('integrity_status', '')} · {elig_label}")
+                item.setToolTip(str(detail.get("eligibility_reason") or ""))
+                cat = str(detail.get("category") or "")
+                if cat == "corrupted" or cat == "ineligible":
+                    item.setForeground(QColor(CORAL))
+                elif cat == "legacy":
+                    item.setForeground(QColor(AMBER))
+                else:
+                    item.setForeground(QColor(MINT))
+                self.table.setItem(row_idx, 4, item)
+
+        if show_dialog:
+            if corrupted > 0:
+                QMessageBox.warning(self, "Vault Integrity Issues Found", summary)
+            else:
+                QMessageBox.information(self, "Vault Integrity Audit Complete", summary)
+        return audit
 
     def refresh_data(self):
         """Refresh quarantine list and counters when navigating to this page."""

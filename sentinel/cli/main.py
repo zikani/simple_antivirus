@@ -27,6 +27,30 @@ EXIT_THREAT = 1
 EXIT_INCOMPLETE = 2
 EXIT_ERROR = 3
 
+CLI_JSON_SCHEMA_VERSION = "1.0.0"
+CLI_SCHEMA_ID = "sentinel.cli.output"
+
+
+def _wrap_cli_json(
+    payload: Any,
+    *,
+    command: str = "",
+) -> Any:
+    """Attach additive versioned CLI JSON envelope metadata without clobbering payload keys."""
+    if not isinstance(payload, dict):
+        return payload
+    wrapped = dict(payload)
+    wrapped.setdefault("cli_schema", CLI_SCHEMA_ID)
+    wrapped.setdefault("cli_schema_version", CLI_JSON_SCHEMA_VERSION)
+    if command:
+        wrapped.setdefault("cli_command", command)
+    return wrapped
+
+
+def _emit_json(payload: Any, *, command: str = "") -> None:
+    """Print versioned JSON output for headless CLI commands."""
+    print(json.dumps(_wrap_cli_json(payload, command=command), indent=2))
+
 
 def _build_engine(args: argparse.Namespace) -> SentinelEngine:
     defs_db = Path(args.definitions_db) if getattr(args, "definitions_db", None) else None
@@ -52,7 +76,7 @@ def _cmd_version(args: argparse.Namespace) -> int:
             "yara_count": def_health.get("yara_count"),
         }
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="version")
         else:
             print(
                 f"Sentinel Core {payload['engine_version']} "
@@ -96,7 +120,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             "quarantine_error": q_error,
         }
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="status")
         else:
             print(f"Engine:      Sentinel Core {ENGINE_VERSION} (state={protection_health['state']})")
             print(f"Definitions: v{def_health['version']} (freshness={freshness})")
@@ -116,7 +140,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     if not target.exists():
         msg = {"error": f"Target path does not exist: {target}"}
         if args.json:
-            print(json.dumps(msg, indent=2))
+            _emit_json(msg, command="scan")
         else:
             print(f"Error: {msg['error']}", file=sys.stderr)
         return EXIT_ERROR
@@ -139,7 +163,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
         result = engine.scan(req, progress_callback=on_progress if args.progress else None)
         if args.json:
-            print(json.dumps(result.to_dict(), indent=2))
+            _emit_json(result.to_dict(), command="scan")
         else:
             s = result.summary
             header = (
@@ -187,7 +211,7 @@ def _cmd_scan_process(args: argparse.Namespace) -> int:
             include_readonly=bool(args.include_readonly),
         )
         if args.json:
-            print(json.dumps(res.to_dict(), indent=2))
+            _emit_json(res.to_dict(), command="scan-process")
         else:
             print(
                 f"Process {res.pid} memory scan: status={res.status.value}, verdict={res.verdict.value}, "
@@ -223,7 +247,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
                 allow_rollback=args.allow_rollback,
             )
             if args.json:
-                print(json.dumps(summary, indent=2))
+                _emit_json(summary, command="update")
             else:
                 print(
                     f"Manifest VERIFIED (dry-run): {summary['previous_version']} -> "
@@ -252,7 +276,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
                 "mode": "baseline_sync",
             }
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="update")
             else:
                 print(f"Baseline definitions version: {payload['version']} (updated={synced})")
             return EXIT_CLEAN
@@ -268,7 +292,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
             "message": res.message,
         }
         if args.json:
-            print(json.dumps(out, indent=2))
+            _emit_json(out, command="update")
         else:
             print(
                 f"Updated definitions {res.previous_version} -> v{res.active_version} "
@@ -278,7 +302,7 @@ def _cmd_update(args: argparse.Namespace) -> int:
         return EXIT_CLEAN if res.success else EXIT_ERROR
     except Exception as exc:
         if args.json:
-            print(json.dumps({"error": str(exc)}, indent=2))
+            _emit_json({"error": str(exc)}, command="update")
         else:
             print(f"Update failed: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -307,7 +331,7 @@ def _cmd_quarantine_list(args: argparse.Namespace) -> int:
             for e in entries
         ]
         if args.json:
-            print(json.dumps({"items": items, "count": len(items)}, indent=2))
+            _emit_json({"items": items, "count": len(items)}, command="quarantine-list")
         else:
             if not items:
                 print("Quarantine vault is empty.")
@@ -319,7 +343,7 @@ def _cmd_quarantine_list(args: argparse.Namespace) -> int:
         return EXIT_CLEAN
     except Exception as exc:
         if args.json:
-            print(json.dumps({"error": str(exc)}, indent=2))
+            _emit_json({"error": str(exc)}, command="quarantine-list")
         else:
             print(f"Quarantine list error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -344,19 +368,19 @@ def _cmd_quarantine_restore(args: argparse.Namespace) -> int:
             "verified": not args.unverified,
         }
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="quarantine-restore")
         else:
             print(f"Restored {args.entry_id} -> {restored}")
         return EXIT_CLEAN
     except QuarantineError as exc:
         if args.json:
-            print(json.dumps({"error": str(exc)}, indent=2))
+            _emit_json({"error": str(exc)}, command="quarantine-restore")
         else:
             print(f"Restore failed: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as exc:
         if args.json:
-            print(json.dumps({"error": str(exc)}, indent=2))
+            _emit_json({"error": str(exc)}, command="quarantine-restore")
         else:
             print(f"Restore error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -380,7 +404,7 @@ def _cmd_cure(args: argparse.Namespace) -> int:
                 "restored_path": str(restored),
             }
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="cure")
             else:
                 print(f"Rolled back pre-cure backup {rollback_entry} -> {restored}")
             return EXIT_CLEAN
@@ -389,7 +413,7 @@ def _cmd_cure(args: argparse.Namespace) -> int:
         if not raw_target:
             err = {"error": "Provide a target file path or --rollback-entry <entry_id>."}
             if args.json:
-                print(json.dumps(err, indent=2))
+                _emit_json(err, command="cure")
             else:
                 print(f"Error: {err['error']}", file=sys.stderr)
             return EXIT_ERROR
@@ -403,7 +427,7 @@ def _cmd_cure(args: argparse.Namespace) -> int:
             rescan=not bool(getattr(args, "no_rescan", False)),
         )
         if args.json:
-            print(json.dumps(res.to_dict(), indent=2))
+            _emit_json(res.to_dict(), command="cure")
         else:
             status = "CURED" if res.cured else "FAILED"
             print(
@@ -413,7 +437,7 @@ def _cmd_cure(args: argparse.Namespace) -> int:
         return EXIT_CLEAN if res.success else EXIT_ERROR
     except Exception as exc:
         if args.json:
-            print(json.dumps({"error": str(exc)}, indent=2))
+            _emit_json({"error": str(exc)}, command="cure")
         else:
             print(f"Cure error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -428,7 +452,7 @@ def _cmd_usb_status(args: argparse.Namespace) -> int:
         devices = [d.to_dict() for d in daemon.list_devices()]
         payload = {"connected_count": len(devices), "devices": devices}
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="usb-status")
         else:
             print(f"Removable USB volumes: {len(devices)}")
             for d in devices:
@@ -460,7 +484,7 @@ def _cmd_usb_scan(args: argparse.Namespace) -> int:
             "events": [ev.to_dict() for ev in events],
         }
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="usb-scan")
         else:
             print(f"USB scan finished: devices={len(events)}, threats_found={threats}")
             for ev in events:
@@ -494,7 +518,7 @@ def _cmd_usb_watch(args: argparse.Namespace) -> int:
             "events": [ev.to_dict() for ev in events],
         }
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="usb-watch")
         else:
             print(f"USB monitor polled ({len(events)} event(s) observed).")
         return EXIT_THREAT if any(ev.threats_found > 0 for ev in events) else EXIT_CLEAN
@@ -516,7 +540,7 @@ def _cmd_tamper(args: argparse.Namespace) -> int:
         elif sub == "verify":
             sd = engine.get_self_defense_status()
             if args.json:
-                print(json.dumps(sd, indent=2))
+                _emit_json(sd, command="tamper")
             else:
                 print(f"Self-defense healthy={sd['healthy']} tamper_enabled={sd['tamper_lock']['enabled']}")
             return EXIT_CLEAN if sd["healthy"] else EXIT_ERROR
@@ -524,13 +548,13 @@ def _cmd_tamper(args: argparse.Namespace) -> int:
             payload = engine.get_self_defense_status()
 
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="tamper")
         else:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="tamper")
         return EXIT_CLEAN
     except (TamperLockError, ValueError) as exc:
         if args.json:
-            print(json.dumps({"error": str(exc)}, indent=2))
+            _emit_json({"error": str(exc)}, command="tamper")
         else:
             print(f"Tamper protection error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -563,13 +587,13 @@ def _cmd_windows(args: argparse.Namespace) -> int:
     except SecurityCenterError as exc:
         payload = {"error": str(exc), "windows_cmd": sub}
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="windows")
         else:
             print(f"Windows diagnostics error: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
     if args.json:
-        print(json.dumps(data, indent=2))
+        _emit_json(data, command="windows")
     elif sub == "capabilities":
         print("Windows Security integration capabilities:")
         print(f"  Platform:              {data['platform']} (os_supported={data['os_supported']})")
@@ -609,7 +633,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
         if sub == "capabilities":
             payload = engine.get_capabilities(include_windows_diagnostics=False)
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 summary = payload["summary"]
                 print(
@@ -630,7 +654,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
             limit = max(1, min(500, int(getattr(args, "limit", 100))))
             payload = engine.get_incident_timeline(limit=limit)
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 s = payload["summary"]
                 print(
@@ -646,7 +670,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
         if sub == "audit-registry":
             payload = engine.simulate_registry_audit()
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(
                     f"Registry audit simulation (v{payload['policy_version']}, "
@@ -665,7 +689,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
         if sub == "process-graph":
             payload = engine.get_process_graph_snapshot(include_exited=True)
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(
                     f"Process graph: active={payload['active_count']}, "
@@ -682,7 +706,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
             snapshots = engine.get_registry_rollback_snapshots()
             payload = {"count": len(snapshots), "snapshots": snapshots}
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(f"Registry rollback snapshots: {len(snapshots)}")
                 for snap in snapshots:
@@ -698,7 +722,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
             contracts = engine.get_registry_operation_contracts()
             payload = {"count": len(contracts), "contracts": contracts}
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(f"Registry operation contracts: {len(contracts)}")
                 for row in contracts:
@@ -713,7 +737,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
             contracts = engine.get_filesystem_operation_contracts()
             payload = {"count": len(contracts), "contracts": contracts}
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(f"File-system operation contracts: {len(contracts)}")
                 for row in contracts:
@@ -728,7 +752,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
             snap_id = str(getattr(args, "snapshot_id", "") or "").strip()
             payload = engine.rollback_registry_snapshot(snap_id)
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 if payload.get("restored"):
                     snap = payload["snapshot"]
@@ -743,7 +767,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
         if sub == "wfp-status":
             payload = engine.get_wfp_status()
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(
                     f"WFP bridge: mode={payload['active_mode']} "
@@ -770,7 +794,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
                 return EXIT_ERROR
             payload = {"rule": rule, "status": engine.get_wfp_status()}
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(
                     f"Added WFP rule #{rule['rule_id']}: {rule['match_type']}={rule['value']} "
@@ -783,7 +807,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
             removed = engine.remove_wfp_rule(rid)
             payload = {"removed": removed, "rule_id": rid}
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 if removed:
                     print(f"Removed WFP rule #{rid}.")
@@ -794,7 +818,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
         if sub == "wfp-emergency-audit":
             payload = engine.emergency_revert_wfp_audit()
             if args.json:
-                print(json.dumps(payload, indent=2))
+                _emit_json(payload, command="protection")
             else:
                 print(
                     f"WFP bridge reverted to {payload['active_mode']} "
@@ -812,7 +836,7 @@ def _cmd_protection(args: argparse.Namespace) -> int:
             "self_defense": self_defense,
         }
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="protection")
         else:
             print("Sentinel protection health:")
             print(f"  State:                {unified['state']}")
@@ -871,12 +895,12 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
         except (NativeComponentError, ValueError) as exc:
             err_payload = {"error": str(exc), "kernel_cmd": sub}
             if args.json:
-                print(json.dumps(err_payload, indent=2))
+                _emit_json(err_payload, command="kernel")
             else:
                 print(f"Kernel surface error: {exc}", file=sys.stderr)
             return EXIT_ERROR
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="kernel")
         else:
             print(f"Kernel surface policy ({payload.get('implementation_status')}):")
             print(f"  Mode:              {payload.get('active_mode')}")
@@ -894,12 +918,12 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
         except NativeComponentError as exc:
             err_payload = {"error": str(exc), "kernel_cmd": sub}
             if args.json:
-                print(json.dumps(err_payload, indent=2))
+                _emit_json(err_payload, command="kernel")
             else:
                 print(f"Kernel kill-switch error: {exc}", file=sys.stderr)
             return EXIT_ERROR
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="kernel")
         else:
             print("Kernel offline kill-switch engaged:")
             print(f"  Mode:              {payload.get('active_mode')}")
@@ -928,7 +952,7 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
     except NativeComponentError as exc:
         payload = {"error": str(exc), "kernel_cmd": sub}
         if args.json:
-            print(json.dumps(payload, indent=2))
+            _emit_json(payload, command="kernel")
         else:
             print(f"Native component error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -937,7 +961,7 @@ def _cmd_kernel(args: argparse.Namespace) -> int:
     if sub == "status":
         data["surface_policy"] = mgr.query_surface_status(socket_path=socket_path)
     if args.json:
-        print(json.dumps(data, indent=2))
+        _emit_json(data, command="kernel")
     else:
         print(f"Native components ({sub}):")
         print(f"  Platform:          {data['platform']} (windows={data['is_windows']})")
@@ -971,7 +995,7 @@ def _cmd_diagnostics(args: argparse.Namespace) -> int:
                 redact=True,
             )
             if args.json:
-                print(json.dumps(meta, indent=2))
+                _emit_json(meta, command="diagnostics")
             else:
                 print(
                     f"Redacted support diagnostics written to {meta['output_path']} "
@@ -985,7 +1009,7 @@ def _cmd_diagnostics(args: argparse.Namespace) -> int:
             redact=True,
         )
         if args.json:
-            print(json.dumps(bundle, indent=2))
+            _emit_json(bundle, command="diagnostics")
         else:
             caps = bundle.get("capabilities", {}).get("summary", {})
             prot = bundle.get("protection_health", {})
@@ -1032,7 +1056,7 @@ def _cmd_definitions(args: argparse.Namespace) -> int:
         def_health=def_health,
     )
     if args.json:
-        print(json.dumps(report, indent=2))
+        _emit_json(report, command="definitions")
         return EXIT_CLEAN
 
     print(f"Definition source freshness report ({report.get('signatures_path')}):")

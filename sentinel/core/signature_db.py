@@ -51,14 +51,49 @@ class SignatureDatabase:
     ):
         self._is_default_db = db_path is None
         self.db_path = db_path or app_data_dir() / "signatures.db"
+        if definition_store is None and self._is_default_db:
+            auth_db = app_data_dir() / "definitions.db"
+            if auth_db.is_file():
+                try:
+                    definition_store = DefinitionStore(auth_db)
+                except Exception:
+                    logger.debug("Failed to attach default DefinitionStore at %s", auth_db, exc_info=True)
         self.definition_store = definition_store
         self._yara_rules: Optional["yara.Rules"] = None
         self._yara_compile_errors: list[str] = []
         self._yara_rules_loaded = False
+        self._yara_store_token: Optional[str] = None
         self._yara_lock = threading.RLock()
         self._hash_category_cache: Optional[dict[str, str]] = None
+        self._hash_store_token: Optional[str] = None
         self._connection: Optional[sqlite3.Connection] = None
-        self._initialize_db(auto_seed=auto_seed)
+        self._initialize_db(auto_seed=auto_seed and self.definition_store is None)
+
+    @property
+    def is_read_through(self) -> bool:
+        """True when reads are backed directly by an authoritative DefinitionStore."""
+        return self.definition_store is not None
+
+    @property
+    def source_of_truth(self) -> str:
+        """Return 'definition_store' when read-through or 'legacy_sqlite' otherwise."""
+        return "definition_store" if self.definition_store is not None else "legacy_sqlite"
+
+    def _store_token(self) -> Optional[str]:
+        store = self.definition_store
+        if store is None:
+            return None
+        try:
+            ver = store.version
+            digest = getattr(store, "content_digest", None)
+            if callable(digest):
+                return f"{ver}:{digest()}"
+            if hasattr(store, "db_path") and Path(store.db_path).exists():
+                st = Path(store.db_path).stat()
+                return f"{ver}:{st.st_mtime_ns}:{st.st_size}"
+            return str(ver)
+        except Exception:
+            return None
 
     def _get_connection(self) -> sqlite3.Connection:
         """Get database connection (thread-safe)."""
@@ -174,23 +209,28 @@ class SignatureDatabase:
 
     def _invalidate_hash_cache(self) -> None:
         self._hash_category_cache = None
+        self._hash_store_token = None
 
     @property
     def hash_categories(self) -> dict[str, str]:
-        """Flat hash -> category map (blacklist + known malware), cached.
-
-        Hash-set membership checks run per scanned file, so the multi-thousand
-        row tables are materialized once and invalidated on any mutation.
-        """
-        if self._hash_category_cache is not None:
+        """Flat hash -> category map (reads through DefinitionStore when attached)."""
+        token = self._store_token()
+        if self._hash_category_cache is not None and (
+            self.definition_store is None or self._hash_store_token == token
+        ):
             return self._hash_category_cache
         mapping: dict[str, str] = {}
+        if self.definition_store is not None:
+            for item in self.definition_store.get_sha256_definitions(only_enabled=True):
+                if item.category != "test_artifact":
+                    mapping[item.sha256.lower()] = str(item.category)
         with closing(self._get_connection()) as conn:
             for row in conn.execute("SELECT hash, category FROM hash_blacklist"):
-                mapping[str(row["hash"]).lower()] = "blacklist"
+                mapping.setdefault(str(row["hash"]).lower(), "blacklist")
             for row in conn.execute("SELECT hash, category FROM known_malware_hashes"):
-                mapping[str(row["hash"]).lower()] = str(row["category"])
+                mapping.setdefault(str(row["hash"]).lower(), str(row["category"]))
         self._hash_category_cache = mapping
+        self._hash_store_token = token
         return mapping
 
     def _clear_signature_tables(self) -> None:
@@ -214,12 +254,19 @@ class SignatureDatabase:
         if not YARA_AVAILABLE or yara is None:
             return
 
-        with closing(self._get_connection()) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "SELECT rule_name, rule_content FROM yara_rules WHERE enabled = 1"
-            )
-            rules_data = cursor.fetchall()
+        if self.definition_store is not None:
+            store_rules = self.definition_store.get_yara_rules(only_enabled=True)
+            rules_data = [
+                {"rule_name": r.rule_name, "rule_content": r.rule_content}
+                for r in store_rules
+            ]
+        else:
+            with closing(self._get_connection()) as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT rule_name, rule_content FROM yara_rules WHERE enabled = 1"
+                )
+                rules_data = cursor.fetchall()
 
         if not rules_data:
             self._yara_rules = None
@@ -275,7 +322,9 @@ class SignatureDatabase:
 
     @property
     def version(self) -> str:
-        """Get database version."""
+        """Get database version (reads through DefinitionStore when attached)."""
+        if self.definition_store is not None:
+            return self.definition_store.version
         with closing(self._get_connection()) as conn:
             row = conn.execute(
                 "SELECT version FROM db_version ORDER BY id DESC LIMIT 1"
@@ -318,6 +367,10 @@ class SignatureDatabase:
     @property
     def suspicious_extensions(self) -> list[str]:
         """Get suspicious extensions."""
+        if self.definition_store is not None:
+            vals = self.definition_store.get_indicators("suspicious_extensions")
+            if vals:
+                return list(vals)
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT extension FROM suspicious_extensions").fetchall()
             return [row["extension"] for row in rows]
@@ -334,6 +387,10 @@ class SignatureDatabase:
     @property
     def double_extension_patterns(self) -> list[str]:
         """Get double extension patterns."""
+        if self.definition_store is not None:
+            vals = self.definition_store.get_indicators("double_extension_patterns")
+            if vals:
+                return list(vals)
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT pattern FROM double_extension_patterns").fetchall()
             return [row["pattern"] for row in rows]
@@ -350,6 +407,10 @@ class SignatureDatabase:
     @property
     def heuristic_folders(self) -> list[str]:
         """Get heuristic folders."""
+        if self.definition_store is not None:
+            vals = self.definition_store.get_indicators("heuristic_folders")
+            if vals:
+                return list(vals)
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT folder_path FROM heuristic_folders").fetchall()
             return [row["folder_path"] for row in rows]
@@ -366,6 +427,10 @@ class SignatureDatabase:
     @property
     def heuristic_extensions(self) -> list[str]:
         """Get heuristic extensions."""
+        if self.definition_store is not None:
+            vals = self.definition_store.get_indicators("heuristic_extensions")
+            if vals:
+                return list(vals)
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT extension FROM heuristic_extensions").fetchall()
             return [row["extension"] for row in rows]
@@ -381,11 +446,15 @@ class SignatureDatabase:
 
     @property
     def yara_rules(self) -> Optional["yara.Rules"]:
-        """Get compiled YARA rules, compiling lazily on first use."""
+        """Get compiled YARA rules, compiling lazily and invalidating on DefinitionStore updates."""
         with self._yara_lock:
-            if not self._yara_rules_loaded:
-                self._load_yara_rules(prune_invalid=True)
+            token = self._store_token()
+            if not self._yara_rules_loaded or (
+                self.definition_store is not None and self._yara_store_token != token
+            ):
+                self._load_yara_rules(prune_invalid=self.definition_store is None)
                 self._yara_rules_loaded = True
+                self._yara_store_token = token
             return self._yara_rules
 
     @property
@@ -442,8 +511,14 @@ class SignatureDatabase:
 
     @property
     def known_malware_hashes(self) -> dict:
-        """Get known malware hashes by category."""
+        """Get known malware hashes by category (reads through DefinitionStore when attached)."""
         hashes: dict[str, list[str]] = {}
+        if self.definition_store is not None:
+            for item in self.definition_store.get_sha256_definitions(only_enabled=True):
+                if item.category != "test_artifact":
+                    hashes.setdefault(item.category, []).append(item.sha256)
+            if hashes:
+                return hashes
         with closing(self._get_connection()) as conn:
             rows = conn.execute("SELECT hash, category FROM known_malware_hashes").fetchall()
         for row in rows:
@@ -608,10 +683,33 @@ class SignatureDatabase:
         self._mark_yara_rules_dirty()
 
     def get_summary(self) -> dict[str, int | str]:
-        """Return counts of loaded signatures and version."""
+        """Return counts of loaded signatures and version (read-through aware)."""
+        if self.definition_store is not None:
+            store = self.definition_store
+            sha_defs = [d for d in store.get_sha256_definitions(only_enabled=True) if d.category != "test_artifact"]
+            yara_defs = store.get_yara_rules(only_enabled=True)
+            ext_count = len(store.get_indicators("suspicious_extensions"))
+            dext_count = len(store.get_indicators("double_extension_patterns"))
+            behav_count = sum(
+                len(store.get_indicators(k))
+                for k in store.indicator_kinds()
+                if not k.startswith("file_type_priorities:") and k not in self._STRUCTURAL_INDICATOR_KINDS
+            )
+            counts: dict[str, int | str] = {
+                "hashes": 0,
+                "known_hashes": len(sha_defs),
+                "extensions": ext_count,
+                "double_extensions": dext_count,
+                "yara_rules": len(yara_defs),
+                "behavioral": behav_count,
+                "version": store.version,
+                "source_of_truth": self.source_of_truth,
+                "total": len(sha_defs) + ext_count + dext_count + len(yara_defs) + behav_count,
+            }
+            return counts
         with closing(self._get_connection()) as conn:
             cursor = conn.cursor()
-            counts: dict[str, int | str] = {}
+            counts = {}
             queries = (
                 ("hashes", "SELECT COUNT(*) FROM hash_blacklist"),
                 ("known_hashes", "SELECT COUNT(*) FROM known_malware_hashes"),
@@ -624,6 +722,7 @@ class SignatureDatabase:
                 cursor.execute(query)
                 counts[key] = int(cursor.fetchone()[0])
         counts["version"] = self.version
+        counts["source_of_truth"] = self.source_of_truth
         counts["total"] = (
             int(counts["hashes"])
             + int(counts["known_hashes"])
