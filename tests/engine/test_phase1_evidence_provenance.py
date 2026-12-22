@@ -19,6 +19,7 @@ def _evidence(*, definition_id: str, source: str = "curated-feed") -> DetectionE
         engine_version="1.2.0",
         detector_id="sentinel.detector.yara",
         detector_version="1.2.0",
+        detector_trust="builtin",
         identifier="sample_rule",
         definition_id=definition_id,
         category="yara_suspicious",
@@ -197,6 +198,7 @@ def test_scan_cache_round_trip_preserves_evidence_provenance(tmp_path: Path) -> 
         engine_version="1.1.0",
         detector_id="sentinel.detector.hash",
         detector_version="1.1.0",
+        detector_trust="builtin",
         identifier="sample-definition",
         definition_id="sha256:sample",
         category="verified_hash",
@@ -239,6 +241,7 @@ def test_scan_cache_round_trip_preserves_evidence_provenance(tmp_path: Path) -> 
 
     assert cached is not None
     assert cached.evidence[0].detector_id == "sentinel.detector.hash"
+    assert cached.evidence[0].detector_trust == "builtin"
     assert cached.evidence[0].definition_id == "sha256:sample"
     assert cached.evidence[0].validation_tier == "independently_validated"
     assert cached.evidence[0].reference == "https://example.invalid/sample"
@@ -251,6 +254,7 @@ def test_verified_high_confidence_definition_can_produce_malicious_verdict() -> 
         engine_version="1.1.0",
         detector_id="sentinel.detector.hash",
         detector_version="1.1.0",
+        detector_trust="builtin",
         identifier="verified-hash",
         definition_id="sha256:verified",
         category="verified_hash",
@@ -306,6 +310,7 @@ def test_archive_member_preserves_detection_definition_provenance(tmp_path: Path
         engine_version="1.1.0",
         detector_id="sentinel.detector.hash",
         detector_version="1.1.0",
+        detector_trust="builtin",
         identifier="archive-match",
         definition_id="sha256:archive-match",
         category="verified_hash",
