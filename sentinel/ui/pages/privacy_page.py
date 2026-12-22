@@ -41,11 +41,18 @@ class _TraceScanWorker(QThread):
         self.monitor = monitor
 
     def run(self):
-        categories = {
-            "browser_cache": self.monitor._scan_browser_cache(),
-            "temp_files": self.monitor._scan_temp_files(),
-            "app_cache": self.monitor._scan_application_cache(),
-        }
+        try:
+            categories = {
+                "browser_cache": self.monitor._scan_browser_cache(),
+                "temp_files": self.monitor._scan_temp_files(),
+                "app_cache": self.monitor._scan_application_cache(),
+            }
+        except Exception:
+            categories = {
+                "browser_cache": None,
+                "temp_files": None,
+                "app_cache": None,
+            }
         self.traces_ready.emit(categories)
 
 
@@ -373,14 +380,13 @@ class PrivacyPage(QWidget):
         for key in ("browser_cache", "temp_files", "app_cache"):
             self._cleanup_size_labels[key].setText("Scanning...")
 
-        worker = _TraceScanWorker(self.performance_monitor, parent=self)
+        worker = _TraceScanWorker(self.performance_monitor)
         worker.traces_ready.connect(self._on_traces_scanned, Qt.ConnectionType.QueuedConnection)
-        worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(self._on_trace_worker_finished, Qt.ConnectionType.QueuedConnection)
         self._trace_worker = worker
         worker.start()
 
     def _on_traces_scanned(self, categories: dict):
-        self._trace_worker = None
         self._trace_categories = categories
         for key, cat in self._trace_categories.items():
             lbl = self._cleanup_size_labels[key]
@@ -390,6 +396,38 @@ class PrivacyPage(QWidget):
                 )
             else:
                 lbl.setText("0 B (clean)")
+
+    def _on_trace_worker_finished(self):
+        worker = self._trace_worker
+        sender = self.sender()
+        target = sender if sender is not None else worker
+        if target is not None:
+            try:
+                target.wait(1000)
+                target.deleteLater()
+            except RuntimeError:
+                pass
+        if target is worker or worker is None:
+            self._trace_worker = None
+
+    def shutdown_workers(self, timeout_ms: int = 2000):
+        worker = self._trace_worker
+        self._trace_worker = None
+        if worker is not None:
+            try:
+                worker.traces_ready.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                worker.finished.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                if worker.isRunning():
+                    worker.wait(timeout_ms)
+                worker.deleteLater()
+            except RuntimeError:
+                pass
 
     def _run_cleanup(self):
         categories_to_clean = []

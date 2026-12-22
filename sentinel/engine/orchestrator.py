@@ -9,6 +9,7 @@ import os
 import queue
 import threading
 import time
+import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -97,6 +98,76 @@ class _ExecutorTask:
     worker_ident: Optional[int] = None
 
 
+def _wake_workers_for_gc(
+    tasks_queue: queue.Queue[Optional[_ExecutorTask]],
+    gc_stop: threading.Event,
+    max_workers: int,
+) -> None:
+    gc_stop.set()
+    for _ in range(max_workers):
+        try:
+            tasks_queue.put_nowait(None)
+        except queue.Full:
+            break
+
+
+def _executor_worker_entry(
+    exec_ref: weakref.ReferenceType["_DaemonTimeoutExecutor"],
+    tasks_queue: queue.Queue[Optional[_ExecutorTask]],
+    gc_stop: threading.Event,
+) -> None:
+    tid = threading.get_ident()
+    while not gc_stop.is_set():
+        item = tasks_queue.get()
+        if item is None:
+            tasks_queue.task_done()
+            return
+
+        run_task = False
+        with item.lock:
+            if not item.cancelled:
+                item.started = True
+                item.worker_ident = tid
+                run_task = True
+
+        if not run_task:
+            with item.lock:
+                item.finished = True
+            item.done_event.set()
+            tasks_queue.task_done()
+            continue
+
+        executor = exec_ref()
+        if executor is not None:
+            with executor._lock:
+                executor._busy_worker_idents.add(tid)
+            executor = None
+
+        try:
+            item.result_box.append(item.fn())
+        except BaseException as exc:  # pragma: no cover - captured onto caller
+            item.exc_box[0] = exc
+        finally:
+            with item.lock:
+                item.finished = True
+                was_timed_out = item.timed_out_while_running
+            executor = exec_ref()
+            if executor is not None:
+                with executor._lock:
+                    executor._busy_worker_idents.discard(tid)
+                    executor._stuck_worker_idents.discard(tid)
+                    if was_timed_out and item.detector_id:
+                        cur = executor._hung_detector_inflight.get(item.detector_id, 0)
+                        if cur <= 1:
+                            executor._hung_detector_inflight.pop(item.detector_id, None)
+                        else:
+                            executor._hung_detector_inflight[item.detector_id] = cur - 1
+                executor = None
+            item.done_event.set()
+            item = None
+            tasks_queue.task_done()
+
+
 class _DaemonTimeoutExecutor:
     """
     Bounded admission-controlled timeout executor for detector modules.
@@ -148,6 +219,14 @@ class _DaemonTimeoutExecutor:
         self._stuck_workers_at_shutdown = 0
         self._lock = threading.Lock()
         self._closed = False
+        self._gc_stop = threading.Event()
+        weakref.finalize(
+            self,
+            _wake_workers_for_gc,
+            self._tasks,
+            self._gc_stop,
+            self._max_workers,
+        )
 
     def _spawn_worker_if_needed_locked(self) -> None:
         if self._closed:
@@ -164,7 +243,8 @@ class _DaemonTimeoutExecutor:
             return
         self._worker_seq += 1
         t = threading.Thread(
-            target=self._worker_loop,
+            target=_executor_worker_entry,
+            args=(weakref.ref(self), self._tasks, self._gc_stop),
             name=f"sentinel-detector-worker-{self._worker_seq}",
             daemon=True,
         )
@@ -172,49 +252,7 @@ class _DaemonTimeoutExecutor:
         self._workers.append(t)
 
     def _worker_loop(self) -> None:
-        tid = threading.get_ident()
-        while True:
-            item = self._tasks.get()
-            if item is None:
-                self._tasks.task_done()
-                return
-
-            run_task = False
-            with item.lock:
-                if not item.cancelled:
-                    item.started = True
-                    item.worker_ident = tid
-                    run_task = True
-
-            if not run_task:
-                with item.lock:
-                    item.finished = True
-                item.done_event.set()
-                self._tasks.task_done()
-                continue
-
-            with self._lock:
-                self._busy_worker_idents.add(tid)
-
-            try:
-                item.result_box.append(item.fn())
-            except BaseException as exc:  # pragma: no cover - captured onto caller
-                item.exc_box[0] = exc
-            finally:
-                with item.lock:
-                    item.finished = True
-                    was_timed_out = item.timed_out_while_running
-                with self._lock:
-                    self._busy_worker_idents.discard(tid)
-                    self._stuck_worker_idents.discard(tid)
-                    if was_timed_out and item.detector_id:
-                        cur = self._hung_detector_inflight.get(item.detector_id, 0)
-                        if cur <= 1:
-                            self._hung_detector_inflight.pop(item.detector_id, None)
-                        else:
-                            self._hung_detector_inflight[item.detector_id] = cur - 1
-                item.done_event.set()
-                self._tasks.task_done()
+        _executor_worker_entry(weakref.ref(self), self._tasks, self._gc_stop)
 
     def run(
         self,

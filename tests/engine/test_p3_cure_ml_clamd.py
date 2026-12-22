@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication, QPushButton
+from PyQt6.QtWidgets import QPushButton
 import pytest
 
 from sentinel.cli.main import EXIT_CLEAN, EXIT_ERROR, main as cli_main
@@ -419,7 +419,7 @@ def test_clamd_compat_loopback_server_protocol_and_safety(tmp_path: Path) -> Non
         engine.shutdown()
 
 
-def test_rest_cli_settings_ui_and_clean_room_notices(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_rest_cli_settings_ui_and_clean_room_notices(tmp_path: Path, monkeypatch, capsys, qapp) -> None:
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
@@ -555,13 +555,14 @@ def test_rest_cli_settings_ui_and_clean_room_notices(tmp_path: Path, monkeypatch
         engine.shutdown()
 
     # 3. Settings & Quarantine UI smoke + CapabilityRegistry + Clean-room LICENSE/NOTICE checks
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
+    assert qapp is not None
     monkeypatch.setattr("sentinel.core.settings.config_path", lambda: tmp_path / "settings.json")
     monkeypatch.setattr("sentinel.core.database.database_path", lambda: tmp_path / "ui_smoke.db")
     monkeypatch.setattr("sentinel.core.quarantine.quarantine_dir", lambda: tmp_path / "ui_vault")
     store = SettingsStore()
     db = Database()
+    settings_page = None
+    q_page = None
     try:
         logger = ActivityLogger(db)
         q_mgr = QuarantineManager(db)
@@ -586,6 +587,13 @@ def test_rest_cli_settings_ui_and_clean_room_notices(tmp_path: Path, monkeypatch
         btn_texts = {btn.text() for btn in q_page.findChildren(QPushButton)}
         assert "Cure File..." in btn_texts
     finally:
+        if settings_page is not None:
+            settings_page.close()
+            settings_page.deleteLater()
+        if q_page is not None:
+            q_page.close()
+            q_page.deleteLater()
+        qapp.processEvents()
         db._conn.close()
 
     root = Path(__file__).resolve().parents[2]

@@ -46,10 +46,26 @@ class ToggleSwitch(QCheckBox):
                 self.update()
 
     def _animate(self, checked: bool):
+        target = 19.0 if checked else 3.0
         self.anim.stop()
+        if not self.isVisible():
+            self._knob_x = target
+            self.update()
+            return
         self.anim.setStartValue(float(self._knob_x))
-        self.anim.setEndValue(19.0 if checked else 3.0)
+        self.anim.setEndValue(target)
         self.anim.start()
+
+    def stop_animation(self):
+        self.anim.stop()
+        self._knob_x = 19.0 if self.isChecked() else 3.0
+        self.update()
+
+    def hideEvent(self, event):
+        if self.anim.state() != QPropertyAnimation.State.Stopped:
+            self.anim.stop()
+            self._knob_x = 19.0 if self.isChecked() else 3.0
+        super().hideEvent(event)
 
     def getKnobPos(self) -> float:
         return self._knob_x

@@ -1,0 +1,761 @@
+Run python -m pytest -v --junitxml=test-results-Windows-py3.11.xml --cov=sentinel --cov-report=xml:coverage-Windows-py3.11.xml --cov-report=term-missing
+============================= test session starts =============================
+platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- C:\hostedtoolcache\windows\Python\3.11.9\x64\python.exe
+cachedir: .pytest_cache
+rootdir: D:\a\simple_antivirus\simple_antivirus
+configfile: pytest.ini
+testpaths: tests
+plugins: cov-7.1.0
+collecting ... collected 337 items
+
+tests/behavioral/test_behavioral_detection.py::test_process_lineage_and_recovery_inhibition_detection PASSED [  0%]
+tests/behavioral/test_behavioral_detection.py::test_registry_and_filesystem_persistence_detection PASSED [  0%]
+tests/behavioral/test_behavioral_detection.py::test_ransomware_burst_entropy_renames_and_canary_tripwire PASSED [  0%]
+tests/behavioral/test_behavioral_detection.py::test_network_correlator_and_live_psutil_cycle PASSED [  1%]
+tests/detection/test_clamav_and_kicomav_parity.py::test_clamav_importer_formats_cvd_and_detector PASSED [  1%]
+tests/detection/test_clamav_and_kicomav_parity.py::test_kicomav_container_plugins_deb_chm_arj_lzh_alz_and_sfx PASSED [  1%]
+tests/detection/test_corpus_and_credibility.py::test_independent_synthetic_malware_corpus_detection PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_false_positive_regression_suite_across_benign_artifacts PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_yara_ruleset_precision_recall_and_latency PASSED [  2%]
+tests/detection/test_corpus_and_credibility.py::test_500_file_batch_performance_benchmark PASSED [  2%]
+tests/detection/test_expanded_analyzers.py::test_pe_iat_rwx_and_packer_detection PASSED [  3%]
+tests/detection/test_expanded_analyzers.py::test_elf_parser_and_evasive_detection PASSED [  3%]
+tests/detection/test_expanded_analyzers.py::test_document_analyzer_macros_external_rels_and_obfuscated_pdf PASSED [  3%]
+tests/detection/test_expanded_analyzers.py::test_script_analyzer_base64_decode_and_backtick_obfuscation PASSED [  4%]
+tests/detection/test_expanded_analyzers.py::test_yara_detector_externals_and_family_metadata PASSED [  4%]
+tests/detection/test_hash_and_yara.py::test_verified_sha256_match_with_provenance PASSED [  4%]
+tests/detection/test_hash_and_yara.py::test_rejects_malformed_and_trivial_hashes PASSED [  5%]
+tests/detection/test_hash_and_yara.py::test_eicar_classified_strictly_as_test_artifact PASSED [  5%]
+tests/detection/test_hash_and_yara.py::test_streaming_large_file_hash PASSED [  5%]
+tests/detection/test_hash_and_yara.py::test_unreadable_file_reported_as_inaccessible SKIPPED [  5%]
+tests/detection/test_hash_and_yara.py::test_yara_detector_isolates_invalid_and_disabled_rules PASSED [  6%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_valid_unsigned_vs_signed PASSED [  6%]
+tests/detection/test_heuristic_and_static.py::test_pe_parser_handles_malformed_and_truncated_gracefully PASSED [  6%]
+tests/detection/test_heuristic_and_static.py::test_double_extension_masquerade_pe_is_suspicious_not_malicious PASSED [  7%]
+tests/detection/test_heuristic_and_static.py::test_script_analyzer_ordinary_vs_obfuscated_cradle PASSED [  7%]
+tests/engine/test_deep_plan_v131_features.py::test_similarity_imphash_and_fuzzy_never_sole_malicious PASSED [  7%]
+tests/engine/test_deep_plan_v131_features.py::test_pe_static_analyzer_authenticode_and_overlay PASSED [  8%]
+tests/engine/test_deep_plan_v131_features.py::test_yara_detector_per_rule_telemetry PASSED [  8%]
+tests/engine/test_deep_plan_v131_features.py::test_verify_only_update_and_protection_health PASSED [  8%]
+tests/engine/test_engine_api.py::test_engine_imports_and_scans_without_pyqt6 PASSED [  8%]
+tests/engine/test_engine_api.py::test_request_enforces_hard_safety_ceilings PASSED [  9%]
+tests/engine/test_engine_api.py::test_pluggable_detector_registration_without_modifying_orchestrator PASSED [  9%]
+tests/engine/test_engine_api.py::test_benign_corpus_zero_false_positives PASSED [  9%]
+tests/engine/test_memory_remediation_and_throttle.py::test_scan_process_memory_clean_detected_and_fail_closed_incomplete PASSED [ 10%]
+tests/engine/test_memory_remediation_and_throttle.py::test_background_priority_throttling_restores_and_supports_win32 PASSED [ 10%]
+tests/engine/test_memory_remediation_and_throttle.py::test_formal_remediation_interface_plan_execute_rollback_and_deferral PASSED [ 10%]
+tests/engine/test_memory_yara_coverage.py::test_yara_scope_filtering_for_memory_vs_file PASSED [ 10%]
+tests/engine/test_memory_yara_coverage.py::test_memory_scan_cooperative_cancellation_and_timeout_tracking PASSED [ 11%]
+tests/engine/test_memory_yara_coverage.py::test_cli_and_rest_api_capabilities_timeline_audit_and_process_scan PASSED [ 11%]
+tests/engine/test_p2_experience_and_contracts.py::test_detector_contract_v2_timeout_clamp_and_evidence_cap PASSED [ 11%]
+tests/engine/test_p2_experience_and_contracts.py::test_redacted_support_diagnostics_engine_cli_and_rest PASSED [ 12%]
+tests/engine/test_p2_experience_and_contracts.py::test_settings_admin_policy_locks_and_ui_categories PASSED [ 12%]
+tests/engine/test_p2_experience_and_contracts.py::test_root_license_and_security_policy_files_exist PASSED [ 12%]
+tests/engine/test_p3_cure_ml_clamd.py::test_backup_first_pe_overlay_cure_checksum_signed_refusal_and_rollback PASSED [ 13%]
+tests/engine/test_p3_cure_ml_clamd.py::test_script_and_zip_cure_including_traversal_and_rescan_rejection PASSED [ 13%]
+tests/engine/test_p3_cure_ml_clamd.py::test_onnx_pe_classifier_and_authenticode_verification PASSED [ 13%]
+tests/engine/test_p3_cure_ml_clamd.py::test_dual_archive_member_scan_cache_hmac_and_clear PASSED [ 13%]
+tests/engine/test_p3_cure_ml_clamd.py::test_clamd_compat_loopback_server_protocol_and_safety PASSED [ 14%]
+tests/engine/test_p3_cure_ml_clamd.py::test_rest_cli_settings_ui_and_clean_room_notices PASSED [ 14%]
+tests/engine/test_process_graph_and_response.py::test_process_graph_generation_safety_lineage_and_exit_isolation PASSED [ 14%]
+tests/engine/test_process_graph_and_response.py::test_image_identity_resolver_handles_live_and_protected_processes PASSED [ 15%]
+tests/engine/test_process_graph_and_response.py::test_unified_response_coordinator_gates_and_timeline PASSED [ 15%]
+tests/engine/test_registry_policy_and_simulator.py::test_registry_policy_audit_first_expiry_and_conflict_explanation PASSED [ 15%]
+tests/engine/test_registry_policy_and_simulator.py::test_registry_event_simulator_and_persistence_monitor_compatibility PASSED [ 16%]
+tests/engine/test_registry_policy_and_simulator.py::test_registry_backup_remediation_plan_execute_and_rollback PASSED [ 16%]
+tests/engine/test_registry_policy_and_simulator.py::test_registry_identity_hardening_rejects_masquerading_processes PASSED [ 16%]
+tests/engine/test_windows_process_identity.py::test_process_instance_uses_creation_time_not_pid_alone PASSED [ 16%]
+tests/engine/test_windows_process_identity.py::test_stale_exit_event_cannot_remove_reused_pid PASSED [ 17%]
+tests/engine/test_windows_process_identity.py::test_image_loads_correlate_only_to_matching_process_generation PASSED [ 17%]
+tests/engine/test_windows_process_identity.py::test_tracker_is_bounded_and_evicts_oldest_activity PASSED [ 17%]
+tests/engine/test_windows_process_identity.py::test_invalid_process_identity_is_rejected PASSED [ 18%]
+tests/engine/test_windows_process_identity.py::test_unknown_process_events_do_not_create_implicit_processes PASSED [ 18%]
+tests/engine/test_windows_process_identity.py::test_file_activity_correlates_only_with_matching_process_generation PASSED [ 18%]
+tests/engine/test_workstream_a_contracts.py::test_builtin_detectors_declare_ids_capabilities_and_attribution PASSED [ 18%]
+tests/engine/test_workstream_a_contracts.py::test_detector_timeout_never_claims_clean_and_records_telemetry PASSED [ 19%]
+tests/engine/test_workstream_a_contracts.py::test_failed_detector_init_prevents_silent_clean PASSED [ 19%]
+tests/engine/test_workstream_a_contracts.py::test_cancellation_mid_detector_loop_cannot_produce_clean PASSED [ 19%]
+tests/engine/test_workstream_a_contracts.py::test_concurrent_detector_register_remove_and_reload_during_active_scan PASSED [ 20%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_cache_invalidation_on_yara_digest_profile_and_archive_mode PASSED [ 20%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_cache_recovers_automatically_from_corrupt_sqlite_file PASSED [ 20%]
+tests/engine/test_workstream_e_cache_and_perf.py::test_benchmark_runner_produces_bounded_reproducible_metrics PASSED [ 21%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_debouncing_queue_overflow_and_clean_shutdown PASSED [ 21%]
+tests/integration/test_realtime_and_benchmarks.py::test_realtime_skips_deleted_file_and_detects_eicar PASSED [ 21%]
+tests/integration/test_realtime_and_benchmarks.py::test_streaming_scan_throughput_benchmark PASSED [ 21%]
+tests/integration/test_windows_kernel_pipeline.py::test_integrations_package_has_zero_pyqt6_or_ui_imports PASSED [ 22%]
+tests/integration/test_windows_kernel_pipeline.py::test_mock_event_pipeline_clean_eicar_and_known_malicious_audit_vs_enforce PASSED [ 22%]
+tests/integration/test_windows_kernel_pipeline.py::test_event_coalescing_toctou_replacement_and_reparse_handling PASSED [ 22%]
+tests/integration/test_windows_kernel_pipeline.py::test_deadline_timeout_fallback_and_queue_overload_visibility PASSED [ 23%]
+tests/integration/test_windows_kernel_pipeline.py::test_live_native_c_service_to_python_engine_ipc_transport SKIPPED [ 23%]
+tests/intelligence/test_definitions_and_updater.py::test_signed_ed25519_manifest_applies_and_updates_store PASSED [ 23%]
+tests/intelligence/test_definitions_and_updater.py::test_tampered_and_unsigned_manifests_rejected PASSED [ 24%]
+tests/intelligence/test_definitions_and_updater.py::test_expired_rollback_and_lkg_recovery PASSED [ 24%]
+tests/intelligence/test_definitions_and_updater.py::test_updater_enforces_https_transport PASSED [ 24%]
+tests/intelligence/test_definitions_and_updater.py::test_fetch_and_apply_https_manifest_and_rejects_unsafe_redirect PASSED [ 24%]
+tests/intelligence/test_definitions_and_updater.py::test_definition_store_auto_upgrades_newer_json_baseline PASSED [ 25%]
+tests/intelligence/test_definitions_and_updater.py::test_engine_update_from_file_reloads_detectors_and_invalidates_cache PASSED [ 25%]
+tests/intelligence/test_definitions_and_updater.py::test_updater_recovers_from_permission_error_during_replace PASSED [ 25%]
+tests/intelligence/test_definitions_and_updater.py::test_provenance_validation_and_yara_metadata_parsing PASSED [ 26%]
+tests/intelligence/test_definitions_and_updater.py::test_automated_definition_updater_local_sync_and_lkg_rollback_on_reload_failure PASSED [ 26%]
+tests/intelligence/test_definitions_and_updater.py::test_classify_evidence_family_prefers_definitive_and_yara_family PASSED [ 26%]
+tests/intelligence/test_false_positive_regression.py::test_all_shipped_yara_rules_have_verified_provenance_and_compile PASSED [ 27%]
+tests/intelligence/test_false_positive_regression.py::test_false_positive_regression_on_benign_corpus PASSED [ 27%]
+tests/intelligence/test_false_positive_regression.py::test_curated_yara_family_rules_detect_controlled_patterns PASSED [ 27%]
+tests/intelligence/test_transport_hardening.py::test_assert_public_ip_rejects_private_loopback_and_link_local PASSED [ 27%]
+tests/intelligence/test_transport_hardening.py::test_pinned_https_connection_connects_to_pinned_ip_not_hostname PASSED [ 28%]
+tests/intelligence/test_transport_hardening.py::test_transport_rejects_bad_scheme_ports_and_private_redirects PASSED [ 28%]
+tests/intelligence/test_transport_hardening.py::test_transport_enforces_response_size_and_redirect_loop_limits PASSED [ 28%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_key_rotation_and_emergency_key_revocation PASSED [ 29%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_definition_expiry_revocation_and_quality_audit PASSED [ 29%]
+tests/intelligence/test_workstream_b_lifecycle.py::test_legacy_signature_db_migration_and_compatibility_bridge PASSED [ 29%]
+tests/response/test_quarantine_recovery.py::test_isolate_encrypts_defangs_and_restores_exact_bytes PASSED [ 29%]
+tests/response/test_quarantine_recovery.py::test_restore_blocks_silent_collision_unless_overwrite PASSED [ 30%]
+tests/response/test_quarantine_recovery.py::test_integrity_mismatch_and_confirmed_delete PASSED [ 30%]
+tests/response/test_quarantine_recovery.py::test_startup_recovery_reconciles_interrupted_operations PASSED [ 30%]
+tests/response/test_quarantine_recovery.py::test_quarantine_manager_facade_compatibility PASSED [ 31%]
+tests/response/test_quarantine_recovery.py::test_quarantine_and_recovery_handle_large_unsigned_file_ids PASSED [ 31%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_windows_dacl_and_owner_verification_mocked PASSED [ 31%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_posix_weak_permissions_fail_closed SKIPPED [ 32%]
+tests/response/test_quarantine_security_and_integrity.py::test_quarantine_metadata_hmac_verification_and_unverified_restore PASSED [ 32%]
+tests/response/test_quarantine_security_and_integrity.py::test_legacy_quarantine_manager_refuses_unverified_restore_by_default PASSED [ 32%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_normal_nested_and_eicar_detection PASSED [ 32%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_blocks_zip_slip_and_symlinks PASSED [ 33%]
+tests/scanning/test_archive_and_pipeline.py::test_archive_enforces_ratio_entry_and_corrupt_limits PASSED [ 33%]
+tests/scanning/test_archive_and_pipeline.py::test_encrypted_zip_reported_unsupported_never_clean PASSED [ 33%]
+tests/scanning/test_archive_and_pipeline.py::test_pipeline_cancellation_worker_isolation_and_summary PASSED [ 34%]
+tests/scanning/test_archive_and_pipeline.py::test_scan_cache_invalidation_and_error_exclusion PASSED [ 34%]
+tests/scanning/test_async_pipeline_and_usb.py::test_async_batch_pipeline_decoupled_and_cancellable PASSED [ 34%]
+tests/scanning/test_async_pipeline_and_usb.py::test_mmap_snapshot_reader_for_large_file PASSED [ 35%]
+tests/scanning/test_async_pipeline_and_usb.py::test_magic_byte_detector_gating_and_scan_buffer PASSED [ 35%]
+tests/scanning/test_async_pipeline_and_usb.py::test_usb_mass_storage_daemon_auto_scan_badusb_and_allowlist PASSED [ 35%]
+tests/scanning/test_async_pipeline_and_usb.py::test_usb_and_buffer_endpoints_in_cli_and_service PASSED [ 35%]
+tests/scanning/test_rar_and_7z_archives.py::test_7z_lzma2_archive_detects_eicar_end_to_end PASSED [ 36%]
+tests/scanning/test_rar_and_7z_archives.py::test_7z_rejects_path_traversal_and_enforces_size_limit PASSED [ 36%]
+tests/scanning/test_rar_and_7z_archives.py::test_rar4_and_rar5_stored_detection_and_compressed_unsupported PASSED [ 36%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_shared_snapshot_and_post_scan_mutation_fail_closed PASSED [ 37%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_evidence_hash_mismatch_rejected PASSED [ 37%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_rejects_tampered_row_hmac PASSED [ 37%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_eocd_preflight_blocks_header_flood_and_propagates_partial PASSED [ 37%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_archive_live_ratio_bomb_propagates_partial_result PASSED [ 38%]
+tests/scanning/test_snapshot_and_archive_hardening.py::test_scan_cache_handles_unsigned_64bit_and_128bit_file_ids PASSED [ 38%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_heterogeneous_nested_targz_zip_detection_and_unified_budget PASSED [ 38%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_tar_symlink_traversal_and_gzip_bomb_guarantees PASSED [ 39%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_apk_ooxml_and_ole2_containers PASSED [ 39%]
+tests/scanning/test_workstream_d_archive_plugins.py::test_cab_onenote_and_pyinstaller_plugins_and_temp_cleanup PASSED [ 39%]
+tests/security/test_audit_remediation.py::test_sa01_bounded_executor_admission_hung_short_circuit_and_recovery PASSED [ 40%]
+tests/security/test_audit_remediation.py::test_sa01_single_hung_detector_preserves_healthy_workers_and_never_returns_clean PASSED [ 40%]
+tests/security/test_audit_remediation.py::test_sa01_process_isolated_detector_is_killed_on_timeout_and_stays_usable PASSED [ 40%]
+tests/security/test_audit_remediation.py::test_sa02_bounded_shutdown_stuck_telemetry_and_repeated_cycle_cap PASSED [ 40%]
+tests/security/test_audit_remediation.py::test_sa03_definitions_validator_checks_schema_uniqueness_provenance_and_docs PASSED [ 41%]
+tests/security/test_audit_remediation.py::test_quarantine_recovery_failure_injection_matrix PASSED [ 41%]
+tests/security/test_audit_remediation.py::test_incomplete_scan_verdict_matrix_never_returns_clean PASSED [ 41%]
+tests/security/test_audit_remediation.py::test_http_service_hardening_auth_methods_bounds_and_schema PASSED [ 42%]
+tests/security/test_audit_remediation.py::test_signed_updater_adversarial_rotation_rollback_revocation_and_interrupted_activation PASSED [ 42%]
+tests/security/test_hardening_phases.py::test_windows_vault_sddl_builder_grants_strict_principals_only PASSED [ 42%]
+tests/security/test_hardening_phases.py::test_quarantine_identity_swap_aborts_source_deletion PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_legacy_quarantine_restore_rejects_vault_escape_and_symlinks PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_updater_blocks_dns_ssrf_non_443_ports_and_redirect_rebinding PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_detector_error_fails_closed_and_is_never_cached_clean PASSED [ 43%]
+tests/security/test_hardening_phases.py::test_archive_metadata_cap_size_mismatch_and_member_error_propagation PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_pe_malformed_headers_and_overlapping_sections_detected PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_traversal_streaming_and_cyclic_symlink_safety PASSED [ 44%]
+tests/security/test_hardening_phases.py::test_cache_invalidates_on_ttl_and_definition_counts PASSED [ 45%]
+tests/security/test_hardening_phases.py::test_realtime_health_states_dirty_recovery_and_startup_reconcile PASSED [ 45%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_database_and_sqlite_sidecars_are_ignored_by_watcher PASSED [ 45%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_persistent_recovery_large_dir_bounded_batches_and_restart PASSED [ 45%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_recovery_generation_invalidation_fences_stale_jobs PASSED [ 46%]
+tests/security/test_patch_01_07_realtime_and_ui.py::test_coverage_failed_roots_startup_reconcile_and_honest_ui PASSED [ 46%]
+tests/security/test_self_defense_and_defender_parity.py::test_tamper_lock_sddl_manifest_and_watchdog PASSED [ 46%]
+tests/security/test_self_defense_and_defender_parity.py::test_defender_parity_k1_to_k5_bridges_and_ob_cm_guards PASSED [ 47%]
+tests/security/test_self_defense_and_defender_parity.py::test_tamper_cli_and_rest_security_endpoints PASSED [ 47%]
+tests/security/test_sprint_p0_gates.py::test_verdict_to_action_matrix_blocks_weak_and_incomplete_destructive_actions PASSED [ 47%]
+tests/security/test_sprint_p0_gates.py::test_incomplete_error_cancelled_outcomes_propagate_through_ui_cli_and_rest PASSED [ 48%]
+tests/security/test_sprint_p0_gates.py::test_authoritative_quarantine_reconciliation_and_restore_eligibility PASSED [ 48%]
+tests/security/test_sprint_p0_gates.py::test_interrupted_update_cleanup_and_corrupt_lkg_rejection PASSED [ 48%]
+tests/security/test_sprint_p0_gates.py::test_local_api_adversarial_validation_and_confirmed_delete PASSED [ 48%]
+tests/test_cli_and_service.py::test_cli_zero_pyqt_import_check PASSED    [ 49%]
+tests/test_cli_and_service.py::test_cli_scan_exit_codes_update_and_quarantine PASSED [ 49%]
+tests/test_cli_and_service.py::test_local_service_auth_scans_definitions_and_quarantine PASSED [ 49%]
+tests/test_packaging_nuitka_inno.py::test_frozen_resource_resolution_for_nuitka PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_resource_root_env_override PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_parse_numeric_version_and_targets PASSED [ 50%]
+tests/test_packaging_nuitka_inno.py::test_build_nuitka_commands_windows PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_stage_installer_payload_assembles_expected_layout PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_compiled_ui_icons_load_without_external_icons_loader PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_inno_setup_script_and_uninstall_wizard_contracts PASSED [ 51%]
+tests/test_packaging_nuitka_inno.py::test_build_installer_dry_run_and_checksums PASSED [ 52%]
+tests/test_packaging_nuitka_inno.py::test_readme_and_workflows_consistency PASSED [ 52%]
+tests/test_packaging_nuitka_inno.py::test_workflow_validation_runs_without_pyyaml PASSED [ 52%]
+tests/test_packaging_nuitka_inno.py::test_generate_sbom_cyclonedx PASSED [ 53%]
+tests/test_realtime.py::TestRealTimeProtection::test_realtime_initialization PASSED [ 53%]
+tests/test_realtime.py::TestRealTimeProtection::test_enable_disable PASSED [ 53%]
+tests/test_realtime.py::TestRealTimeProtection::test_add_watch_path PASSED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_remove_watch_path PASSED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_watched_paths PASSED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_clean PASSED [ 54%]
+tests/test_realtime.py::TestRealTimeProtection::test_scan_file_now_eicar PASSED [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file PASSED [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_should_scan_file_large PASSED [ 55%]
+tests/test_realtime.py::TestRealTimeProtection::test_get_statistics PASSED [ 56%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_engine_initialization PASSED [ 56%]
+tests/test_scan_engine.py::TestScanEngine::test_collect_files_with_priority PASSED [ 56%]
+tests/test_scan_engine.py::TestScanEngine::test_priority_value PASSED    [ 56%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_clean PASSED   [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_eicar PASSED   [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_scan_file_size_limit PASSED [ 57%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_quick PASSED [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_get_scan_roots_custom PASSED [ 58%]
+tests/test_scan_engine.py::TestScanEngine::test_stop_scan PASSED         [ 58%]
+tests/test_scheduler.py::TestScheduledScan::test_scheduled_scan_initialization PASSED [ 59%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_daily PASSED [ 59%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_hourly PASSED [ 59%]
+tests/test_scheduler.py::TestScheduledScan::test_calculate_next_run_once PASSED [ 59%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run PASSED       [ 60%]
+tests/test_scheduler.py::TestScheduledScan::test_should_run_disabled PASSED [ 60%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_once PASSED [ 60%]
+tests/test_scheduler.py::TestScheduledScan::test_update_after_run_recurring PASSED [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_to_dict PASSED          [ 61%]
+tests/test_scheduler.py::TestScheduledScan::test_from_dict PASSED        [ 61%]
+tests/test_scheduler.py::TestScanScheduler::test_scheduler_initialization PASSED [ 62%]
+tests/test_scheduler.py::TestScanScheduler::test_add_schedule PASSED     [ 62%]
+tests/test_scheduler.py::TestScanScheduler::test_remove_schedule PASSED  [ 62%]
+tests/test_scheduler.py::TestScanScheduler::test_enable_disable_schedule PASSED [ 62%]
+tests/test_scheduler.py::TestScanScheduler::test_get_schedule PASSED     [ 63%]
+tests/test_scheduler.py::TestScanScheduler::test_get_all_schedules PASSED [ 63%]
+tests/test_scheduler.py::TestScanScheduler::test_get_upcoming_scans PASSED [ 63%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar PASSED [ 64%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_eicar_clean_file PASSED [ 64%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_suspicious_extension PASSED [ 64%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_double_extension PASSED [ 64%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_hash PASSED [ 65%]
+tests/test_signature_checker.py::TestSignatureChecker::test_get_file_priority PASSED [ 65%]
+tests/test_signature_checker.py::TestSignatureChecker::test_cache_functionality PASSED [ 65%]
+tests/test_signature_checker.py::TestSignatureChecker::test_clear_cache PASSED [ 66%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_eicar PASSED [ 66%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_clean PASSED [ 66%]
+tests/test_signature_checker.py::TestSignatureChecker::test_classify_threat_with_cache_disabled PASSED [ 67%]
+tests/test_signature_checker.py::TestSignatureChecker::test_check_behavioral_signature PASSED [ 67%]
+tests/test_signature_db.py::TestSignatureDatabase::test_database_initialization PASSED [ 67%]
+tests/test_signature_db.py::TestSignatureDatabase::test_set_version PASSED [ 67%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_hash PASSED  [ 68%]
+tests/test_signature_db.py::TestSignatureDatabase::test_remove_hash PASSED [ 68%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_suspicious_extension PASSED [ 68%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_double_extension_pattern PASSED [ 69%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_folder PASSED [ 69%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_heuristic_extension PASSED [ 69%]
+tests/test_signature_db.py::TestSignatureDatabase::test_file_type_priorities PASSED [ 70%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_known_malware_hash PASSED [ 70%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_behavioral_signature PASSED [ 70%]
+tests/test_signature_db.py::TestSignatureDatabase::test_add_yara_rule PASSED [ 70%]
+tests/test_signature_db.py::TestSignatureDatabase::test_import_from_json PASSED [ 71%]
+tests/test_signature_db.py::TestSignatureDatabase::test_sync_with_definition_store PASSED [ 71%]
+tests/test_turn4_features.py::test_main_window_has_no_os_titlebar_and_is_not_frameless PASSED [ 71%]
+tests/test_turn4_features.py::test_sidebar_animated_collapse_and_expand PASSED [ 72%]
+tests/test_turn4_features.py::test_enlarged_icons_across_ui PASSED       [ 72%]
+tests/test_turn4_features.py::test_modern_ui_buttons_cards_and_sidebar PASSED [ 72%]
+tests/test_turn4_features.py::test_general_and_advanced_settings_ui_and_persistence PASSED [ 72%]
+tests/test_turn4_features.py::test_heuristic_sensitivity_and_yara_flags PASSED [ 73%]
+tests/test_turn4_features.py::test_performance_monitor_non_blocking_health PASSED [ 73%]
+tests/test_turn4_features.py::test_status_page_log_list_bounded PASSED   [ 73%]
+Windows fatal exception: access violation
+
+Thread 0x00000fa0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000544 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001504 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x0000246c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000bd8 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001fe0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x0000051c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x0000138c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001880 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000508 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000021e0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000016cc (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000a8c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001eec (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000009c0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001514 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000027a4 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00002250 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00002784 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001554 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001668 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x0000166c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000574 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000018ac (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001d1c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001508 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00002038 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000021e8 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00002574 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001c6c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000690 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001674 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001724 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000010f4 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000de0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001004 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000e00 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000017b0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000007f8 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x0000210c (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00002438 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000db0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000ca0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001eb4 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000f04 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000c28 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001518 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000940 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001708 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000007d8 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x000027b0 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000640 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00002750 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001f78 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001898 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001760 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00000b30 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Thread 0x00001340 (most recent call first):
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 327 in wait
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\queue.py", line 171 in get
+  File "D:\a\simple_antivirus\simple_antivirus\sentinel\engine\orchestrator.py", line 177 in _worker_loop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 982 in run
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1045 in _bootstrap_inner
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\threading.py", line 1002 in _bootstrap
+
+Current thread 0x00000a08 (most recent call first):
+  File "D:\a\simple_antivirus\simple_antivirus\tests\test_turn4_features.py", line 206 in test_privacy_page_async_trace_scan
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\python.py", line 187 in pytest_pyfunc_call
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\python.py", line 1798 in runtest
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\runner.py", line 184 in pytest_runtest_call
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\runner.py", line 250 in <lambda>
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\runner.py", line 361 in from_call
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\runner.py", line 249 in call_and_report
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\runner.py", line 139 in runtestprotocol
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\runner.py", line 118 in pytest_runtest_protocol
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\main.py", line 411 in pytest_runtestloop
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\main.py", line 387 in _main
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\main.py", line 333 in wrap_session
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\main.py", line 380 in pytest_cmdline_main
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_execution.py", line 147 in _multicall
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_manager.py", line 183 in _hookexec
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pluggy\_caller.py", line 197 in __call__
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\config\__init__.py", line 262 in _main
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\_pytest\config\__init__.py", line 286 in _console_main
+  File "C:\hostedtoolcache\windows\Python\3.11.9\x64\Lib\site-packages\pytest\__main__.py", line 9 in <module>
+  File "<frozen runpy>", line 88 in _run_code
+  File "<frozen runpy>", line 198 in _run_module_as_main
+tests/test_turn4_features.py::test_privacy_page_async_trace_scan 
+Error: Process completed with exit code 1.

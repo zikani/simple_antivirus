@@ -46,7 +46,10 @@ class _JunkScanWorker(QThread):
         self.prompt_clean = prompt_clean
 
     def run(self):
-        categories = self.monitor.scan_junk_files()
+        try:
+            categories = self.monitor.scan_junk_files()
+        except Exception:
+            categories = []
         self.scan_ready.emit(categories, self.prompt_clean)
 
 
@@ -332,14 +335,47 @@ class PerformancePage(QWidget):
         if desc:
             desc.setText("Scanning temporary and cache directories...")
 
-        worker = _JunkScanWorker(self.performance_monitor, prompt_clean=prompt_clean, parent=self)
+        worker = _JunkScanWorker(self.performance_monitor, prompt_clean=prompt_clean)
         worker.scan_ready.connect(self._on_junk_scan_finished, Qt.ConnectionType.QueuedConnection)
-        worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(self._on_junk_worker_finished, Qt.ConnectionType.QueuedConnection)
         self._junk_worker = worker
         worker.start()
 
-    def _on_junk_scan_finished(self, categories: list, prompt_clean: bool):
+    def _on_junk_worker_finished(self):
+        worker = self._junk_worker
+        sender = self.sender()
+        target = sender if sender is not None else worker
+        if target is not None:
+            try:
+                target.wait(1000)
+                target.deleteLater()
+            except RuntimeError:
+                pass
+        if target is worker or worker is None:
+            self._junk_worker = None
+
+    def shutdown_workers(self, timeout_ms: int = 2000):
+        if hasattr(self, "refresh_timer") and self.refresh_timer.isActive():
+            self.refresh_timer.stop()
+        worker = self._junk_worker
         self._junk_worker = None
+        if worker is not None:
+            try:
+                worker.scan_ready.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                worker.finished.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                if worker.isRunning():
+                    worker.wait(timeout_ms)
+                worker.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _on_junk_scan_finished(self, categories: list, prompt_clean: bool):
         if hasattr(self, "junk_scan_btn"):
             self.junk_scan_btn.setEnabled(True)
             self.junk_scan_btn.setText("Scan")

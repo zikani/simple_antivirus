@@ -8,7 +8,7 @@ import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication, QLabel
+from PyQt6.QtWidgets import QLabel
 
 from sentinel.cli.main import EXIT_CLEAN, main as cli_main
 from sentinel.core.database import Database
@@ -184,7 +184,7 @@ def test_redacted_support_diagnostics_engine_cli_and_rest(tmp_path: Path, capsys
         engine2.shutdown()
 
 
-def test_settings_admin_policy_locks_and_ui_categories(tmp_path: Path, monkeypatch) -> None:
+def test_settings_admin_policy_locks_and_ui_categories(tmp_path: Path, monkeypatch, qapp) -> None:
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     policy_file = tmp_path / "admin_policy.json"
@@ -219,52 +219,63 @@ def test_settings_admin_policy_locks_and_ui_categories(tmp_path: Path, monkeypat
     assert store.auto_quarantine is True
     assert store.max_file_size_mb == 250
 
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
+    assert qapp is not None
     db = Database()
-    logger = ActivityLogger(db)
-    q_mgr = QuarantineManager(db)
-    fake_mw = SimpleNamespace(
-        settings=store,
-        db=db,
-        logger=logger,
-        quarantine=q_mgr,
-        pages={},
-        update_quarantine_badge=lambda: None,
-    )
-    page = SettingsPage(fake_mw)
-    label_texts = {lbl.text() for lbl in page.findChildren(QLabel)}
-    for required_section in (
-        "Protection",
-        "Scanning",
-        "Threat Intelligence",
-        "Quarantine",
-        "Exclusions",
-        "Notifications",
-        "Privacy",
-        "Advanced",
-        "Diagnostics",
-        "About",
-    ):
-        assert required_section in label_texts
-    assert not page.admin_policy_banner.isHidden()
-    assert page.toggles["auto_quarantine"].isEnabled() is False
-    assert page.sensitivity_combo.isEnabled() is False
+    page = None
+    q_page = None
+    try:
+        logger = ActivityLogger(db)
+        q_mgr = QuarantineManager(db)
+        fake_mw = SimpleNamespace(
+            settings=store,
+            db=db,
+            logger=logger,
+            quarantine=q_mgr,
+            pages={},
+            update_quarantine_badge=lambda: None,
+        )
+        page = SettingsPage(fake_mw)
+        label_texts = {lbl.text() for lbl in page.findChildren(QLabel)}
+        for required_section in (
+            "Protection",
+            "Scanning",
+            "Threat Intelligence",
+            "Quarantine",
+            "Exclusions",
+            "Notifications",
+            "Privacy",
+            "Advanced",
+            "Diagnostics",
+            "About",
+        ):
+            assert required_section in label_texts
+        assert not page.admin_policy_banner.isHidden()
+        assert page.toggles["auto_quarantine"].isEnabled() is False
+        assert page.sensitivity_combo.isEnabled() is False
 
-    # QuarantinePage inspection + enriched 7-column layout
-    sample = tmp_path / "malware_sample.bin"
-    sample.write_bytes(b"test malicious bytes for quarantine inspection")
-    q_rec = q_mgr.quarantine(sample, "KnownThreat", "Verified SHA-256")
-    assert q_rec is not None
-    insp = q_mgr.get_record_inspection(q_rec.id)
-    assert insp["restore_eligible"] is True
-    assert len(str(insp["sha256"])) == 64
-    assert "Verified" in str(insp["integrity_status"])
+        # QuarantinePage inspection + enriched 7-column layout
+        sample = tmp_path / "malware_sample.bin"
+        sample.write_bytes(b"test malicious bytes for quarantine inspection")
+        q_rec = q_mgr.quarantine(sample, "KnownThreat", "Verified SHA-256")
+        assert q_rec is not None
+        insp = q_mgr.get_record_inspection(q_rec.id)
+        assert insp["restore_eligible"] is True
+        assert len(str(insp["sha256"])) == 64
+        assert "Verified" in str(insp["integrity_status"])
 
-    q_page = QuarantinePage(fake_mw)
-    assert q_page.table.columnCount() == 7
-    assert q_page.table.rowCount() == 1
-    assert "Eligible" in q_page.table.item(0, 4).text()
+        q_page = QuarantinePage(fake_mw)
+        assert q_page.table.columnCount() == 7
+        assert q_page.table.rowCount() == 1
+        assert "Eligible" in q_page.table.item(0, 4).text()
+    finally:
+        if page is not None:
+            page.close()
+            page.deleteLater()
+        if q_page is not None:
+            q_page.close()
+            q_page.deleteLater()
+        qapp.processEvents()
+        db._conn.close()
 
 
 def test_root_license_and_security_policy_files_exist() -> None:

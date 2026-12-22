@@ -142,6 +142,8 @@ def main_window(qapp):
         window._shutdown_background_workers()
     window.tray_icon.hide()
     window.close()
+    window.deleteLater()
+    qapp.processEvents()
 
 
 @pytest.fixture

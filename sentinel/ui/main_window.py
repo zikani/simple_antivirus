@@ -528,7 +528,7 @@ class MainWindow(QMainWindow):
 
     def _build_tray_menu(self):
         """Build system tray context menu."""
-        menu = QMenu()
+        menu = QMenu(self)
 
         self.show_action = QAction("Hide Sentinel", self)
         self.show_action.triggered.connect(self._toggle_window_visibility)
@@ -689,7 +689,9 @@ class MainWindow(QMainWindow):
                 scans_page._refresh_schedules()
 
     def _shutdown_background_workers(self):
-        """Stop timers and wait briefly for background page workers before teardown."""
+        """Stop timers, animations, callbacks, and background page workers before teardown."""
+        from sentinel.ui.widgets.toggle_switch import ToggleSwitch
+
         if self._tray_retry_timer is not None:
             try:
                 if self._tray_retry_timer.isActive():
@@ -697,31 +699,46 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 pass
 
+        for toggle in self.findChildren(ToggleSwitch):
+            try:
+                toggle.stop_animation()
+            except RuntimeError:
+                pass
+
         status_page = self.pages.get("status")
-        if status_page is not None and hasattr(status_page, "ring"):
-            status_page.ring.stop_animations()
+        if status_page is not None:
+            if hasattr(status_page, "_on_log_added") and hasattr(self, "logger"):
+                self.logger.remove_callback(status_page._on_log_added)
+            if hasattr(status_page, "ring"):
+                status_page.ring.stop_animations()
 
         perf_page = self.pages.get("performance")
         if perf_page is not None:
-            if hasattr(perf_page, "refresh_timer") and perf_page.refresh_timer.isActive():
-                perf_page.refresh_timer.stop()
-            junk_worker = getattr(perf_page, "_junk_worker", None)
-            if junk_worker is not None:
-                try:
-                    if junk_worker.isRunning():
-                        junk_worker.wait(2000)
-                except RuntimeError:
-                    pass
+            if hasattr(perf_page, "shutdown_workers"):
+                perf_page.shutdown_workers(timeout_ms=2000)
+            else:
+                if hasattr(perf_page, "refresh_timer") and perf_page.refresh_timer.isActive():
+                    perf_page.refresh_timer.stop()
+                junk_worker = getattr(perf_page, "_junk_worker", None)
+                if junk_worker is not None:
+                    try:
+                        if junk_worker.isRunning():
+                            junk_worker.wait(2000)
+                    except RuntimeError:
+                        pass
 
         privacy_page = self.pages.get("privacy")
         if privacy_page is not None:
-            trace_worker = getattr(privacy_page, "_trace_worker", None)
-            if trace_worker is not None:
-                try:
-                    if trace_worker.isRunning():
-                        trace_worker.wait(2000)
-                except RuntimeError:
-                    pass
+            if hasattr(privacy_page, "shutdown_workers"):
+                privacy_page.shutdown_workers(timeout_ms=2000)
+            else:
+                trace_worker = getattr(privacy_page, "_trace_worker", None)
+                if trace_worker is not None:
+                    try:
+                        if trace_worker.isRunning():
+                            trace_worker.wait(2000)
+                    except RuntimeError:
+                        pass
 
         for page_name in ("status", "scans"):
             page = self.pages.get(page_name)
@@ -739,10 +756,16 @@ class MainWindow(QMainWindow):
             def_worker = getattr(settings_page, "_def_worker", None)
             if def_worker is not None:
                 try:
+                    def_worker.finished_update.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+                try:
                     if def_worker.isRunning():
                         def_worker.wait(2000)
+                    def_worker.deleteLater()
                 except RuntimeError:
                     pass
+                settings_page._def_worker = None
 
     def _quit_application(self):
         """Quit the application completely."""

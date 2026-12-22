@@ -116,73 +116,75 @@ class ScanEngine(QThread):
         self.logger = ActivityLogger(db)
         self.quarantine = QuarantineManager(db)
         core_engine = SentinelEngine.default()
+        try:
+            roots = self._get_scan_roots()
+            if self.settings.local_diagnostics and self.logger:
+                self.logger.log("INFO", f"Scan roots: {[str(r) for r in roots]}")
 
-        roots = self._get_scan_roots()
-        if self.settings.local_diagnostics and self.logger:
-            self.logger.log("INFO", f"Scan roots: {[str(r) for r in roots]}")
+            profile = {
+                ScanType.QUICK: ScanProfile.QUICK,
+                ScanType.FULL: ScanProfile.DEEP,
+                ScanType.CUSTOM: ScanProfile.CUSTOM,
+            }.get(self.scan_type, ScanProfile.STANDARD)
 
-        profile = {
-            ScanType.QUICK: ScanProfile.QUICK,
-            ScanType.FULL: ScanProfile.DEEP,
-            ScanType.CUSTOM: ScanProfile.CUSTOM,
-        }.get(self.scan_type, ScanProfile.STANDARD)
-
-        request = ScanRequest(
-            target=roots,
-            profile=profile,
-            max_file_size_mb=self.settings.max_file_size_mb,
-            scan_large_files=self.settings.scan_large_files,
-            exclusions=self.settings.excluded_folders,
-            excluded_extensions=self.settings.excluded_extensions,
-            yara_enabled=self.settings.yara_enabled,
-            behavioral_enabled=self.settings.behavioral_enabled,
-            heuristic_sensitivity=self.settings.heuristic_sensitivity,
-            max_workers=self.max_workers,
-            low_priority=self.low_priority,
-            use_cache=self.settings.scan_cache_enabled,
-            cancellation_token=self._cancel_token,
-        )
-
-        def on_progress(p: ScanProgress) -> None:
-            self.progress.emit(p.percent, p.current_file)
-
-        result = core_engine.scan(request, progress_callback=on_progress)
-        self.last_summary = result.summary
-        self._files_checked = result.summary.scanned
-
-        for item in result.files:
-            if self._stopped:
-                break
-            threat = _map_result_to_threat_item(item)
-            if threat is not None:
-                if (
-                    self.quarantine
-                    and self.settings.auto_quarantine
-                    and VerdictPolicy.is_action_allowed(item, "auto_quarantine")[0]
-                ):
-                    record = self.quarantine.quarantine(
-                        item.path, threat.threat_type.value, threat.reason
-                    )
-                    if record:
-                        threat.action = "quarantined"
-                if self.quarantine and self.quarantine.db and (
-                    threat.action == "quarantined" or item.verdict == Verdict.MALICIOUS
-                ):
-                    self.quarantine.db.increment_stat("threats_blocked", 1)
-                self._threats_found.append(threat)
-                self.threat_found.emit(threat)
-
-        status_msg = (
-            "Scan cancelled"
-            if self._stopped or result.cancelled
-            else (
-                "Scan complete"
-                if result.summary.inspection_complete
-                else f"Scan incomplete ({result.summary.completeness.value})"
+            request = ScanRequest(
+                target=roots,
+                profile=profile,
+                max_file_size_mb=self.settings.max_file_size_mb,
+                scan_large_files=self.settings.scan_large_files,
+                exclusions=self.settings.excluded_folders,
+                excluded_extensions=self.settings.excluded_extensions,
+                yara_enabled=self.settings.yara_enabled,
+                behavioral_enabled=self.settings.behavioral_enabled,
+                heuristic_sensitivity=self.settings.heuristic_sensitivity,
+                max_workers=self.max_workers,
+                low_priority=self.low_priority,
+                use_cache=self.settings.scan_cache_enabled,
+                cancellation_token=self._cancel_token,
             )
-        )
-        self.progress.emit(100, status_msg)
-        self._finish_scan()
+
+            def on_progress(p: ScanProgress) -> None:
+                self.progress.emit(p.percent, p.current_file)
+
+            result = core_engine.scan(request, progress_callback=on_progress)
+            self.last_summary = result.summary
+            self._files_checked = result.summary.scanned
+
+            for item in result.files:
+                if self._stopped:
+                    break
+                threat = _map_result_to_threat_item(item)
+                if threat is not None:
+                    if (
+                        self.quarantine
+                        and self.settings.auto_quarantine
+                        and VerdictPolicy.is_action_allowed(item, "auto_quarantine")[0]
+                    ):
+                        record = self.quarantine.quarantine(
+                            item.path, threat.threat_type.value, threat.reason
+                        )
+                        if record:
+                            threat.action = "quarantined"
+                    if self.quarantine and self.quarantine.db and (
+                        threat.action == "quarantined" or item.verdict == Verdict.MALICIOUS
+                    ):
+                        self.quarantine.db.increment_stat("threats_blocked", 1)
+                    self._threats_found.append(threat)
+                    self.threat_found.emit(threat)
+
+            status_msg = (
+                "Scan cancelled"
+                if self._stopped or result.cancelled
+                else (
+                    "Scan complete"
+                    if result.summary.inspection_complete
+                    else f"Scan incomplete ({result.summary.completeness.value})"
+                )
+            )
+            self.progress.emit(100, status_msg)
+            self._finish_scan()
+        finally:
+            core_engine.shutdown()
 
     def _finish_scan(self) -> None:
         finished_at = datetime.now()

@@ -225,7 +225,10 @@ def test_toggle_switch_click_and_animation(qapp):
     toggle.blockSignals(False)
     QTest.qWait(220)
     assert abs(toggle._knob_x - 3.0) < 0.2
+    toggle.stop_animation()
     toggle.close()
+    toggle.deleteLater()
+    qapp.processEvents()
 
 
 def test_status_ring_animations(qapp):
@@ -250,6 +253,8 @@ def test_status_ring_animations(qapp):
     assert not ring.sweep_timer.isActive()
     assert not ring._idle_timer.isActive()
     ring.close()
+    ring.deleteLater()
+    qapp.processEvents()
 
 
 def test_settings_page_definition_update_and_lkg_restore(settings_page, tmp_path):
