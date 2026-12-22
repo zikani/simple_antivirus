@@ -854,6 +854,8 @@ class DefinitionStore:
                 (kid, reason, now),
             )
             conn.commit()
+        with self._lock:
+            self._content_digest_cache = None
         self.record_update_event(
             self.version,
             self.version,
