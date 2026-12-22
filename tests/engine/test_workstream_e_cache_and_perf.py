@@ -6,6 +6,7 @@ from pathlib import Path
 
 from scripts.benchmark_engine import run_benchmark
 from sentinel.engine.api import SentinelEngine
+from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.models import FileOutcome, ScanProfile
 from sentinel.engine.scanning.cache import ScanCache
 
@@ -73,3 +74,64 @@ def test_benchmark_runner_produces_bounded_reproducible_metrics():
     assert report["cold_seconds"] > 0
     assert report["warm_seconds"] > 0
     assert report["cache_stats"]["hits"] >= report["files_scanned"]
+
+
+
+def test_same_version_definition_replacement_invalidates_cache_across_restart(tmp_path: Path):
+    import hashlib
+
+    target = tmp_path / "cache-definition-sample.bin"
+    payload = b"sentinel-phase1-cache-definition-replacement-unique"
+    target.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    definitions_path = tmp_path / "defs.db"
+    cache = ScanCache(tmp_path / "cache.db")
+    engine = SentinelEngine(definition_store=DefinitionStore(definitions_path), cache=cache)
+    try:
+        before = engine.scan_file(target, profile=ScanProfile.STANDARD, use_cache=True)
+        assert before.cached is False
+        assert before.status == FileOutcome.CLEAN
+
+        version = engine.definition_store.version
+        definition = {
+            "sha256": digest,
+            "category": "malware",
+            "family": "Phase1.FamilyA",
+            "source": "Phase1 regression fixture",
+            "identifier": "PHASE1-CACHE-001",
+            "version": version,
+            "review_status": "verified",
+            "confidence": "high",
+            "validation_tier": "independently_validated",
+        }
+        engine.definition_store.add_sha256_definition(definition)
+        after_add = engine.scan_file(target, profile=ScanProfile.STANDARD, use_cache=True)
+        assert after_add.cached is False
+        assert after_add.status == FileOutcome.MALICIOUS
+        assert "Phase1.FamilyA" in after_add.reason
+
+        # Replace the existing row without changing definition version or active row count.
+        definition["family"] = "Phase1.FamilyB"
+        engine.definition_store.add_sha256_definition(definition)
+        after_replace = engine.scan_file(target, profile=ScanProfile.STANDARD, use_cache=True)
+        assert after_replace.cached is False
+        assert after_replace.status == FileOutcome.MALICIOUS
+        assert "Phase1.FamilyB" in after_replace.reason
+    finally:
+        engine.shutdown()
+
+    # A new process/store instance sees the same definition digest and may safely reuse
+    # the cache row produced by the final, authoritative definition set.
+    restarted = SentinelEngine(
+        definition_store=DefinitionStore(definitions_path),
+        cache=ScanCache(tmp_path / "cache.db"),
+    )
+    try:
+        after_restart = restarted.scan_file(
+            target, profile=ScanProfile.STANDARD, use_cache=True
+        )
+        assert after_restart.cached is True
+        assert after_restart.status == FileOutcome.MALICIOUS
+        assert "Phase1.FamilyB" in after_restart.reason
+    finally:
+        restarted.shutdown()

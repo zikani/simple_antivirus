@@ -233,6 +233,24 @@ class DetectionEvidence:
     source: Optional[str] = None
     definition_version: Optional[str] = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    detector_id: Optional[str] = None
+    detector_version: Optional[str] = None
+    detector_trust: str = "unknown"
+    confidence: str = "unknown"
+    validation_tier: Optional[str] = None
+    definition_id: Optional[str] = None
+    reference: Optional[str] = None
+
+    @property
+    def provenance_complete(self) -> bool:
+        """Whether this evidence identifies its detector and definition origin."""
+        return bool(
+            (self.detector_id or self.engine)
+            and (self.detector_version or self.engine_version)
+            and self.detector_trust in {"builtin", "trusted", "verified"}
+            and self.source
+            and (self.definition_id or self.identifier)
+        )
 
 
 @dataclass
@@ -389,6 +407,13 @@ class FileScanResult:
                     "source": ev.source,
                     "definition_version": ev.definition_version,
                     "metadata": ev.metadata,
+                    "detector_id": ev.detector_id,
+                    "detector_version": ev.detector_version,
+                    "detector_trust": ev.detector_trust,
+                    "confidence": ev.confidence,
+                    "validation_tier": ev.validation_tier,
+                    "definition_id": ev.definition_id,
+                    "reference": ev.reference,
                 }
                 for ev in self.evidence
             ],

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -318,6 +319,7 @@ class DefinitionStore:
         self._sha_prefix_set: Optional[frozenset[int]] = None
         self._baseline_prefix_set: Optional[frozenset[int]] = None
         self._version_cache: Optional[str] = None
+        self._content_digest_cache: Optional[str] = None
         self._init_schema()
         if json_seed_path is not None and json_seed_path.exists():
             if self.is_empty():
@@ -445,6 +447,7 @@ class DefinitionStore:
             self._sha_prefix_set = None
             self._baseline_prefix_set = None
             self._version_cache = None
+            self._content_digest_cache = None
 
     def is_empty(self) -> bool:
         with self._lock, closing(self._connect()) as conn:
@@ -482,6 +485,7 @@ class DefinitionStore:
             conn.commit()
         with self._lock:
             self._version_cache = version
+            self._content_digest_cache = None
 
     def add_sha256_definition(self, entry: dict[str, Any]) -> HashDefinition:
         validated = validate_definition_entry(entry)
@@ -554,6 +558,7 @@ class DefinitionStore:
             conn.commit()
             if self._sha_prefix_set is not None:
                 self._sha_prefix_set = None
+            self._content_digest_cache = None
             inactive = enabled == 0 or _is_expired_iso(record.expires_at)
             self._sha_cache[record.sha256] = None if inactive else record
             self._sha_cache.move_to_end(record.sha256)
@@ -758,6 +763,8 @@ class DefinitionStore:
                 ),
             )
             conn.commit()
+        with self._lock:
+            self._content_digest_cache = None
         return YaraRuleDefinition(
             rule_name=rule_name,
             rule_content=rule_content,
@@ -850,6 +857,8 @@ class DefinitionStore:
                 (kid, reason, now),
             )
             conn.commit()
+        with self._lock:
+            self._content_digest_cache = None
         self.record_update_event(
             self.version,
             self.version,
@@ -902,6 +911,7 @@ class DefinitionStore:
             )
             conn.commit()
             self._indicator_cache.pop(kind, None)
+            self._content_digest_cache = None
 
     def remove_indicator(self, kind: str, value: str) -> bool:
         """Remove one contextual indicator and invalidate its read-through cache."""
@@ -912,6 +922,7 @@ class DefinitionStore:
             )
             conn.commit()
             self._indicator_cache.pop(kind, None)
+            self._content_digest_cache = None
         return cur.rowcount > 0
 
     def import_json_baseline(self, json_path: Path) -> None:
@@ -1167,6 +1178,38 @@ class DefinitionStore:
             "yara_count": int(yara_count),
             "contextual_count": int(ind_count),
         }
+
+    def content_digest(self) -> str:
+        """Return a stable digest of active and inactive detection definitions.
+
+        The digest changes for in-place content/provenance/lifecycle edits even when
+        version and row counts stay constant. It is cached and invalidated by store
+        mutation APIs so per-file scan cache checks remain inexpensive.
+        """
+        with self._lock:
+            if self._content_digest_cache is not None:
+                return self._content_digest_cache
+            queries = (
+                ("engine_metadata", "SELECT * FROM engine_metadata"),
+                ("sha256_definitions", "SELECT * FROM sha256_definitions"),
+                ("yara_definitions", "SELECT * FROM yara_definitions"),
+                ("contextual_indicators", "SELECT * FROM contextual_indicators"),
+                ("revoked_keys", "SELECT * FROM revoked_keys"),
+            )
+            payload: dict[str, Any] = {}
+            with closing(self._connect()) as conn:
+                for table, query in queries:
+                    rows = conn.execute(query).fetchall()
+                    normalized = [dict(row) for row in rows]
+                    normalized.sort(
+                        key=lambda row: json.dumps(
+                            row, sort_keys=True, separators=(",", ":"), default=str
+                        )
+                    )
+                    payload[table] = normalized
+            raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+            self._content_digest_cache = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+            return self._content_digest_cache
 
     def health_report(
         self, *, max_age_days: int = 30, now: Optional[datetime] = None

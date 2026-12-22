@@ -37,6 +37,9 @@ class SignatureIndicatorDetector(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="extension_content_mismatch",
                     category="masquerading",
                     strength=EvidenceStrength.MODERATE,
@@ -61,6 +64,9 @@ class SignatureIndicatorDetector(BaseDetector):
                     DetectionEvidence(
                         engine=self.name,
                         engine_version=self.version,
+                        detector_id=self.detector_id,
+                        detector_version=self.version,
+                        detector_trust="builtin",
                         identifier=f"double_extension:{pat}",
                         category="double_extension",
                         strength=strength,
@@ -79,6 +85,9 @@ class SignatureIndicatorDetector(BaseDetector):
                     DetectionEvidence(
                         engine=self.name,
                         engine_version=self.version,
+                        detector_id=self.detector_id,
+                        detector_version=self.version,
+                        detector_trust="builtin",
                         identifier=f"extension:{ext_l}",
                         category="contextual_extension",
                         strength=EvidenceStrength.WEAK_CONTEXT,

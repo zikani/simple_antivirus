@@ -722,3 +722,37 @@ The additions in Sections 12–15 are one coordinated audit programme. Resolve s
 - [ ] Capture the SENTINEL_PIPELINE_PERF metric from CI; do not claim a performance improvement without a comparable pre-extraction baseline.
 
 **Safety note:** DefinitionStore remains authoritative only when explicitly attached. Legacy SQLite behavior is preserved for installations that have not migrated. Do not write to the compatibility database and then expect those writes to affect scans when DefinitionStore is active.
+
+
+## 18. Phase 1 Implementation — Detection Evidence and Definition Quality
+
+**Working branch:** `phase1-detection-evidence`
+
+### 18.1 Implemented in this phase slice
+
+- [x] Extend `DetectionEvidence` with detector ID/version/trust, confidence, validation tier, definition ID, and reference fields while keeping defaults backward-compatible.
+- [x] Add a provenance-completeness property that refuses to call evidence complete when detector trust is unknown.
+- [x] Preserve provenance in verdict summaries, scan-result serialization, persistent cache serialization, and extracted archive-member evidence.
+- [x] Populate detector identity and explicit built-in trust across PE, ELF, document, script, signature, ClamAV, heuristic, similarity, and ML evidence producers.
+- [x] Populate definition provenance and lifecycle metadata from exact SHA-256 matches and YARA rule definitions.
+- [x] Enforce detector trust, review status, revocation, expiry, confidence, and validation-tier gates before definition-backed strong/definitive evidence can produce a MALICIOUS verdict or authorize automatic quarantine/deletion. Untrusted claims remain visible as review-only suspicious evidence.
+- [x] Refine evidence de-duplication so repeated reports for the same detector/definition/provenance collapse, while distinct definition IDs or sources remain independently visible.
+- [x] Keep structural YARA lint findings in the inventory report's warning channel; `--strict-lint` fails on those findings. Syntax and required provenance validation remain hard errors.
+- [x] Add a stable content digest over definition content and lifecycle metadata, invalidated by hash, YARA, contextual-indicator, version, and key-revocation mutations; use it in the orchestrator's scan-cache key.
+- [x] Preserve all new evidence fields through cache round trips and invalidate cached verdicts on the bumped verdict-policy version.
+- [x] Add regression coverage for trusted/untrusted/expired/low-confidence definitions, detector trust, response-action refusal, conflicting and weak signals, cache provenance, archive provenance, recursive archive budgets, and definition-content fingerprint changes.
+- [x] Add an end-to-end scan/cache/restart test proving same-version, same-count definition replacement invalidates old results and the final cache entry remains reusable after restart.
+- [x] Reuse the benign artifact corpus regression suite for executables, scripts, documents, and nested archives; weak/contextual-only evidence remains non-destructive.
+- [x] Verify the YARA detector reports a disabled state when yara-python is unavailable; existing detector tests cover invalid-rule isolation and valid compilation when available.
+- [x] Make YARA reloads content-digest aware rather than version-only; verify the DefinitionStore digest before and after compiling and retain the previous compiled ruleset if definitions change repeatedly during reload.
+- [x] Refresh YARA rules for file and buffer scans after same-version, same-count rule replacement; add a regression test proving the replacement rule is immediately active.
+- [x] Preserve high-confidence classification for verified high-severity YARA definitions that predate explicit confidence metadata; leave unreviewed/experimental rules at unknown confidence so they remain review-only.
+
+### 18.2 Remaining Phase 1 release gates
+
+- [ ] Run the focused engine/intelligence/archive tests, Ruff, security checks, and full Linux/Windows CI on the final PR head; resolve every failure.
+- [ ] Perform a concurrency/soak test around live definition updates to verify detector reload and cache invalidation are atomic from the scanner's perspective. Until that gate passes, do not claim live-update atomicity.
+- [ ] Review final CI artifacts and confirm the same-version definition replacement/restart test passes on both Windows and Linux.
+
+
+**Safety gate:** This implementation adds provenance and stronger YARA quality checks but does not change the automatic-quarantine threshold or enable kernel enforcement. Do not mark Phase 1 complete until the remaining trust-policy, detector-coverage, cache-invalidation, false-positive, and cross-platform test gates pass.

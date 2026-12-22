@@ -180,6 +180,9 @@ class ScriptStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="+".join(indicators[:4]),
                     category="script_obfuscation_cradle",
                     strength=EvidenceStrength.STRONG,
@@ -200,6 +203,9 @@ class ScriptStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="+".join(indicators[:4]),
                     category="script_obfuscation_cradle",
                     strength=EvidenceStrength.MODERATE,
@@ -216,6 +222,9 @@ class ScriptStaticAnalyzer(BaseDetector):
             DetectionEvidence(
                 engine=self.name,
                 engine_version=self.version,
+                detector_id=self.detector_id,
+                detector_version=self.version,
+                detector_trust="builtin",
                 identifier=indicators[0],
                 category="script_context",
                 strength=EvidenceStrength.WEAK_CONTEXT,

@@ -230,6 +230,9 @@ class ONNXPEClassifierDetector(BaseDetector):
             DetectionEvidence(
                 engine=self.name,
                 engine_version=self.version,
+                detector_id=self.detector_id,
+                detector_version=self.version,
+                detector_trust="builtin",
                 identifier=f"ml_pe_anomalous_{backend}",
                 category="ml_classification",
                 strength=EvidenceStrength.WEAK_CONTEXT,

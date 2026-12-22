@@ -63,6 +63,8 @@ def test_yara_scope_filtering_for_memory_vs_file(tmp_path: Path) -> None:
     assert [e.identifier for e in mem_ev] == ["mem_only_shellcode_probe"]
     assert mem_ev[0].category == "memory_yara_malware"
     assert mem_ev[0].metadata["scan_scope"] == "memory"
+    assert mem_ev[0].confidence == "high"
+    assert mem_ev[0].metadata["confidence"] == "high"
 
     file_path = tmp_path / "sample.bin"
     file_path.write_bytes(payload)

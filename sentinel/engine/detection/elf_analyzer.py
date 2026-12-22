@@ -238,6 +238,9 @@ class ELFStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="malformed_elf_headers",
                     category="elf_structure",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -252,6 +255,9 @@ class ELFStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="elf_rwx_segment",
                     category="elf_structure",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -265,6 +271,9 @@ class ELFStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="elf_executable_stack",
                     category="elf_structure",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -278,6 +287,9 @@ class ELFStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="elf_high_entropy",
                     category="elf_entropy",
                     strength=EvidenceStrength.WEAK_CONTEXT,
@@ -302,6 +314,9 @@ class ELFStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="elf_evasive_loader_cluster",
                     category="elf_behavior",
                     strength=EvidenceStrength.MODERATE,
@@ -318,6 +333,9 @@ class ELFStaticAnalyzer(BaseDetector):
                 DetectionEvidence(
                     engine=self.name,
                     engine_version=self.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
                     identifier="elf_packed_rwx_cluster",
                     category="elf_structure",
                     strength=EvidenceStrength.MODERATE,

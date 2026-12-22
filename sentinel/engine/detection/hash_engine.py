@@ -35,6 +35,12 @@ class HashDetector(BaseDetector):
                     file_hash=context.sha256,
                     source="EICAR Standard Anti-Virus Test File Specification",
                     definition_version=self.definition_store.version,
+                    detector_id=self.detector_id,
+                    detector_version=self.version,
+                    detector_trust="builtin",
+                    confidence="definitive",
+                    validation_tier="test_only",
+                    definition_id="test:eicar-standard",
                 )
             )
             return evidence
@@ -59,7 +65,20 @@ class HashDetector(BaseDetector):
                         file_hash=context.sha256,
                         source=match.source,
                         definition_version=match.version,
-                        metadata={"family": match.family, "review_status": match.review_status},
+                        metadata={
+                            "family": match.family,
+                            "review_status": match.review_status,
+                            "expires_at": match.expires_at,
+                            "revoked": match.revoked,
+                            "validation_tier": match.validation_tier,
+                        },
+                        detector_id=self.detector_id,
+                        detector_version=self.version,
+                        detector_trust="builtin",
+                        confidence=match.confidence,
+                        validation_tier=match.validation_tier,
+                        definition_id=match.definition_id,
+                        reference=match.reference or None,
                     )
                 )
 

@@ -510,6 +510,13 @@ class ScanCache:
                     source=item.get("source"),
                     definition_version=item.get("definition_version"),
                     metadata=item.get("metadata", {}),
+                    detector_id=item.get("detector_id"),
+                    detector_version=item.get("detector_version"),
+                    detector_trust=item.get("detector_trust", "unknown"),
+                    confidence=item.get("confidence", "unknown"),
+                    validation_tier=item.get("validation_tier"),
+                    definition_id=item.get("definition_id"),
+                    reference=item.get("reference"),
                 )
                 for item in json.loads(row["evidence_json"])
             ]
@@ -581,6 +588,13 @@ class ScanCache:
                     "source": ev.source,
                     "definition_version": ev.definition_version,
                     "metadata": ev.metadata,
+                    "detector_id": ev.detector_id,
+                    "detector_version": ev.detector_version,
+                    "detector_trust": ev.detector_trust,
+                    "confidence": ev.confidence,
+                    "validation_tier": ev.validation_tier,
+                    "definition_id": ev.definition_id,
+                    "reference": ev.reference,
                 }
                 for ev in result.evidence
             ]
