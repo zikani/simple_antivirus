@@ -95,6 +95,12 @@ def validate_yara_rule(
                 raise ValidationError(
                     f"YARA rule {rule_name!r} uses an overly short (<4 byte) string literal."
                 )
+        structural_findings = lint_yara_rule_structure(rule_name, rule_content)
+        if structural_findings:
+            raise ValidationError(
+                f"YARA rule {rule_name!r} failed structural safety checks: "
+                + "; ".join(structural_findings)
+            )
 
     if YARA_AVAILABLE and yara is not None:
         try:
