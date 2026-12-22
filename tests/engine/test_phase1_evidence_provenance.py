@@ -341,3 +341,61 @@ def test_nested_archive_budget_is_shared_across_parent_and_child() -> None:
     assert child.reserve_entry(128) is None
     assert "entry count exceeded" in str(budget.reserve_entry(128))
     assert budget.state["entries"] == 2
+
+
+
+def test_context_only_and_single_source_signals_never_become_malicious() -> None:
+    weak_a = DetectionEvidence(
+        engine="heuristic_engine",
+        engine_version="1.0.0",
+        identifier="suspicious_extension",
+        category="suspicious_extension",
+        strength=EvidenceStrength.WEAK_CONTEXT,
+        description="Unusual extension",
+    )
+    weak_b = DetectionEvidence(
+        engine="heuristic_engine",
+        engine_version="1.0.0",
+        identifier="risky_folder",
+        category="risky_folder",
+        strength=EvidenceStrength.WEAK_CONTEXT,
+        description="Risky folder",
+    )
+    moderate = DetectionEvidence(
+        engine="static_pe",
+        engine_version="1.0.0",
+        identifier="section_anomaly",
+        category="pe_anomaly",
+        strength=EvidenceStrength.MODERATE,
+        description="Unusual PE section",
+    )
+
+    assert VerdictPolicy.evaluate([weak_a, weak_b]).verdict == Verdict.CLEAN
+    one_signal = VerdictPolicy.evaluate([moderate, weak_a])
+    assert one_signal.verdict == Verdict.SUSPICIOUS
+    assert one_signal.auto_quarantine_eligible is False
+
+
+def test_conflicting_independent_moderate_signals_are_review_only() -> None:
+    pe_signal = DetectionEvidence(
+        engine="static_pe",
+        engine_version="1.0.0",
+        identifier="section_anomaly",
+        category="pe_anomaly",
+        strength=EvidenceStrength.MODERATE,
+        description="Unusual PE section",
+    )
+    script_signal = DetectionEvidence(
+        engine="script_analyzer",
+        engine_version="1.0.0",
+        identifier="obfuscated_script",
+        category="script_obfuscation",
+        strength=EvidenceStrength.MODERATE,
+        description="Obfuscated script structure",
+    )
+
+    decision = VerdictPolicy.evaluate([pe_signal, script_signal])
+
+    assert decision.verdict == Verdict.SUSPICIOUS
+    assert decision.reason_code == "multiple_moderate_indicators"
+    assert decision.auto_quarantine_eligible is False
