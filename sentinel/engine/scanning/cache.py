@@ -61,6 +61,7 @@ class ScanCache:
         self.ttl_seconds = max(1, int(ttl_seconds))
         self._lock = threading.RLock()
         self._thread_local = threading.local()
+        self._connection_generation = 0
         self._open_connections: set[sqlite3.Connection] = set()
         self._pending_writes: list[tuple] = []
         self._batch_depth = 0
@@ -181,6 +182,9 @@ class ScanCache:
 
     def _close_all_thread_connections(self) -> None:
         with self._lock:
+            # Other threads retain their own threading.local values. Advance the
+            # generation so they discard those stale handles on their next use.
+            self._connection_generation += 1
             conns = list(self._open_connections)
             self._open_connections.clear()
             self._thread_local = threading.local()
@@ -188,6 +192,9 @@ class ScanCache:
             try:
                 conn.close()
             except Exception:
+                # sqlite3 connections created with check_same_thread=True must be
+                # closed by their owning thread. The generation check below makes
+                # that thread close its stale handle before opening a replacement.
                 pass
 
     def close(self) -> None:
@@ -204,8 +211,17 @@ class ScanCache:
 
     def _get_connection(self) -> sqlite3.Connection:
         conn: Optional[sqlite3.Connection] = getattr(self._thread_local, "conn", None)
-        if conn is not None:
+        with self._lock:
+            generation = self._connection_generation
+            local_generation = getattr(self._thread_local, "generation", -1)
+        if conn is not None and local_generation == generation:
             return conn
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         try:
             self._configure_connection(conn)
@@ -215,8 +231,14 @@ class ScanCache:
             conn.close()
             raise
         with self._lock:
+            if generation != self._connection_generation:
+                # A concurrent close/recovery raced connection creation. Do not
+                # publish a handle from the previous generation.
+                conn.close()
+                return self._get_connection()
             self._open_connections.add(conn)
-        self._thread_local.conn = conn
+            self._thread_local.conn = conn
+            self._thread_local.generation = generation
         return conn
 
     def _connect(self) -> sqlite3.Connection:
