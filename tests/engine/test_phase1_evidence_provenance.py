@@ -236,3 +236,56 @@ def test_scan_cache_round_trip_preserves_evidence_provenance(tmp_path: Path) -> 
     assert cached.evidence[0].definition_id == "sha256:sample"
     assert cached.evidence[0].validation_tier == "independently_validated"
     assert cached.evidence[0].reference == "https://example.invalid/sample"
+
+
+
+def test_verified_high_confidence_definition_can_produce_malicious_verdict() -> None:
+    evidence = DetectionEvidence(
+        engine="hash_engine",
+        engine_version="1.1.0",
+        detector_id="sentinel.detector.hash",
+        detector_version="1.1.0",
+        identifier="verified-hash",
+        definition_id="sha256:verified",
+        category="verified_hash",
+        strength=EvidenceStrength.DEFINITIVE,
+        description="Verified malware hash",
+        source="trusted-feed",
+        confidence="high",
+        validation_tier="upstream_feed",
+        metadata={"review_status": "verified", "revoked": False},
+    )
+
+    decision = VerdictPolicy.evaluate([evidence])
+
+    assert decision.verdict == Verdict.MALICIOUS
+    assert decision.auto_quarantine_eligible is True
+
+
+def test_response_policy_rejects_unverified_strong_definition_evidence(tmp_path: Path) -> None:
+    evidence = DetectionEvidence(
+        engine="hash_engine",
+        engine_version="1.1.0",
+        identifier="experimental-hash",
+        definition_id="sha256:experimental",
+        category="verified_hash",
+        strength=EvidenceStrength.DEFINITIVE,
+        description="Experimental definition match",
+        source="unreviewed-feed",
+        confidence="high",
+        validation_tier="upstream_feed",
+        metadata={"review_status": "experimental"},
+    )
+    result = FileScanResult(
+        path=tmp_path / "sample.bin",
+        status=FileOutcome.MALICIOUS,
+        verdict=Verdict.MALICIOUS,
+        evidence=[evidence],
+        file_identity_verified=True,
+        snapshot_consistent=True,
+    )
+
+    allowed, reason = VerdictPolicy.is_action_allowed(result, "auto_quarantine")
+
+    assert allowed is False
+    assert "lacks definitive or strong" in reason
