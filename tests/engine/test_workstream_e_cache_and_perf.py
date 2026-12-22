@@ -135,3 +135,41 @@ def test_same_version_definition_replacement_invalidates_cache_across_restart(tm
         assert "Phase1.FamilyB" in after_restart.reason
     finally:
         restarted.shutdown()
+
+
+def test_cache_close_invalidates_connections_owned_by_other_threads(tmp_path: Path):
+    """A worker must replace its thread-local SQLite handle after cache close."""
+    import threading
+
+    cache = ScanCache(tmp_path / "thread-cache.db")
+    connection_ready = threading.Event()
+    continue_worker = threading.Event()
+    worker_errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            first = cache._get_connection()
+            assert first.execute("SELECT 1").fetchone()[0] == 1
+            connection_ready.set()
+            assert continue_worker.wait(timeout=5)
+            replacement = cache._get_connection()
+            assert replacement is not first
+            assert replacement.execute("SELECT 1").fetchone()[0] == 1
+        except BaseException as exc:
+            worker_errors.append(exc)
+            connection_ready.set()
+
+    thread = threading.Thread(target=worker, name="scan-cache-connection-owner")
+    thread.start()
+    try:
+        assert connection_ready.wait(timeout=5)
+        assert not worker_errors
+        cache.close()
+        continue_worker.set()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert not worker_errors
+    finally:
+        continue_worker.set()
+        thread.join(timeout=5)
+        cache.close()
