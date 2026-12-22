@@ -108,6 +108,15 @@ def test_wdi008_degrades_on_stale_defs_update_failure_remediation_and_queue_satu
 
         # 5) Queue saturation -> DEGRADED
         rt._stop_worker()
+        # Stop the worker, then drain any events queued by the filesystem
+        # observer before constructing the deterministic saturated-queue case.
+        while True:
+            try:
+                rt._event_queue.get_nowait()
+            except Exception:
+                break
+            else:
+                rt._event_queue.task_done()
         for i in range(rt._queue_maxsize):
             rt._event_queue.put_nowait(tmp_path / f"q_{i}.txt")
         h_sat = rt.get_health()
