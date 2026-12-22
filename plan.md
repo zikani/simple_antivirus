@@ -722,3 +722,30 @@ The additions in Sections 12–15 are one coordinated audit programme. Resolve s
 - [ ] Capture the SENTINEL_PIPELINE_PERF metric from CI; do not claim a performance improvement without a comparable pre-extraction baseline.
 
 **Safety note:** DefinitionStore remains authoritative only when explicitly attached. Legacy SQLite behavior is preserved for installations that have not migrated. Do not write to the compatibility database and then expect those writes to affect scans when DefinitionStore is active.
+
+
+## 18. Phase 1 Implementation — Detection Evidence and Definition Quality
+
+**Working branch:** `phase1-detection-evidence`
+
+### 18.1 Implemented in this phase slice
+
+- [x] Extend `DetectionEvidence` with detector ID/version, confidence, validation tier, definition ID, and reference fields while keeping defaults backward-compatible with existing detector constructors.
+- [x] Add a provenance-completeness property so callers can distinguish fully attributed evidence from legacy/incomplete evidence.
+- [x] Preserve the expanded provenance fields in verdict evidence summaries and user-facing explanations.
+- [x] Refine evidence de-duplication so repeated reports for the same detector/definition/provenance collapse, while distinct definition IDs or sources remain independently visible.
+- [x] Populate definition provenance from exact SHA-256 matches and YARA rule definitions.
+- [x] Apply structural YARA safety linting whenever validation explicitly requires provenance; reject unreviewed rules whose condition can match solely on a short literal.
+- [x] Add focused regression coverage for evidence provenance, distinct-definition aggregation, and YARA structural validation.
+
+### 18.2 Remaining Phase 1 work
+
+- [ ] Audit every detector and archive/memory scan evidence producer; populate detector identity, definition identity, confidence, validation tier, source, and reference consistently.
+- [ ] Define and enforce one evidence trust policy for strong/definitive findings. A severity label alone must not grant destructive-action authority; definition review state, expiry, revocation, validation tier, and detector trust must be considered.
+- [ ] Reconcile conflicting signals and duplicate/correlated detector families with explicit, deterministic aggregation tests.
+- [ ] Add false-positive regression fixtures for common benign installers, signed utilities, scripts, office documents, and archive contents.
+- [ ] Verify cache invalidation across definition digest, YARA digest, detector version, and verdict-policy version changes; add mutation/restart regression tests.
+- [ ] Test YARA imports and updates with both yara-python installed and unavailable. Unsupported compilation must be visible as degraded/failed validation, never silently reported as a successfully compiled rule.
+- [ ] Run the focused engine/intelligence tests, Ruff, security checks, and full Linux/Windows CI before marking this phase slice validated.
+
+**Safety gate:** This implementation adds provenance and stronger YARA quality checks but does not change the automatic-quarantine threshold or enable kernel enforcement. Do not mark Phase 1 complete until the remaining trust-policy, detector-coverage, cache-invalidation, false-positive, and cross-platform test gates pass.
