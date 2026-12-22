@@ -206,15 +206,15 @@ def test_rar4_and_rar5_stored_detection_and_compressed_unsupported(tmp_path: Pat
 
 def _rewrite_7z_next_header(archive: bytes, next_header: bytes) -> bytes:
     """Replace the unencoded next header and keep the 7z header CRCs valid."""
-    packed_data = archive[32 : 32 + struct.unpack_from("<Q", archive, 12)[0]]
+    packed_size = struct.unpack_from("<Q", archive, 12)[0]
+    packed_data = archive[32 : 32 + packed_size]
     next_header_crc = zlib.crc32(next_header) & 0xFFFFFFFF
     start_hdr_body = struct.pack(
         "<QQI", len(packed_data), len(next_header), next_header_crc
     )
     start_hdr_crc = zlib.crc32(start_hdr_body) & 0xFFFFFFFF
     sig_hdr = (
-        b"7z\\xbc\\xaf\\x27\\x1c"
-        + b"\\x00\\x04"
+        bytes.fromhex("377abcaf271c0004")
         + struct.pack("<I", start_hdr_crc)
         + start_hdr_body
     )
@@ -226,11 +226,13 @@ def test_7z_unknown_header_section_is_unsupported_not_clean(tmp_path: Path):
     archive = _build_minimal_7z("payload.bin", b"safe-payload", use_lzma2=False)
     next_header_offset = struct.unpack_from("<Q", archive, 12)[0]
     next_header_size = struct.unpack_from("<Q", archive, 20)[0]
-    next_header = archive[32 + next_header_offset : 32 + next_header_offset + next_header_size]
+    next_header = archive[
+        32 + next_header_offset : 32 + next_header_offset + next_header_size
+    ]
 
     # Insert an unknown section before kHeader's end marker.
-    assert next_header.endswith(b"\\x00")
-    mutated_header = next_header[:-1] + b"\\x99\\x00"
+    assert next_header.endswith(bytes([0]))
+    mutated_header = next_header[:-1] + bytes([0x99, 0])
     archive_path = tmp_path / "unknown-section.7z"
     archive_path.write_bytes(_rewrite_7z_next_header(archive, mutated_header))
 
@@ -239,7 +241,10 @@ def test_7z_unknown_header_section_is_unsupported_not_clean(tmp_path: Path):
 
     assert result.status == FileOutcome.UNSUPPORTED
     assert result.inspection_complete is False
-    assert any("Unsupported 7z header section" in reason for reason in result.uninspected_reasons)
+    assert any(
+        "Unsupported 7z header section" in reason
+        for reason in result.uninspected_reasons
+    )
 
 
 def test_7z_copy_stream_requires_exact_declared_size():
