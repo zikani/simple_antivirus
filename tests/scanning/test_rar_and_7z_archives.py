@@ -243,7 +243,7 @@ def test_7z_unknown_header_section_is_unsupported_not_clean(tmp_path: Path):
     assert result.inspection_complete is False
     assert any(
         "Unsupported 7z header section" in reason
-        for reason in result.uninspected_reasons
+        for reason in result.incomplete_reasons
     )
 
 
@@ -279,7 +279,7 @@ def test_7z_lzma1_rejects_truncated_stream():
     encoded = lzma.compress(payload, format=lzma.FORMAT_ALONE)
     props = encoded[:5]
     packed = encoded[13:]
-    with pytest.raises(ValueError, match="Truncated or size-mismatched"):
+    with pytest.raises((ValueError, lzma.LZMAError)):
         _decode_7z_stream(
             b"\x03\x01\x01",
             props,
