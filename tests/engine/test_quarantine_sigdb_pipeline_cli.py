@@ -382,3 +382,37 @@ def test_pipeline_routing_covers_pe_elf_documents_and_scripts() -> None:
     assert not _detector_applies(detector, context)
 
 
+
+
+def test_signature_database_mutations_write_to_authoritative_store(tmp_path: Path) -> None:
+    store = DefinitionStore(tmp_path / "mutation_definitions.db")
+    sig_db = SignatureDatabase(
+        db_path=tmp_path / "mutation_legacy.db",
+        auto_seed=False,
+        definition_store=store,
+    )
+
+    blacklist_hash = "e" * 64
+    malware_hash = "f" * 64
+    sig_db.add_hash(blacklist_hash)
+    sig_db.add_known_malware_hash(malware_hash, "ransomware")
+    sig_db.add_suspicious_extension(".sentinel-test")
+    sig_db.add_double_extension_pattern("*.sentinel-test.exe")
+    sig_db.add_heuristic_folder("C:/sentinel-test")
+    sig_db.add_heuristic_extension(".sentinel-script")
+    sig_db.set_file_type_priority(".sentinel-test", "high")
+    sig_db.add_behavioral_signature("suspicious_process_names", "sentinel-test.exe")
+
+    assert blacklist_hash in sig_db.hash_blacklist
+    assert sig_db.hash_categories[malware_hash] == "ransomware"
+    assert ".sentinel-test" in sig_db.suspicious_extensions
+    assert "*.sentinel-test.exe" in sig_db.double_extension_patterns
+    assert "C:/sentinel-test" in sig_db.heuristic_folders
+    assert ".sentinel-script" in sig_db.heuristic_extensions
+    assert ".sentinel-test" in sig_db.file_type_priorities["high"]
+    assert "sentinel-test.exe" in sig_db.behavioral_signatures["suspicious_process_names"]
+
+    sig_db.remove_hash(blacklist_hash)
+    assert blacklist_hash not in sig_db.hash_categories
+    assert blacklist_hash not in sig_db.hash_blacklist
+
