@@ -135,7 +135,6 @@ def test_expired_or_low_confidence_definition_cannot_authorize_malicious_verdict
             "definition_id": "sha256:low-confidence",
             "metadata": {"review_status": "verified"},
             "confidence": "low",
-            "metadata": {"review_status": "verified"},
         }
     )
 
