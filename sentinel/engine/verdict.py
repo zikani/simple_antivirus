@@ -13,7 +13,7 @@ from sentinel.engine.models import (
     Verdict,
 )
 
-POLICY_VERSION = "1.1.0"
+POLICY_VERSION = "1.2.0"
 
 _VALID_REMEDIATION_ACTIONS = frozenset({"auto_quarantine", "quarantine", "block", "restore", "delete"})
 
@@ -23,10 +23,16 @@ def _summarize_evidence(evidence: list[DetectionEvidence]) -> tuple[dict[str, An
         {
             "engine": ev.engine,
             "engine_version": ev.engine_version,
+            "detector_id": ev.detector_id or ev.engine,
+            "detector_version": ev.detector_version or ev.engine_version,
             "identifier": ev.identifier,
+            "definition_id": ev.definition_id or ev.identifier,
             "category": ev.category,
             "strength": ev.strength.value,
+            "confidence": ev.confidence,
             "source": ev.source,
+            "reference": ev.reference,
+            "validation_tier": ev.validation_tier,
             "definition_version": ev.definition_version,
         }
         for ev in evidence[:8]
@@ -74,11 +80,18 @@ class VerdictPolicy:
                 evidence_summary=(),
             )
 
-        # Deduplicate correlated evidence within (engine, category, identifier)
+        # Deduplicate only the same detector's repeat report for the same definition.
+        # Distinct definition IDs or provenance sources remain visible to aggregation.
         unique_evidence: list[DetectionEvidence] = []
-        seen_keys: set[tuple[str, str, str]] = set()
+        seen_keys: set[tuple[str, str, str, str, str]] = set()
         for item in evidence:
-            key = (item.engine, item.category, item.identifier)
+            key = (
+                item.detector_id or item.engine,
+                item.category,
+                item.definition_id or item.identifier,
+                item.source or "",
+                item.reference or "",
+            )
             if key not in seen_keys:
                 seen_keys.add(key)
                 unique_evidence.append(item)
