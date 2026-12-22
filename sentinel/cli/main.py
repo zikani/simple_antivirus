@@ -142,12 +142,23 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             print(json.dumps(result.to_dict(), indent=2))
         else:
             s = result.summary
+            header = (
+                "Scan cancelled"
+                if result.cancelled or s.scan_cancelled
+                else ("Scan incomplete" if not s.inspection_complete else "Scan completed")
+            )
             print(
-                f"Scan completed in {s.duration_seconds:.3f}s: "
+                f"{header} ({s.completeness.value}) in {s.duration_seconds:.3f}s: "
                 f"seen={s.total_seen}, clean={s.clean}, "
                 f"malicious={s.malicious}, suspicious={s.suspicious}, "
                 f"test_artifact={s.test_artifact}, incomplete={s.incomplete}"
             )
+            reason_counts = getattr(s, "incomplete_reason_counts", {}) or {}
+            if reason_counts:
+                top_reasons = ", ".join(
+                    f"{k}={v}" for k, v in sorted(reason_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+                )
+                print(f"  Incomplete reasons: {top_reasons}")
             for item in result.files:
                 if item.verdict.value != "clean" or not item.inspection_complete:
                     reasons = ", ".join(item.incomplete_reasons) if item.incomplete_reasons else item.reason

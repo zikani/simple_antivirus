@@ -47,7 +47,7 @@ jobs:
           pip install -r requirements.txt pytest
           python asset_generator.py
           python -m compileall -q main.py sentinel/ scripts/ tests/
-          python scripts/validate_definitions.py --check-docs
+          python scripts/validate_definitions.py --check-docs --strict-lint
           python -m pytest -v
 
   build-windows:

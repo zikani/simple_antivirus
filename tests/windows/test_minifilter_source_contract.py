@@ -59,7 +59,7 @@ def test_process_lifecycle_wire_contract_matches_service_and_python():
     minifilter_header = (root / "native/sentinel_minifilter/include/minifilter_protocol.h").read_text()
     service_header = (root / "native/sentinel_service/include/sentinel_protocol.h").read_text()
     service_core = (root / "native/sentinel_service/src/service_core.c").read_text()
-    python_wire = (root / "sentinel/engine/integrations/windows_service.py").read_text()
+    python_wire = (root / "sentinel/engine/integrations/windows/codec.py").read_text()
     for field in ("create_time_100ns", "parent_process_id"):
         assert field in minifilter_header
         assert field in service_header

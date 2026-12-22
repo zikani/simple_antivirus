@@ -46,6 +46,8 @@ class ScanReport:
     skipped_files: int = 0
     inaccessible_files: int = 0
     error_files: int = 0
+    incomplete_reasons: dict[str, int] = field(default_factory=dict)
+    incomplete_items: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -78,3 +80,6 @@ class ScanHistoryRecord:
     duration_seconds: float
     started_at: datetime
     finished_at: datetime
+    completeness: str = "complete"
+    incomplete_files: int = 0
+    incomplete_summary: str = ""

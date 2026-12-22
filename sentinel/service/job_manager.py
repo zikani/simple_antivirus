@@ -54,6 +54,7 @@ class ScanJob:
     summary: Optional[dict[str, Any]] = None
     inspection_complete: Optional[bool] = None
     completeness: Optional[str] = None
+    incomplete_reasons: dict[str, int] = field(default_factory=dict)
     findings: list[dict[str, Any]] = field(default_factory=list)
     error: Optional[str] = None
     cancellation_token: CancellationToken = field(default_factory=CancellationToken, repr=False)
@@ -74,6 +75,7 @@ class ScanJob:
             },
             "inspection_complete": self.inspection_complete,
             "completeness": self.completeness,
+            "incomplete_reasons": dict(self.incomplete_reasons),
             "summary": self.summary,
             "findings": list(self.findings),
             "error": self.error,
@@ -167,6 +169,7 @@ class ScanJobManager:
                 job.status = ScanJobStatus.CANCELLED
                 job.inspection_complete = False
                 job.completeness = "cancelled"
+                job.incomplete_reasons = {"scan_cancelled": 1}
                 job.finished_at = datetime.now(timezone.utc).isoformat()
             return job
 
@@ -210,6 +213,7 @@ class ScanJobManager:
                 job.status = ScanJobStatus.CANCELLED
                 job.inspection_complete = False
                 job.completeness = "cancelled"
+                job.incomplete_reasons = {"scan_cancelled": 1}
                 job.finished_at = datetime.now(timezone.utc).isoformat()
                 return
             job.status = ScanJobStatus.RUNNING
@@ -254,6 +258,10 @@ class ScanJobManager:
                 job.summary = result.summary.to_dict()
                 job.inspection_complete = bool(result.summary.inspection_complete and not result.cancelled)
                 job.completeness = "cancelled" if result.cancelled else result.summary.completeness.value
+                reasons = dict(getattr(result.summary, "incomplete_reason_counts", {}) or {})
+                if result.cancelled and not reasons:
+                    reasons["scan_cancelled"] = 1
+                job.incomplete_reasons = reasons
                 job.findings = findings
                 job.finished_at = result.finished_at.isoformat()
                 job.percent = 100
@@ -270,6 +278,7 @@ class ScanJobManager:
                 job.status = ScanJobStatus.FAILED
                 job.inspection_complete = False
                 job.completeness = "failed"
+                job.incomplete_reasons = {"scan_failed": 1}
                 job.error = str(exc)
                 job.finished_at = datetime.now(timezone.utc).isoformat()
 

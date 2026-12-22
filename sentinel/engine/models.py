@@ -434,6 +434,13 @@ class ScanSummary:
     definition_digest: str = ""
     yara_digest: str = ""
     detector_versions: dict[str, str] = field(default_factory=dict)
+    incomplete_reason_counts: dict[str, int] = field(default_factory=dict)
+
+    def _add_incomplete_reason(self, reason: str) -> None:
+        key = (reason or "").strip() or "unspecified"
+        if len(key) > 96:
+            key = key[:93] + "..."
+        self.incomplete_reason_counts[key] = self.incomplete_reason_counts.get(key, 0) + 1
 
     def record_result(self, item: FileScanResult) -> None:
         self.total_seen += 1
@@ -441,6 +448,13 @@ class ScanSummary:
             self.cached_hits += 1
         if not item.inspection_complete or item.completeness != InspectionCompleteness.COMPLETE:
             self.incomplete += 1
+            if item.incomplete_reasons:
+                for reason in item.incomplete_reasons:
+                    self._add_incomplete_reason(str(reason))
+            elif item.reason:
+                self._add_incomplete_reason(str(item.reason))
+            else:
+                self._add_incomplete_reason(item.status.value)
         if item.detector_errors:
             self.detector_error_files += 1
 
@@ -513,6 +527,7 @@ class ScanSummary:
             "inspection_complete": self.inspection_complete,
             "completeness": self.completeness.value,
             "scan_cancelled": self.scan_cancelled,
+            "incomplete_reason_counts": dict(self.incomplete_reason_counts),
             "duration_seconds": round(self.duration_seconds, 4),
             "engine_version": self.engine_version,
             "definition_version": self.definition_version,

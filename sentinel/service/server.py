@@ -5,14 +5,18 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import os
 import secrets
 import socket
 import sys
 import threading
+import time
+from collections import deque
+from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -51,7 +55,159 @@ MAX_PATH_CHARS = 4096
 MAX_FILENAME_CHARS = 256
 _SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _ALLOWED_TAMPER_ACTIONS = frozenset({"status", "enable", "disable", "verify"})
+_ALLOWED_TIMELINE_SEVERITIES = frozenset({"info", "low", "medium", "high", "critical", "warn", "warning", "error"})
+_ALLOWED_BOOL_QUERY_VALUES = frozenset({"1", "0", "true", "false", "yes", "no"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_BLOCKED_UNIX_PREFIXES = (Path("/proc"), Path("/sys"), Path("/dev"))
+
+_SCAN_BODY_KEYS = frozenset({"target", "profile", "use_cache", "scan_archives", "yara_enabled", "max_workers"})
+_UPDATE_BODY_KEYS = frozenset({"file", "url", "pubkey_pem", "pubkey_file", "allow_rollback", "tamper_passphrase", "verify_only", "force"})
+_RESTORE_BODY_KEYS = frozenset({"overwrite", "unverified"})
+_DELETE_BODY_KEYS = frozenset({"confirmed"})
+_CURE_BODY_KEYS = frozenset({"rollback_entry_id", "overwrite", "target", "target_member", "reason", "rescan"})
+_USB_SCAN_BODY_KEYS = frozenset({"mount_path"})
+_TAMPER_BODY_KEYS = frozenset({"action", "passphrase"})
+_BUFFER_SCAN_BODY_KEYS = frozenset({"filename", "source", "yara_enabled", "content_base64", "content"})
+_PROCESS_SCAN_BODY_KEYS = frozenset({"pid", "max_regions", "max_bytes_per_region", "total_max_bytes", "include_readonly", "yara_enabled"})
+_WFP_RULE_BODY_KEYS = frozenset({"match_type", "value", "enabled", "rule_id", "label"})
+
+
+@dataclass(frozen=True)
+class RateLimitConfig:
+    """Per-client sliding-window limits (requests per window_seconds)."""
+
+    enabled: bool = True
+    window_seconds: float = 60.0
+    read_limit: int = 240
+    mutation_limit: int = 60
+    sensitive_limit: int = 15
+    health_limit: int = 300
+    max_buckets: int = 1024
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe bounded sliding-window rate limiter keyed by (client_ip, bucket)."""
+
+    def __init__(self, config: Optional[RateLimitConfig] = None) -> None:
+        self.config = config or RateLimitConfig()
+        self._lock = threading.Lock()
+        self._buckets: dict[tuple[str, str], deque[float]] = {}
+
+    def _limit_for_bucket(self, bucket: str) -> int:
+        if bucket == "health":
+            return self.config.health_limit
+        if bucket == "sensitive":
+            return self.config.sensitive_limit
+        if bucket == "mutation":
+            return self.config.mutation_limit
+        return self.config.read_limit
+
+    def check(self, client_ip: str, bucket: str) -> tuple[bool, int]:
+        """Return (allowed, retry_after_seconds)."""
+        if not self.config.enabled:
+            return True, 0
+        limit = max(1, self._limit_for_bucket(bucket))
+        window = max(1.0, float(self.config.window_seconds))
+        now = time.monotonic()
+        cutoff = now - window
+        key = (client_ip or "unknown", bucket)
+
+        with self._lock:
+            if len(self._buckets) >= self.config.max_buckets and key not in self._buckets:
+                # Evict stale buckets before rejecting growth
+                stale_keys = [
+                    k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff
+                ]
+                for sk in stale_keys:
+                    self._buckets.pop(sk, None)
+                if len(self._buckets) >= self.config.max_buckets:
+                    oldest_key = next(iter(self._buckets))
+                    self._buckets.pop(oldest_key, None)
+
+            dq = self._buckets.setdefault(key, deque())
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= limit:
+                retry_after = max(1, int(window - (now - dq[0])) + 1)
+                return False, retry_after
+            dq.append(now)
+            return True, 0
+
+
+def _validate_allowed_keys(
+    body: dict[str, Any], allowed: frozenset[str], *, endpoint: str = ""
+) -> None:
+    unexpected = sorted(set(body.keys()) - allowed)
+    if unexpected:
+        suffix = f" for {endpoint}" if endpoint else ""
+        raise ValueError(f"Unexpected field(s){suffix}: {', '.join(unexpected)}")
+
+
+def _validate_query_params(
+    qs: dict[str, list[str]], allowed: frozenset[str]
+) -> None:
+    unexpected = sorted(set(qs.keys()) - allowed)
+    if unexpected:
+        raise ValueError(f"Unexpected query parameter(s): {', '.join(unexpected)}")
+    for key, values in qs.items():
+        if len(values) > 1:
+            raise ValueError(f"Duplicate query parameter: {key}")
+
+
+def _parse_env_allowed_roots() -> Optional[tuple[Path, ...]]:
+    raw = os.environ.get("SENTINEL_API_ALLOWED_ROOTS", "").strip()
+    if not raw:
+        return None
+    roots: list[Path] = []
+    for part in raw.split(os.pathsep):
+        cleaned = part.strip()
+        if cleaned:
+            roots.append(Path(os.path.realpath(cleaned)))
+    return tuple(roots) if roots else None
+
+
+def _is_inside_root(candidate: Path, root: Path) -> bool:
+    try:
+        candidate.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _resolve_jailed_path(
+    raw_path: str,
+    *,
+    allowed_roots: Optional[Sequence[Path]],
+    field: str = "target",
+    must_exist: bool = True,
+    expect: str = "any",  # "any" | "file" | "dir"
+) -> Path:
+    if "\x00" in raw_path:
+        raise ValueError(f"Field '{field}' contains invalid null byte")
+    candidate = Path(raw_path)
+    if ".." in candidate.parts:
+        raise ValueError(f"Refusing path traversal segment '..' in '{field}'")
+    if candidate.is_symlink():
+        raise ValueError(f"Refusing symlink path in '{field}': {candidate}")
+    resolved = Path(os.path.realpath(str(candidate)))
+    if sys.platform != "win32":
+        for prefix in _BLOCKED_UNIX_PREFIXES:
+            if resolved == prefix or _is_inside_root(resolved, prefix):
+                raise ValueError(f"Refusing protected system path in '{field}': {resolved}")
+    if allowed_roots is not None:
+        normalized_roots = [Path(os.path.realpath(str(r))) for r in allowed_roots]
+        if not normalized_roots or not any(_is_inside_root(resolved, root) for root in normalized_roots):
+            raise ValueError(f"Path in '{field}' is outside allowed API roots")
+    if must_exist:
+        if not resolved.exists():
+            raise ValueError(f"Path not found for '{field}': {candidate}")
+        if expect == "file" and not resolved.is_file():
+            raise ValueError(f"Field '{field}' must be an existing regular non-symlink file: {candidate}")
+        if expect == "dir" and not resolved.is_dir():
+            raise ValueError(f"Field '{field}' must be an existing non-symlink directory: {candidate}")
+        if expect == "any" and not (resolved.is_file() or resolved.is_dir()):
+            raise ValueError(f"Field '{field}' must be a regular file or directory: {candidate}")
+    return resolved
 
 
 def _is_valid_resource_id(value: str) -> bool:
@@ -157,6 +313,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             if close_conn:
                 self.send_header("Connection", "close")
             if extra_headers:
@@ -167,6 +324,33 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
             self.wfile.flush()
             if close_conn:
                 self._drain_pending_unread()
+
+        def _check_host_header(self) -> bool:
+            if service.allow_remote:
+                return True
+            raw_host = (self.headers.get("Host") or "").strip()
+            if not raw_host:
+                return True
+            if raw_host.startswith("["):
+                host_part = raw_host.split("]", 1)[0].lstrip("[").strip().lower()
+            else:
+                host_part = raw_host.split(":", 1)[0].strip().lower()
+            if host_part not in _LOOPBACK_HOSTS and host_part != service.host.lower():
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid Host header"})
+                return False
+            return True
+
+        def _check_rate_limit(self, bucket: str) -> bool:
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = service.rate_limiter.check(client_ip, bucket)
+            if not allowed:
+                self._send_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    {"error": "Rate limit exceeded", "retry_after_seconds": retry_after},
+                    extra_headers={"Retry-After": str(retry_after)},
+                )
+                return False
+            return True
 
         def _check_auth(self) -> bool:
             auth_header = self.headers.get("Authorization", "")
@@ -249,8 +433,12 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
             self._handle_unsupported_method()
 
         def do_GET(self) -> None:
+            if not self._check_host_header():
+                return
             path = urlparse(self.path).path.rstrip("/") or "/"
             if path == "/api/v1/health":
+                if not self._check_rate_limit("health"):
+                    return
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -261,6 +449,8 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 return
 
             if not self._check_auth():
+                return
+            if not self._check_rate_limit("read"):
                 return
 
             if path == "/api/v1/status":
@@ -348,9 +538,14 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 return
 
             if path == "/api/v1/timeline":
-                qs = parse_qs(urlparse(self.path).query)
+                qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                try:
+                    _validate_query_params(qs, frozenset({"limit", "severity", "stage"}))
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
                 limit = 100
-                if "limit" in qs and qs["limit"]:
+                if "limit" in qs:
                     raw_lim = qs["limit"][0].strip()
                     if not raw_lim.isdigit():
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query 'limit' must be an integer"})
@@ -360,7 +555,18 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query 'limit' must be between 1 and 500"})
                         return
                 severity = qs.get("severity", [None])[0]
+                if severity is not None:
+                    severity = severity.strip().lower()
+                    if not severity or severity not in _ALLOWED_TIMELINE_SEVERITIES:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid query 'severity': {severity!r}"})
+                        return
                 stage = qs.get("stage", [None])[0]
+                if stage is not None:
+                    try:
+                        stage = _validate_text_field(stage.strip(), field="stage", max_len=64)
+                    except ValueError as exc:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                        return
                 self._send_json(
                     HTTPStatus.OK,
                     service.engine.get_incident_timeline(
@@ -372,9 +578,14 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 return
 
             if path == "/api/v1/diagnostics":
-                qs = parse_qs(urlparse(self.path).query)
+                qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                try:
+                    _validate_query_params(qs, frozenset({"timeline_limit"}))
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
                 timeline_limit = 25
-                if "timeline_limit" in qs and qs["timeline_limit"]:
+                if "timeline_limit" in qs:
                     raw_lim = qs["timeline_limit"][0].strip()
                     if not raw_lim.isdigit():
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query 'timeline_limit' must be an integer"})
@@ -399,8 +610,16 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 return
 
             if path == "/api/v1/process-graph":
-                qs = parse_qs(urlparse(self.path).query)
-                raw_flag = (qs.get("include_exited", ["true"])[0] or "true").strip().lower()
+                qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                try:
+                    _validate_query_params(qs, frozenset({"include_exited"}))
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                raw_flag = (qs.get("include_exited", ["true"])[0]).strip().lower()
+                if raw_flag not in _ALLOWED_BOOL_QUERY_VALUES:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query 'include_exited' must be a boolean"})
+                    return
                 include_exited = raw_flag not in ("0", "false", "no")
                 self._send_json(
                     HTTPStatus.OK,
@@ -439,15 +658,25 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:
+            if not self._check_host_header():
+                return
             if not self._check_auth():
                 return
             path = urlparse(self.path).path.rstrip("/") or "/"
+            sensitive_route = (
+                path in ("/api/v1/definitions/update", "/api/v1/security/tamper-lock", "/api/v1/quarantine/cure", "/api/v1/wfp/emergency-audit")
+                or (path.startswith("/api/v1/quarantine/") and (path.endswith("/delete") or path.endswith("/restore")))
+                or (path.startswith("/api/v1/registry/snapshots/") and path.endswith("/rollback"))
+            )
+            if not self._check_rate_limit("sensitive" if sensitive_route else "mutation"):
+                return
 
             if path == "/api/v1/scans":
                 body = self._read_json_body()
                 if body is None:
                     return
                 try:
+                    _validate_allowed_keys(body, _SCAN_BODY_KEYS, endpoint=path)
                     raw_target = _validate_text_field(
                         body.get("target"), field="target", max_len=MAX_PATH_CHARS
                     )
@@ -461,20 +690,15 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     if not isinstance(raw_profile, str):
                         raise ValueError("Field 'profile' must be a string")
                     profile = ScanProfile(raw_profile.strip().lower())
+                    target_path = _resolve_jailed_path(
+                        raw_target,
+                        allowed_roots=service.allowed_roots,
+                        field="target",
+                        must_exist=True,
+                        expect="any",
+                    )
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                    return
-
-                target_path = Path(raw_target)
-                if target_path.is_symlink():
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST, {"error": f"Refusing symlink scan target: {target_path}"}
-                    )
-                    return
-                if not target_path.exists() or not (target_path.is_file() or target_path.is_dir()):
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST, {"error": f"Target not found: {target_path}"}
-                    )
                     return
 
                 try:
@@ -492,7 +716,13 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 return
 
             if path.startswith("/api/v1/scans/") and path.endswith("/cancel"):
-                if self._read_json_body() is None:
+                cancel_body = self._read_json_body()
+                if cancel_body is None:
+                    return
+                try:
+                    _validate_allowed_keys(cancel_body, frozenset(), endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 scan_id = path[len("/api/v1/scans/") : -len("/cancel")].strip("/")
                 if not _is_valid_resource_id(scan_id):
@@ -510,6 +740,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if body is None:
                     return
                 try:
+                    _validate_allowed_keys(body, _UPDATE_BODY_KEYS, endpoint=path)
                     payload = service.apply_definition_update(body)
                     self._send_json(HTTPStatus.OK, payload)
                 except SignatureVerificationError as exc:
@@ -518,8 +749,9 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 except TamperLockError as exc:
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
-                except Exception as exc:
-                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                except Exception:
+                    logger.exception("Definition update request failed")
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Definition update failed"})
                 return
 
             if path.startswith("/api/v1/quarantine/") and path.endswith("/restore"):
@@ -531,6 +763,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if body is None:
                     return
                 try:
+                    _validate_allowed_keys(body, _RESTORE_BODY_KEYS, endpoint=path)
                     overwrite = _validate_optional_bool(body, "overwrite", False)
                     unverified = _validate_optional_bool(body, "unverified", False)
                 except ValueError as exc:
@@ -552,8 +785,9 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     )
                 except QuarantineError as exc:
                     self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-                except Exception as exc:
-                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                except Exception:
+                    logger.exception("Quarantine restore failed for %s", entry_id)
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Quarantine restore failed"})
                 return
 
             if path.startswith("/api/v1/quarantine/") and path.endswith("/delete"):
@@ -565,6 +799,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if body is None:
                     return
                 try:
+                    _validate_allowed_keys(body, _DELETE_BODY_KEYS, endpoint=path)
                     confirmed = _validate_optional_bool(body, "confirmed", False)
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -584,6 +819,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 except QuarantineError as exc:
                     self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
                 except Exception:
+                    logger.exception("Quarantine delete failed for %s", entry_id)
                     self._send_json(
                         HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Quarantine delete failed"}
                     )
@@ -592,6 +828,11 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
             if path == "/api/v1/quarantine/cure":
                 body = self._read_json_body()
                 if body is None:
+                    return
+                try:
+                    _validate_allowed_keys(body, _CURE_BODY_KEYS, endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 rollback_entry_id = body.get("rollback_entry_id")
                 if rollback_entry_id is not None:
@@ -621,8 +862,9 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                         )
                     except QuarantineError as exc:
                         self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-                    except Exception as exc:
-                        self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                    except Exception:
+                        logger.exception("Cure rollback failed for %s", entry_id)
+                        self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Cure rollback failed"})
                     return
 
                 try:
@@ -637,16 +879,15 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                     reason = body.get("reason", "Backup-first disinfection (REST API)")
                     reason_str = _validate_text_field(reason, field="reason", max_len=256)
                     rescan = _validate_optional_bool(body, "rescan", True)
+                    target_path = _resolve_jailed_path(
+                        raw_target,
+                        allowed_roots=service.allowed_roots,
+                        field="target",
+                        must_exist=True,
+                        expect="file",
+                    )
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-                    return
-
-                target_path = Path(raw_target)
-                if target_path.is_symlink() or not target_path.exists() or not target_path.is_file():
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST,
-                        {"error": f"Cure target must be an existing regular non-symlink file: {target_path}"},
-                    )
                     return
 
                 res = service.cure_file(
@@ -663,23 +904,31 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 body = self._read_json_body()
                 if body is None:
                     return
+                try:
+                    _validate_allowed_keys(body, _USB_SCAN_BODY_KEYS, endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
                 mount_path = body.get("mount_path")
+                resolved_mount: Optional[str] = None
                 if mount_path is not None:
                     try:
                         mount_path = _validate_text_field(
                             mount_path, field="mount_path", max_len=MAX_PATH_CHARS
                         )
+                        resolved_mount = str(
+                            _resolve_jailed_path(
+                                mount_path,
+                                allowed_roots=service.allowed_roots,
+                                field="mount_path",
+                                must_exist=True,
+                                expect="dir",
+                            )
+                        )
                     except ValueError as exc:
                         self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                         return
-                    mp = Path(mount_path)
-                    if mp.is_symlink() or not mp.exists() or not mp.is_dir():
-                        self._send_json(
-                            HTTPStatus.BAD_REQUEST,
-                            {"error": f"Invalid USB mount_path directory: {mount_path}"},
-                        )
-                        return
-                events = service.scan_usb(mount_path)
+                events = service.scan_usb(resolved_mount)
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -693,6 +942,11 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
             if path == "/api/v1/security/tamper-lock":
                 body = self._read_json_body()
                 if body is None:
+                    return
+                try:
+                    _validate_allowed_keys(body, _TAMPER_BODY_KEYS, endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 raw_action = body.get("action", "status")
                 if not isinstance(raw_action, str):
@@ -738,6 +992,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if body is None:
                     return
                 try:
+                    _validate_allowed_keys(body, _BUFFER_SCAN_BODY_KEYS, endpoint=path)
                     filename = _validate_text_field(
                         body.get("filename", "amsi_buffer.bin"),
                         field="filename",
@@ -800,6 +1055,11 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 body = self._read_json_body()
                 if body is None:
                     return
+                try:
+                    _validate_allowed_keys(body, _PROCESS_SCAN_BODY_KEYS, endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
                 if "pid" not in body:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Field 'pid' is required"})
                     return
@@ -834,7 +1094,13 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if not _is_valid_resource_id(snapshot_id):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid snapshot_id format"})
                     return
-                if self._read_json_body() is None:
+                rb_body = self._read_json_body()
+                if rb_body is None:
+                    return
+                try:
+                    _validate_allowed_keys(rb_body, frozenset(), endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 result = service.engine.rollback_registry_snapshot(snapshot_id)
                 if not result.get("restored"):
@@ -848,6 +1114,7 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if body is None:
                     return
                 try:
+                    _validate_allowed_keys(body, _WFP_RULE_BODY_KEYS, endpoint=path)
                     raw_match_type = _validate_text_field(
                         body.get("match_type"), field="match_type", max_len=16
                     ).lower()
@@ -888,7 +1155,13 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 if not raw_rid.isdigit() or int(raw_rid) < 1:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid rule_id format"})
                     return
-                if self._read_json_body() is None:
+                del_body = self._read_json_body()
+                if del_body is None:
+                    return
+                try:
+                    _validate_allowed_keys(del_body, frozenset(), endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 rid = int(raw_rid)
                 removed = service.engine.remove_wfp_rule(rid)
@@ -902,7 +1175,13 @@ def _make_handler_class(service: SentinelLocalService) -> type[BaseHTTPRequestHa
                 return
 
             if path == "/api/v1/wfp/emergency-audit":
-                if self._read_json_body() is None:
+                audit_body = self._read_json_body()
+                if audit_body is None:
+                    return
+                try:
+                    _validate_allowed_keys(audit_body, frozenset(), endpoint=path)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 status = service.engine.emergency_revert_wfp_audit()
                 self._send_json(HTTPStatus.OK, status)
@@ -930,17 +1209,27 @@ class SentinelLocalService:
         allow_remote: bool = False,
         max_queued_jobs: int = 8,
         clamd_port: Optional[int] = None,
+        allowed_roots: Optional[Sequence[Path | str]] = None,
+        rate_limit: Optional[RateLimitConfig] = None,
     ) -> None:
         if host not in _LOOPBACK_HOSTS and not allow_remote:
             raise ValueError(
                 f"Refusing non-loopback bind host {host!r}; local IPC must bind to 127.0.0.1 unless allow_remote=True."
             )
-        if allow_remote and not auth_token:
-            raise ValueError("Remote opt-in requires an explicit strong auth_token.")
+        if allow_remote and (not auth_token or len(auth_token) < 16):
+            raise ValueError("Remote opt-in requires an explicit strong auth_token (min 16 characters).")
 
         self.host = host
+        self.allow_remote = bool(allow_remote)
         self._requested_port = int(port)
         self.auth_token = auth_token or secrets.token_urlsafe(32)
+        if allowed_roots is not None:
+            self.allowed_roots: Optional[tuple[Path, ...]] = tuple(
+                Path(os.path.realpath(str(r))) for r in allowed_roots
+            )
+        else:
+            self.allowed_roots = _parse_env_allowed_roots()
+        self.rate_limiter = SlidingWindowRateLimiter(rate_limit or RateLimitConfig())
         self.engine = engine or SentinelEngine.default()
         self._owns_engine = engine is None
         self.vault_dir = Path(vault_dir) if vault_dir else quarantine_dir()
@@ -1141,9 +1430,16 @@ class SentinelLocalService:
                 pubkey_file, field="pubkey_file", max_len=MAX_PATH_CHARS, allow_empty=True
             )
             if key_path_str.strip():
-                key_path = Path(key_path_str)
-                if key_path.is_symlink() or not key_path.exists() or not key_path.is_file():
-                    raise ValidationError("pubkey_file must be an existing regular non-symlink file")
+                try:
+                    key_path = _resolve_jailed_path(
+                        key_path_str,
+                        allowed_roots=self.allowed_roots,
+                        field="pubkey_file",
+                        must_exist=True,
+                        expect="file",
+                    )
+                except ValueError as exc:
+                    raise ValidationError(str(exc)) from exc
                 if key_path.stat().st_size > MAX_KEY_FILE_BYTES:
                     raise ValidationError("pubkey_file exceeds maximum key size")
                 loaded = load_pem_public_key(key_path.read_bytes())
@@ -1171,14 +1467,28 @@ class SentinelLocalService:
         if verify_only:
             if not file_arg:
                 raise ValueError("verify_only requires a 'file' manifest path")
+            jailed_file = _resolve_jailed_path(
+                file_arg,
+                allowed_roots=self.allowed_roots,
+                field="file",
+                must_exist=True,
+                expect="file",
+            )
             return self.engine.verify_update_manifest(
-                Path(file_arg),
+                jailed_file,
                 public_key=pubkey,
                 allow_rollback=allow_rollback,
             )
         if file_arg:
+            jailed_file = _resolve_jailed_path(
+                file_arg,
+                allowed_roots=self.allowed_roots,
+                field="file",
+                must_exist=True,
+                expect="file",
+            )
             res = self.engine.update_definitions_from_file(
-                Path(file_arg),
+                jailed_file,
                 public_key=pubkey,
                 allow_rollback=allow_rollback,
             )

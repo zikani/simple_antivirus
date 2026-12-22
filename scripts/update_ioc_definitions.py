@@ -637,6 +637,24 @@ def parse_extra_hashes_file(path: Path, *, version: str) -> tuple[list[dict[str,
 # ---------------------------------------------------------------------------
 
 
+SOURCE_LICENSES: dict[str, str] = {
+    "MalwareBazaar Public Mirror": "CC0-1.0",
+    "MalwareBazaar": "CC0-1.0",
+    "URLhaus Public Mirror": "CC0-1.0",
+    "SophosLabs IoCs": "Apache-2.0",
+    "ESET malware-ioc": "BSD-2-Clause",
+    "Unit42 Timely Threat Intel": "MIT",
+    "Nextron signature-base": "DRL-1.1",
+    "AmnestyTech Investigations": "MIT",
+    "StrangerealIntel CTI": "MIT",
+    "Botvrij.eu IOC": "CC-BY-SA-4.0",
+    "EICAR Standard Anti-Virus Test File Specification": "Public-Domain",
+    "Sentinel Curated YARA Collection": "MIT",
+    "Sentinel Builtin": "MIT",
+    "EICAR Standard": "Public-Domain",
+}
+
+
 def _compact_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
     """Strip default-valued keys so large verified_definitions lists serialize compactly."""
     sha = str(entry["sha256"]).strip().lower()
@@ -647,10 +665,13 @@ def _compact_definition_entry(entry: dict[str, Any]) -> dict[str, Any]:
     ver = str(entry.get("version", "1.0.0") or "1.0.0").strip()
     review = str(entry.get("review_status", "verified") or "verified").strip().lower()
     conf = str(entry.get("confidence", "high") or "high").strip().lower()
+    lic = str(entry.get("license", "") or "").strip() or SOURCE_LICENSES.get(src, "")
     default_tier = "test_only" if cat == "test_artifact" else "upstream_feed"
     tier = str(entry.get("validation_tier", default_tier) or default_tier).strip().lower()
 
     compact: dict[str, Any] = {"sha256": sha, "source": src, "version": ver}
+    if lic:
+        compact["license"] = lic
     if cat != "malware":
         compact["category"] = cat
     if fam != cat:

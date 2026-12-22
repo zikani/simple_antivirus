@@ -158,7 +158,7 @@ def test_redacted_support_diagnostics_engine_cli_and_rest(tmp_path: Path, capsys
     written_meta = json.loads(capsys.readouterr().out)
     assert Path(written_meta["output_path"]).is_file()
     disk_bundle = json.loads(out_file.read_text(encoding="utf-8"))
-    assert disk_bundle["schema_version"] == "1.0.0"
+    assert disk_bundle["schema_version"] == "1.1.0"
 
     # REST GET /api/v1/diagnostics
     engine2 = _make_engine(tmp_path)

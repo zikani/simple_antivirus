@@ -56,7 +56,9 @@ class ScansPage(QWidget):
         content_layout.addWidget(self._build_schedule_summary())
         content_layout.addSpacing(24)
         content_layout.addWidget(self._build_progress_section())
-        content_layout.addSpacing(30)
+        content_layout.addSpacing(14)
+        content_layout.addWidget(self._build_incomplete_section())
+        content_layout.addSpacing(26)
         content_layout.addLayout(self._section_head("Scan results"))
         content_layout.addSpacing(14)
         content_layout.addWidget(self._build_results_table())
@@ -207,7 +209,45 @@ class ScansPage(QWidget):
         actions.addWidget(self.stop_btn)
         lay.addLayout(actions)
 
+        self.completeness_banner = QLabel("")
+        self.completeness_banner.setObjectName("scanCompletenessBanner")
+        self.completeness_banner.setWordWrap(True)
+        self.completeness_banner.setVisible(False)
+        lay.addWidget(self.completeness_banner)
+
         return card
+
+    def _build_incomplete_section(self):
+        self.incomplete_section = QFrame()
+        self.incomplete_section.setObjectName("statsCard")
+        self.incomplete_section.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(self.incomplete_section)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+
+        head = QLabel("Incomplete / uninspected items")
+        head.setStyleSheet(f"color: {AMBER}; font-size: 13.5px; font-weight: 700;")
+        lay.addWidget(head)
+
+        self.incomplete_reasons_lbl = QLabel("")
+        self.incomplete_reasons_lbl.setObjectName("incompleteReasonsSummary")
+        self.incomplete_reasons_lbl.setWordWrap(True)
+        self.incomplete_reasons_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+        lay.addWidget(self.incomplete_reasons_lbl)
+
+        self.incomplete_table = QTableWidget()
+        self.incomplete_table.setObjectName("incompleteOutcomesTable")
+        self.incomplete_table.setColumnCount(3)
+        self.incomplete_table.setHorizontalHeaderLabels(["File Path", "Status", "Reason"])
+        self.incomplete_table.verticalHeader().setVisible(False)
+        self.incomplete_table.setAlternatingRowColors(True)
+        self.incomplete_table.setMinimumHeight(110)
+        self.incomplete_table.setMaximumHeight(200)
+        self.incomplete_table.horizontalHeader().setStretchLastSection(True)
+        lay.addWidget(self.incomplete_table)
+
+        self.incomplete_section.setVisible(False)
+        return self.incomplete_section
 
     def _build_results_table(self):
         self.results_table = QTableWidget()
@@ -223,9 +263,9 @@ class ScansPage(QWidget):
 
     def _build_history_table(self):
         self.history_table = QTableWidget()
-        self.history_table.setColumnCount(5)
+        self.history_table.setColumnCount(6)
         self.history_table.setHorizontalHeaderLabels(
-            ["Date", "Type", "Files Checked", "Threats Found", "Duration"]
+            ["Date", "Type", "Files Checked", "Threats Found", "Outcome", "Duration"]
         )
         self.history_table.verticalHeader().setVisible(False)
         self.history_table.setAlternatingRowColors(True)
@@ -287,6 +327,11 @@ class ScansPage(QWidget):
         self.scanning = True
         self.current_threats = []
         self.results_table.setRowCount(0)
+        self.completeness_banner.setVisible(False)
+        self.completeness_banner.setText("")
+        self.incomplete_section.setVisible(False)
+        self.incomplete_table.setRowCount(0)
+        self.incomplete_reasons_lbl.setText("")
         self.progress_title.setText(f"{scan_type.value.capitalize()} scan in progress...")
         self.progress_bar.setValue(0)
         self.current_file_lbl.setText("Initializing...")
@@ -441,6 +486,47 @@ class ScansPage(QWidget):
         self.progress_title.setText(
             f"{prefix} — {report.files_checked:,} files checked{suffix}, {report.threats_found} threat(s)"
         )
+        reasons_map = dict(getattr(report, "incomplete_reasons", {}) or {})
+        if not reasons_map and summary is not None:
+            reasons_map = dict(getattr(summary, "incomplete_reason_counts", {}) or {})
+        if is_cancelled and not reasons_map:
+            reasons_map["scan_cancelled"] = 1
+        reasons_summary = ", ".join(
+            f"{k} ({v})" for k, v in sorted(reasons_map.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+        )
+        incomplete_items = list(getattr(report, "incomplete_items", []) or [])
+        if is_cancelled or not is_complete:
+            outcome_label = "Cancelled" if is_cancelled else "Incomplete"
+            detail = f" Reasons: {reasons_summary}." if reasons_summary else ""
+            self.completeness_banner.setStyleSheet(
+                f"color: {AMBER}; font-size: 12.5px; font-weight: 600; "
+                f"background: {AMBER_DIM}; padding: 8px 12px; border-radius: 6px;"
+            )
+            self.completeness_banner.setText(
+                f"{outcome_label}: Not all targeted items were fully inspected — do not treat 0 threats as clean.{detail}"
+            )
+            self.completeness_banner.setVisible(True)
+            if incomplete_items or reasons_summary:
+                self.incomplete_reasons_lbl.setText(
+                    f"Reason breakdown: {reasons_summary}" if reasons_summary else "Some items could not be fully inspected."
+                )
+                self.incomplete_table.setRowCount(0)
+                for inc_item in incomplete_items[:25]:
+                    r_idx = self.incomplete_table.rowCount()
+                    self.incomplete_table.insertRow(r_idx)
+                    self.incomplete_table.setItem(r_idx, 0, QTableWidgetItem(str(inc_item.get("path", ""))))
+                    self.incomplete_table.setItem(r_idx, 1, QTableWidgetItem(str(inc_item.get("status", ""))))
+                    self.incomplete_table.setItem(r_idx, 2, QTableWidgetItem(str(inc_item.get("reason", ""))))
+                self.incomplete_section.setVisible(True)
+        else:
+            self.completeness_banner.setStyleSheet(
+                f"color: {MINT}; font-size: 12.5px; font-weight: 600; "
+                f"background: {MINT_DIM}; padding: 8px 12px; border-radius: 6px;"
+            )
+            self.completeness_banner.setText("All targeted items were completely inspected.")
+            self.completeness_banner.setVisible(True)
+            self.incomplete_section.setVisible(False)
+
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(100)
         self.progress_pct_lbl.setText("100%")
@@ -448,6 +534,8 @@ class ScansPage(QWidget):
         self.main_window.logger.log_scan_completed(
             report.scan_type.value, report.files_checked, report.threats_found
         )
+        history_completeness = "cancelled" if is_cancelled else ("complete" if is_complete else str(getattr(report, "completeness", "partial")))
+        history_incomplete = int(getattr(report, "incomplete_files", 0) or skipped_cnt)
         self.main_window.db.add_scan_history(
             report.scan_type.value,
             report.files_checked,
@@ -455,6 +543,9 @@ class ScansPage(QWidget):
             report.duration_seconds,
             report.started_at,
             report.finished_at,
+            completeness=history_completeness,
+            incomplete_files=history_incomplete,
+            incomplete_summary=reasons_summary,
         )
         self.main_window.db.increment_stat("files_checked_total", report.files_checked)
 
@@ -489,9 +580,18 @@ class ScansPage(QWidget):
                 self.history_table.setItem(row, 2, QTableWidgetItem(f"{record.files_checked:,}"))
                 self.history_table.setItem(row, 3, QTableWidgetItem(str(record.threats_found)))
 
+                comp = str(getattr(record, "completeness", "complete") or "complete")
+                inc_n = int(getattr(record, "incomplete_files", 0) or 0)
+                outcome_text = comp.capitalize() if inc_n == 0 else f"{comp.capitalize()} ({inc_n:,} inc.)"
+                outcome_item = QTableWidgetItem(outcome_text)
+                inc_summary = str(getattr(record, "incomplete_summary", "") or "")
+                if inc_summary:
+                    outcome_item.setToolTip(inc_summary)
+                self.history_table.setItem(row, 4, outcome_item)
+
                 mins = int(record.duration_seconds // 60)
                 secs = int(record.duration_seconds % 60)
                 duration = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
-                self.history_table.setItem(row, 4, QTableWidgetItem(duration))
+                self.history_table.setItem(row, 5, QTableWidgetItem(duration))
         finally:
             self.history_table.setUpdatesEnabled(True)

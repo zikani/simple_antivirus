@@ -96,6 +96,7 @@ class ScanEngine(QThread):
         self._threats_found: list[ThreatItem] = []
         self._started_at: Optional[datetime] = None
         self.last_summary: Optional[ScanSummary] = None
+        self._incomplete_items: list[dict[str, str]] = []
 
     def stop(self) -> None:
         self._stopped = True
@@ -149,10 +150,20 @@ class ScanEngine(QThread):
             result = core_engine.scan(request, progress_callback=on_progress)
             self.last_summary = result.summary
             self._files_checked = result.summary.scanned
+            self._incomplete_items = []
 
             for item in result.files:
+                if not item.inspection_complete and len(self._incomplete_items) < 25:
+                    reason_text = ", ".join(item.incomplete_reasons) if item.incomplete_reasons else (item.reason or item.status.value)
+                    self._incomplete_items.append(
+                        {
+                            "path": str(item.path),
+                            "status": item.status.value,
+                            "reason": str(reason_text)[:200],
+                        }
+                    )
                 if self._stopped:
-                    break
+                    continue
                 threat = _map_result_to_threat_item(item)
                 if threat is not None:
                     if (
@@ -204,6 +215,12 @@ class ScanEngine(QThread):
             inspection_complete = not self._stopped
             completeness = "cancelled" if cancelled else "complete"
 
+        incomplete_reasons: dict[str, int] = dict(
+            getattr(summary, "incomplete_reason_counts", {}) or {}
+        )
+        if cancelled and not incomplete_reasons:
+            incomplete_reasons["scan_cancelled"] = 1
+
         report = ScanReport(
             scan_type=self.scan_type,
             files_checked=self._files_checked,
@@ -219,6 +236,8 @@ class ScanEngine(QThread):
             skipped_files=skipped_files,
             inaccessible_files=inaccessible_files,
             error_files=error_files,
+            incomplete_reasons=incomplete_reasons,
+            incomplete_items=list(self._incomplete_items),
         )
         if self.logger:
             self.logger.log(

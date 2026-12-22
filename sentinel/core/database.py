@@ -74,6 +74,13 @@ class Database:
         cols = {row["name"] for row in cur.execute("PRAGMA table_info(quarantine)").fetchall()}
         if "sha256" not in cols:
             cur.execute("ALTER TABLE quarantine ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''")
+        hist_cols = {row["name"] for row in cur.execute("PRAGMA table_info(scan_history)").fetchall()}
+        if "completeness" not in hist_cols:
+            cur.execute("ALTER TABLE scan_history ADD COLUMN completeness TEXT NOT NULL DEFAULT 'complete'")
+        if "incomplete_files" not in hist_cols:
+            cur.execute("ALTER TABLE scan_history ADD COLUMN incomplete_files INTEGER NOT NULL DEFAULT 0")
+        if "incomplete_summary" not in hist_cols:
+            cur.execute("ALTER TABLE scan_history ADD COLUMN incomplete_summary TEXT NOT NULL DEFAULT ''")
         self._conn.commit()
 
     def _seed_if_empty(self) -> None:
@@ -119,13 +126,17 @@ class Database:
         duration_seconds: float,
         started_at: datetime,
         finished_at: datetime,
+        completeness: str = "complete",
+        incomplete_files: int = 0,
+        incomplete_summary: str = "",
     ) -> int:
         cur = self._conn.cursor()
         cur.execute(
             """
             INSERT INTO scan_history
-            (scan_type, files_checked, threats_found, duration_seconds, started_at, finished_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            (scan_type, files_checked, threats_found, duration_seconds, started_at, finished_at,
+             completeness, incomplete_files, incomplete_summary)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 scan_type,
@@ -134,6 +145,9 @@ class Database:
                 duration_seconds,
                 started_at.isoformat(),
                 finished_at.isoformat(),
+                completeness or "complete",
+                int(incomplete_files),
+                str(incomplete_summary or "")[:500],
             ),
         )
         self._conn.commit()
@@ -153,6 +167,9 @@ class Database:
                 r["duration_seconds"],
                 datetime.fromisoformat(r["started_at"]),
                 datetime.fromisoformat(r["finished_at"]),
+                completeness=r["completeness"] if "completeness" in r.keys() else "complete",
+                incomplete_files=int(r["incomplete_files"]) if "incomplete_files" in r.keys() else 0,
+                incomplete_summary=r["incomplete_summary"] if "incomplete_summary" in r.keys() else "",
             )
             for r in cur.fetchall()
         ]
