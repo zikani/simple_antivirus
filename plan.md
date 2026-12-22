@@ -784,6 +784,7 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 - [x] 7z Copy streams now require an exact packed/unpacked size match.
 - [x] 7z LZMA1/LZMA2 streams now require both the declared decoded size and a completed decompressor stream; truncated streams are rejected as malformed/incomplete.
 - [x] Added direct regression tests for short Copy data and truncated LZMA2 data.
+- [x] Added truncated LZMA1 regression coverage as well as LZMA2, including the requirement that the decompressor reaches end-of-stream.
 
 ### 19.3 Remaining Phase 2 gates
 
