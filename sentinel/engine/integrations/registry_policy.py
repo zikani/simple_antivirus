@@ -205,6 +205,65 @@ def get_registry_operation_contracts() -> list[dict[str, Any]]:
     return [c.to_dict() for c in REGISTRY_OPERATION_CONTRACTS]
 
 
+REGISTRY_PROTECTION_SCOPE: dict[str, Any] = {
+    "policy_version": REGISTRY_POLICY_VERSION,
+    "default_mode": "audit_only",
+    "kernel_enforcement_enabled": False,
+    "broad_system_wide_blocking_permitted": False,
+    "protected_categories": (
+        {
+            "category": "sentinel_self_defense",
+            "rule_ids": ("REG_SELF_DEFENSE_SERVICE", "REG_SELF_DEFENSE_CONFIG"),
+            "rationale": "Prevent unauthorized disabling or tampering of Sentinel service, driver, and policy keys.",
+            "threat_actor_assumption": "Unelevated or rogue untrusted process attempting security-product tamper (T1562.001).",
+        },
+        {
+            "category": "defender_policy_tamper",
+            "rule_ids": ("REG_DEFENDER_DISABLE_TAMPER",),
+            "rationale": "Alert-only visibility on tampering with built-in OS protection switches.",
+            "threat_actor_assumption": "Post-exploitation defense evasion disabling real-time monitoring (T1562.001).",
+        },
+        {
+            "category": "execution_hijack_and_recovery_inhibition",
+            "rule_ids": ("REG_IFEO_DEBUGGER_HIJACK", "REG_LSA_SECURITY_PACKAGES", "REG_SAFEBOOT_TAMPER", "REG_WINLOGON_SHELL_USERINIT"),
+            "rationale": "Narrowly scoped high-signal persistence and recovery-inhibition keys.",
+            "threat_actor_assumption": "Persistence or safe-mode sabotage (T1546.012, T1547.004, T1547.005, T1562.001).",
+        },
+        {
+            "category": "autorun_and_service_persistence",
+            "rule_ids": ("REG_AUTORUN_HIGH_RISK_PAYLOAD", "REG_AUTORUN_PERSISTENCE", "REG_COM_CLSID_HIJACK", "REG_SERVICE_CREATION_OR_IMAGEPATH"),
+            "rationale": "Audit/alert telemetry for untrusted persistence writes; never blanket-block Run/Services keys.",
+            "threat_actor_assumption": "Untrusted installer or malware establishing logon/service persistence (T1547.001, T1543.003).",
+        },
+    ),
+    "explicit_exclusions": (
+        "Read-only RegNtPreOpenKeyEx / RegNtPostOpenKeyEx operations are never blocked.",
+        "Signed verified system installers under canonical System32/SysWOW64/Servicing paths are evaluated via path+signer, never basename alone.",
+        "General HKCU application settings, MRU keys, and non-security OS configuration are out of scope.",
+    ),
+    "validation_gate": "Kernel CmRegisterCallbackEx enforcement remains disabled pending independent Windows VM validation and rollback testing.",
+}
+
+
+def get_registry_threat_model() -> dict[str, Any]:
+    """Return a JSON-serializable summary of the narrow registry protection scope and threat model."""
+    return {
+        "policy_version": REGISTRY_PROTECTION_SCOPE["policy_version"],
+        "default_mode": REGISTRY_PROTECTION_SCOPE["default_mode"],
+        "kernel_enforcement_enabled": REGISTRY_PROTECTION_SCOPE["kernel_enforcement_enabled"],
+        "broad_system_wide_blocking_permitted": REGISTRY_PROTECTION_SCOPE["broad_system_wide_blocking_permitted"],
+        "protected_categories": [
+            {
+                **cat,
+                "rule_ids": list(cat["rule_ids"]),
+            }
+            for cat in REGISTRY_PROTECTION_SCOPE["protected_categories"]
+        ],
+        "explicit_exclusions": list(REGISTRY_PROTECTION_SCOPE["explicit_exclusions"]),
+        "validation_gate": REGISTRY_PROTECTION_SCOPE["validation_gate"],
+    }
+
+
 class RegistryHive(str, Enum):
     HKLM = "HKLM"
     HKCU = "HKCU"
@@ -1108,6 +1167,7 @@ class RegistryEventSimulator:
 __all__ = [
     "REGISTRY_OPERATION_CONTRACTS",
     "REGISTRY_POLICY_VERSION",
+    "REGISTRY_PROTECTION_SCOPE",
     "RegistryEvaluationDecision",
     "RegistryEventSimulator",
     "RegistryHive",
@@ -1119,6 +1179,7 @@ __all__ = [
     "RegistryRuleAction",
     "default_registry_rules",
     "get_registry_operation_contracts",
+    "get_registry_threat_model",
     "normalize_registry_hive",
     "normalize_registry_key_path",
 ]

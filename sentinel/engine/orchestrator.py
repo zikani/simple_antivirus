@@ -245,6 +245,43 @@ class ScanOrchestrator:
             )
         return snapshots
 
+    def get_detector_inventory(self) -> list[dict[str, Any]]:
+        """Return the §20.5 detector/plugin inventory with budgets, trust tiers, and isolation boundaries."""
+        inventory: list[dict[str, Any]] = []
+        for health in self.get_detector_health():
+            is_builtin = health.trust_level in ("builtin", "trusted", "verified")
+            inventory.append(
+                {
+                    "detector_id": health.detector_id,
+                    "name": health.name,
+                    "version": health.version,
+                    "api_version": health.api_version,
+                    "trust_level": health.trust_level,
+                    "capabilities": list(health.capabilities),
+                    "state": health.state.value,
+                    "loaded_version": health.loaded_version,
+                    "isolation_boundary": (
+                        "bounded_daemon_timeout_worker"
+                        if is_builtin
+                        else "external_untrusted_bounded_worker"
+                    ),
+                    "cancellation_supported": True,
+                    "resource_budget": {
+                        "default_timeout_seconds": float(
+                            getattr(self.config, "default_detector_timeout_seconds", 5.0)
+                        ),
+                        "max_file_size_mb": int(
+                            getattr(self.config, "max_file_size_mb_ceiling", 512)
+                        ),
+                    },
+                    "unsupported_semantics": (
+                        "errors_timeouts_and_unsupported_never_map_to_clean"
+                    ),
+                    "health": health.to_dict(),
+                }
+            )
+        return inventory
+
     def get_executor_telemetry(self) -> dict[str, Any]:
         """Return bounded executor queue, hung-detector, process, and stuck-worker telemetry."""
         return self._timeout_executor.telemetry()

@@ -24,3 +24,31 @@ Sentinel separates privileges across three strict trust zones:
 | **False-positive disruption of critical OS files** | Boot failure or application outage | `telemetry_only` / `audit_only` staging before enforcement; `enforce_known_malicious_only = true`; exclude paging files/system hives/Quarantine paths. |
 | **Driver / AV product conflicts (built-in Windows protection, HVCI)** | Pool corruption, deadlocks, HVCI block | WDK `/W4 /WX`, NX non-paged pool allocations (`POOL_FLAG_NON_PAGED`), Control Flow Guard, zero writable executable code pages. |
 | **Signing key / definition / audit tampering** | Loading malicious driver, poisoned rules, or concealed logs | DPAPI + ACL-protected vault keys, Ed25519/HMAC manifest verification + anti-rollback, SHA-256 hash-chained `ResponseAuditLog`, and `TamperGuard` LKG auto-repair. |
+
+---
+
+## Data Flows & Privacy Boundaries
+
+1. **Kernel → Service:** Bounded fixed-size metadata records only (`volume_serial`, `file_id`, path, size, mtime, PID, `create_time_100ns`, event flags). **No file contents, command lines, or credentials** cross the kernel ring.
+2. **Service → Engine:** Framed Protocol v2 messages over authenticated local IPC (`\\.\pipe\SentinelCoreIPC` on Windows; owner-only Unix socket in tests). No remote telemetry or cloud upload occurs by default.
+3. **Engine → Diagnostics Export:** `export_support_diagnostics()` redacts tokens, secrets, passwords, private keys, session IDs, credentials, file contents, and personal home directory paths by default, enforces `0o600` POSIX permissions, and bounds bundle size deterministically.
+
+## Least-Privilege Permissions
+
+- **Desktop UI / CLI:** Runs as standard user; read-only view of kernel surface controls.
+- **Native Service (`SentinelService.exe`):** Runs as `LocalSystem` solely to connect to Filter Manager communication ports and manage privileged ACL-protected IPC.
+- **Minifilter (`sentinel_minifilter.sys`):** Ring 0, default `telemetry_only`, zero dynamic code loading, zero Python/YARA/network access.
+
+## Known Limitations & Platform Scope
+
+- **Windows 10/11 x64:** Kernel minifilter, WFP callout, ELAM, and SCM service are implemented as source and C11 contract-tested, but remain **`implemented_not_validated`** until WDK compilation, EV/WHQL signing, Driver Verifier, coexistence, and Windows VM soak gates pass.
+- **WSC / MVI Primary AV Registration:** Blocked on external Microsoft MVI enrollment and signed primary AV handover.
+- **Linux / macOS:** User-mode scanners, YARA, archive plugins, quarantine, updater, and watched-folder monitoring only; **no kernel parity** with Windows minifilter/WFP/ELAM.
+
+## Safe Troubleshooting & Incident Recovery
+
+- Verify authoritative protection state via CLI (`python3 -m sentinel.cli.main protection health --json`) or authenticated REST (`/api/v1/protection/health`).
+- Export a redacted support bundle before remediation changes (`export_support_diagnostics()`).
+- Use the emergency disable path (`PolicyLifecycleManager.engage_emergency_disable()` or service kill-switch) to force `observe`/`telemetry_only` mode immediately without rebooting.
+- For Windows boot/driver recovery, follow `docs/kernel/RECOVERY.md` (standard `fltmc unload`, Safe Mode `Start=4`, or WinRE offline hive recovery).
+

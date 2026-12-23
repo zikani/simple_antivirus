@@ -173,6 +173,10 @@ class SentinelEngine:
         """Return health status and execution metrics for all registered detectors."""
         return self.orchestrator.get_detector_health()
 
+    def get_detector_inventory(self) -> list[dict[str, Any]]:
+        """Return structured detector/plugin inventory with trust tiers, budgets, and isolation metadata."""
+        return self.orchestrator.get_detector_inventory()
+
     def get_executor_telemetry(self) -> dict[str, Any]:
         """Return bounded detector executor queue, hung-detector, and stuck-worker telemetry."""
         return self.orchestrator.get_executor_telemetry()

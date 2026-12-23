@@ -148,12 +148,61 @@ def build_cyclonedx_sbom(
     }
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def generate_checksum_manifest(
+    *,
+    sbom_path: Path,
+    extra_paths: tuple[Path, ...] = (
+        PROJECT_ROOT / "data" / "signatures.json",
+        PROJECT_ROOT / "protocol" / "driver_messages.schema.json",
+        PROJECT_ROOT / "protocol" / "policy.schema.json",
+        PROJECT_ROOT / "native" / "sentinel_minifilter" / "package" / "sentinel_minifilter.inf.in",
+    ),
+) -> dict[str, Any]:
+    """Build a deterministic SHA-256 checksum manifest for release inputs and SBOM."""
+    entries: list[dict[str, Any]] = []
+    targets = [sbom_path, *extra_paths]
+    for path in targets:
+        if not path.is_file():
+            continue
+        try:
+            rel = path.resolve().relative_to(PROJECT_ROOT).as_posix()
+        except ValueError:
+            rel = path.name
+        entries.append(
+            {
+                "path": rel,
+                "size_bytes": path.stat().st_size,
+                "sha256": _sha256_file(path),
+            }
+        )
+    entries.sort(key=lambda item: str(item["path"]))
+    return {
+        "schema_version": "1.0.0",
+        "app_version": __version__,
+        "algorithm": "sha256",
+        "artifacts": entries,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output",
         default=str(PROJECT_ROOT / "sbom-cyclonedx.json"),
         help="Destination path for CycloneDX 1.5 JSON SBOM.",
+    )
+    parser.add_argument(
+        "--checksums",
+        default="",
+        help="Optional destination path for deterministic SHA-256 checksum manifest JSON.",
     )
     args = parser.parse_args(argv)
 
@@ -165,8 +214,18 @@ def main(argv: list[str] | None = None) -> int:
         f"Generated CycloneDX {sbom['specVersion']} SBOM at {out_path} "
         f"({len(sbom['components'])} components, app v{__version__})"
     )
+    if args.checksums:
+        chk_path = Path(args.checksums)
+        chk_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest = generate_checksum_manifest(sbom_path=out_path)
+        chk_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(
+            f"Generated SHA-256 checksum manifest at {chk_path} "
+            f"({len(manifest['artifacts'])} artifacts)"
+        )
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+

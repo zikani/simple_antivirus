@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import time
 import tracemalloc
 import zipfile
 from pathlib import Path
 from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.models import ScanProfile, ScanRequest
@@ -102,5 +107,71 @@ def run_benchmark(*, small_files: int = 60, max_workers: int = 4) -> dict[str, A
             engine.shutdown()
 
 
+DEFAULT_PERFORMANCE_BUDGETS: dict[str, float | int] = {
+    "max_cold_seconds": 30.0,
+    "max_warm_seconds": 5.0,
+    "min_cold_files_per_sec": 2.0,
+    "min_warm_files_per_sec": 10.0,
+    "max_peak_memory_cold_kb": 524288.0,  # 512 MiB
+    "max_peak_memory_warm_kb": 262144.0,  # 256 MiB
+    "max_incomplete_count": 0,
+}
+
+
+def evaluate_performance_budgets(
+    results: dict[str, Any],
+    budgets: dict[str, float | int] | None = None,
+) -> dict[str, Any]:
+    """Compare benchmark metrics against explicit regression thresholds (§20.6)."""
+    limits = dict(DEFAULT_PERFORMANCE_BUDGETS if budgets is None else budgets)
+    violations: list[str] = []
+    if float(results.get("cold_seconds", 0.0)) > float(limits["max_cold_seconds"]):
+        violations.append(
+            f"cold_seconds={results.get('cold_seconds')} exceeds {limits['max_cold_seconds']}"
+        )
+    if float(results.get("warm_seconds", 0.0)) > float(limits["max_warm_seconds"]):
+        violations.append(
+            f"warm_seconds={results.get('warm_seconds')} exceeds {limits['max_warm_seconds']}"
+        )
+    if float(results.get("cold_files_per_sec", 0.0)) < float(limits["min_cold_files_per_sec"]):
+        violations.append(
+            f"cold_files_per_sec={results.get('cold_files_per_sec')} below {limits['min_cold_files_per_sec']}"
+        )
+    if float(results.get("warm_files_per_sec", 0.0)) < float(limits["min_warm_files_per_sec"]):
+        violations.append(
+            f"warm_files_per_sec={results.get('warm_files_per_sec')} below {limits['min_warm_files_per_sec']}"
+        )
+    if float(results.get("peak_memory_cold_kb", 0.0)) > float(limits["max_peak_memory_cold_kb"]):
+        violations.append(
+            f"peak_memory_cold_kb={results.get('peak_memory_cold_kb')} exceeds {limits['max_peak_memory_cold_kb']}"
+        )
+    if float(results.get("peak_memory_warm_kb", 0.0)) > float(limits["max_peak_memory_warm_kb"]):
+        violations.append(
+            f"peak_memory_warm_kb={results.get('peak_memory_warm_kb')} exceeds {limits['max_peak_memory_warm_kb']}"
+        )
+    if int(results.get("incomplete_count", 0)) > int(limits["max_incomplete_count"]):
+        violations.append(
+            f"incomplete_count={results.get('incomplete_count')} exceeds {limits['max_incomplete_count']}"
+        )
+    return {
+        "passed": len(violations) == 0,
+        "budgets": limits,
+        "violations": violations,
+    }
+
+
 if __name__ == "__main__":
-    print(json.dumps(run_benchmark(), indent=2))
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-budgets", action="store_true", help="Exit non-zero if a budget is violated.")
+    parser.add_argument("--small-files", type=int, default=60)
+    args = parser.parse_args()
+
+    res = run_benchmark(small_files=args.small_files)
+    res["budget_check"] = evaluate_performance_budgets(res)
+    print(json.dumps(res, indent=2))
+    if args.check_budgets and not res["budget_check"]["passed"]:
+        sys.exit(1)
+
