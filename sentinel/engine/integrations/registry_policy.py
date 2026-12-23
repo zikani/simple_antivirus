@@ -113,6 +113,10 @@ class RegistryOperationContract:
     block_capable: bool
     rollback_supported: bool
     callback_validation_status: str = "implemented_not_validated"
+    irql_limit: str = "APC_LEVEL"
+    transaction_semantics: str = "audit_only_commit_unvalidated"
+    failure_behavior: str = "fail_open_audit_log_only"
+    altitude_requirement: str = "TBD_MICROSOFT_ASSIGNED_ALTITUDE"
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -219,6 +223,45 @@ class RegistryRuleAction(str, Enum):
     BLOCK = "block"
 
 
+def normalize_registry_key_path(key_path: str) -> str:
+    """Canonicalize a registry key path for consistent rule evaluation (§20.4).
+
+    Normalizes slash direction, collapses redundant separators, resolves safe
+    relative ``.``/``..`` traversal segments, removes trailing backslashes,
+    and strips null bytes so rules evaluate canonical object identity rather
+    than raw string prefixes.
+    """
+    raw = str(key_path or "").replace("\x00", "").replace("/", "\\").strip()
+    if not raw:
+        return ""
+    leading_backslash = raw.startswith("\\")
+    parts: list[str] = []
+    for seg in raw.split("\\"):
+        if not seg or seg == ".":
+            continue
+        if seg == "..":
+            if parts and parts[-1].lower() not in (
+                "registry",
+                "hklm",
+                "hkcu",
+                "hkcr",
+                "hku",
+                "hkcc",
+                "hkey_local_machine",
+                "hkey_current_user",
+                "hkey_classes_root",
+                "hkey_users",
+                "hkey_current_config",
+            ):
+                parts.pop()
+            continue
+        parts.append(seg)
+    if not parts:
+        return "\\" if leading_backslash else ""
+    prefix = "\\" if leading_backslash else ""
+    return prefix + "\\".join(parts)
+
+
 def normalize_registry_hive(key_path: str, explicit_hive: str = "") -> RegistryHive:
     raw_h = (explicit_hive or "").strip().upper()
     if raw_h in ("HKLM", "HKEY_LOCAL_MACHINE", "MACHINE"):
@@ -232,10 +275,10 @@ def normalize_registry_hive(key_path: str, explicit_hive: str = "") -> RegistryH
     if raw_h in ("HKCC", "HKEY_CURRENT_CONFIG"):
         return RegistryHive.HKCC
 
-    norm = key_path.replace("/", "\\").strip().lower()
-    if norm.startswith("\\registry\\machine\\") or norm.startswith("hklm\\") or norm.startswith("hkey_local_machine\\"):
+    norm = normalize_registry_key_path(key_path).lower()
+    if norm.startswith("\\registry\\machine\\") or norm == "\\registry\\machine" or norm.startswith("hklm\\") or norm.startswith("hkey_local_machine\\"):
         return RegistryHive.HKLM
-    if norm.startswith("\\registry\\user\\"):
+    if norm.startswith("\\registry\\user\\") or norm == "\\registry\\user":
         return RegistryHive.HKCU if "_classes" not in norm else RegistryHive.HKCR
     if norm.startswith("hkcu\\") or norm.startswith("hkey_current_user\\"):
         return RegistryHive.HKCU
@@ -320,7 +363,7 @@ class RegistryRule:
             if not (hive == RegistryHive.KERNEL_REGISTRY and RegistryHive.HKLM in self.hive_constraints):
                 return False, False
 
-        norm_key = key_path.replace("/", "\\").strip()
+        norm_key = normalize_registry_key_path(key_path)
         if not re.search(self.key_pattern, norm_key, re.IGNORECASE):
             return False, False
 
@@ -1077,4 +1120,5 @@ __all__ = [
     "default_registry_rules",
     "get_registry_operation_contracts",
     "normalize_registry_hive",
+    "normalize_registry_key_path",
 ]

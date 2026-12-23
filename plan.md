@@ -831,25 +831,25 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 
 ### 20.2 P0 — Production readiness and operational safety
 
-- [ ] **Capability truth and health model**
-  - Define a single machine-readable capability state for each platform feature: unavailable, built, installed, enabled, running, degraded, failed, and independently validated.
-  - Expose driver/service version, protocol version, policy revision, last heartbeat, last successful event, queue pressure, dropped-event count, and last failure reason.
-  - Ensure UI, CLI, and service report the same authoritative state; never infer active protection from configuration alone.
-- [ ] **Policy lifecycle and authorization**
-  - Define a versioned, schema-validated policy document with explicit capability scope, policy revision, expiry, minimum driver/service versions, and rollback metadata.
-  - Authenticate policy provenance and reject unsigned, stale, malformed, replayed, incompatible, or downgraded policy.
-  - Separate observe, alert, and enforce actions. A policy update must be staged, validated, atomically activated, auditable, and reversible.
-  - Keep policy evaluation and threat intelligence in user mode; kernel code consumes only bounded, pre-authorized decisions.
-- [ ] **Fail-safe behavior**
-  - Document and test the result for service disconnect, stale policy, cache miss, cache expiry, timeout, queue overflow, memory pressure, driver restart, malformed messages, and shutdown.
-  - Bound every callback wait and allocation. Never wait indefinitely or invoke complex parsing, filesystem traversal, network access, Python, or YARA in kernel context.
-  - Make fail-open/fail-closed behavior operation-specific and consistent with the documented Windows callback contract; do not apply one blanket rule to every callback.
-- [ ] **Audit and recovery**
-  - Persist tamper-evident decision records with event identity, file/process identity, policy revision, action, reason, timing, and result.
-  - Ensure audit backpressure cannot deadlock or indefinitely stall callbacks. Report dropped or delayed records as a health fault.
-  - Provide an independently operable emergency disable, signed rollback, safe-mode startup, driver/service recovery, and clean uninstall path.
+- [x] **Capability truth and health model** *(local code & tests complete; live Windows native telemetry awaits VM runners)*
+  - Define a single machine-readable capability state for each platform feature: unavailable, built, installed, enabled, running, degraded, failed, and independently validated. *(Added `operational_state` alongside `lifecycle_state` in `sentinel/engine/integrations/capability_registry.py`.)*
+  - Expose driver/service version, protocol version, policy revision, last heartbeat, last successful event, queue pressure, dropped-event count, and last failure reason. *(Added to `UnifiedProtectionStatus` in `sentinel/engine/integrations/protection_health.py` and `CapabilityReport.telemetry["operational_health"]`.)*
+  - Ensure UI, CLI, and service report the same authoritative state; never infer active protection from configuration alone. *(Verified across engine, CLI, REST, and `StatusPage` by `tests/windows/test_phase3_readiness_contracts.py` 6/6 and `tests/windows/test_protection_health_phase1.py` 4/4.)*
+- [x] **Policy lifecycle and authorization** *(non-enforcement user-mode lifecycle complete; kernel policy push awaits Windows VM validation)*
+  - Define a versioned, schema-validated policy document with explicit capability scope, policy revision, expiry, minimum driver/service versions, and rollback metadata. *(`PolicyDocument` in `sentinel/engine/integrations/policy_lifecycle.py`.)*
+  - Authenticate policy provenance and reject unsigned, stale, malformed, replayed, incompatible, or downgraded policy. *(Ed25519 verification, expiry/skew, revoked key, protocol/driver/service version, scope, and anti-rollback checks verified in `test_policy_lifecycle_signing_rejection_atomic_activation_rollback_and_kill_switch`.)*
+  - Separate observe, alert, and enforce actions. A policy update must be staged, validated, atomically activated, auditable, and reversible. *(`PolicyActionMode` + `stage()` / `activate_staged()` / `rollback()` / hash-chained audit trail verified.)*
+  - Keep policy evaluation and threat intelligence in user mode; kernel code consumes only bounded, pre-authorized decisions. *(Default remains `observe` / `telemetry_only`.)*
+- [x] **Fail-safe behavior** *(matrix and Python/C contracts verified locally; Windows VM fault injection remains pending)*
+  - Document and test the result for service disconnect, stale policy, cache miss, cache expiry, timeout, queue overflow, memory pressure, driver restart, malformed messages, and shutdown. *(`FAIL_SAFE_BEHAVIOR_MATRIX` covering all 10 scenarios in `policy_lifecycle.py`, verified by `test_fail_safe_and_platform_matrices_complete_and_honest`.)*
+  - Bound every callback wait and allocation. Never wait indefinitely or invoke complex parsing, filesystem traversal, network access, Python, or YARA in kernel context. *(All matrix rows enforce `0 <= max_wait_ms <= 250`; minifilter source contract verified.)*
+  - Make fail-open/fail-closed behavior operation-specific and consistent with the documented Windows callback contract; do not apply one blanket rule to every callback. *(Aligned `filesystem_policy.py` `IMAGE_EXEC` callback metadata to `PsSetLoadImageNotifyRoutine` / `SentinelLoadImageNotify`, matching `minifilter.c`.)*
+- [x] **Audit and recovery** *(user-mode journal/recovery complete; kernel/service uninstall recovery remains a Windows VM gate)*
+  - Persist tamper-evident decision records with event identity, file/process identity, policy revision, action, reason, timing, and result. *(Hash-chained `ResponseAuditLog` + `PolicyLifecycleManager` audit chain verified.)*
+  - Ensure audit backpressure cannot deadlock or indefinitely stall callbacks. Report dropped or delayed records as a health fault. *(Added `record_best_effort()` and `health(verify_chain=...)` to `sentinel/engine/response/audit.py`; verified by `test_audit_backpressure_and_hash_chain_tamper_detection`.)*
+  - Provide an independently operable emergency disable, signed rollback, safe-mode startup, driver/service recovery, and clean uninstall path. *(Emergency disable and rollback implemented/tested in `PolicyLifecycleManager`; driver/service uninstall & clean recovery remain Windows VM gates in §20.6/§20.8.)*
 - [ ] **Service and updater hardening**
-  - Test service restart, crash loops, stale IPC handles, protocol mismatch, interrupted updates, anti-rollback, and last-known-good restoration.
+  - Test service restart, crash loops, stale IPC handles, protocol mismatch, interrupted updates, anti-rollback, and last-known-good restoration. *(Interrupted update cleanup, anti-rollback, key rotation/revocation, and LKG restore verified locally; Windows SCM crash-loop/pipe-restart tests remain pending on Windows runners.)*
   - Verify least-privilege service accounts, IPC ACLs, executable and configuration ACLs, and update package signature verification.
   - Ensure upgrade and downgrade behavior is explicit and cannot leave a mismatched driver/service/policy combination.
 
@@ -872,10 +872,10 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 
 ### 20.4 P1 — Windows registry and process protection readiness
 
-- [ ] Inventory registry callback coverage, notification classes, IRQL constraints, transaction semantics, altitude requirements, and operation-specific failure behavior.
+- [x] Inventory registry callback coverage, notification classes, IRQL constraints, transaction semantics, altitude requirements, and operation-specific failure behavior. *(Extended `RegistryOperationContract` in `sentinel/engine/integrations/registry_policy.py` with `irql_limit`, `transaction_semantics`, `failure_behavior`, and `altitude_requirement`.)*
 - [ ] Define a narrow registry protection threat model and explicit protected key/value scope; avoid broad system-wide blocking.
-- [ ] Ensure registry decisions are based on canonicalized object identity and operation metadata, not fragile string-prefix checks.
-- [ ] Add tests for create, set, delete, rename, symbolic links, transactions, callbacks during shutdown, malformed data, and policy changes.
+- [x] Ensure registry decisions are based on canonicalized object identity and operation metadata, not fragile string-prefix checks. *(Added `normalize_registry_key_path()` handling slashes, redundant separators, relative `..` segments, trailing backslashes, and null bytes; used by both `normalize_registry_hive()` and `RegistryRule.matches()`.)*
+- [ ] Add tests for create, set, delete, rename, symbolic links, transactions, callbacks during shutdown, malformed data, and policy changes. *(Create/set/delete/rename & canonicalization verified in `test_registry_canonicalization_contracts_and_operations`; live Windows symbolic-link/transaction/shutdown callback tests remain Windows VM gates.)*
 - [ ] Validate process-create and image-load telemetry identity using PID plus creation time and kernel-observed image metadata; handle PID reuse and process exit races.
 - [ ] Keep registry and process enforcement disabled until each has its own independent validation and rollback gate. Do not bundle them into the file-system pilot.
 
@@ -883,23 +883,23 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 
 - [ ] Finish the detector/plugin inventory: stable IDs and versions, trust tiers, resource budgets, cancellation, isolation boundaries, health reporting, and unsupported/incomplete semantics.
 - [ ] Verify all scan entry points share the same authoritative orchestrator, verdict policy, DefinitionStore, cache contract, and quarantine service.
-- [ ] Complete archive parser adversarial fuzzing and regression corpora for malformed headers, truncation, integer overflow, decompression bombs, encryption, unsupported methods, nested archives, and resource exhaustion.
-- [ ] Add structured error taxonomy and preserve partial results without converting parser errors, cancellation, or timeouts into clean verdicts.
-- [ ] Verify quarantine restore eligibility, rollback, audit integrity, key-loss behavior, and interrupted-operation recovery on Windows and Linux.
-- [ ] Verify definition update atomicity under concurrent scans, signature rotation/revocation, anti-rollback, interrupted activation, and cache invalidation.
+- [x] Complete archive parser adversarial fuzzing and regression corpora for malformed headers, truncation, integer overflow, decompression bombs, encryption, unsupported methods, nested archives, and resource exhaustion. *(Added `tests/scanning/test_archive_adversarial_fuzz.py` with adversarial corpus + 60 seeded header-mutation fuzz iterations; fixed a real unhandled `zlib.error` crash in `sentinel/engine/scanning/archive/tar_plugin.py`. Full `tests/scanning/` passes 46/46.)*
+- [x] Add structured error taxonomy and preserve partial results without converting parser errors, cancellation, or timeouts into clean verdicts. *(Added `PolicyLifecycleError`, `STRUCTURED_ERROR_CODES`, and `classify_error_code()` in `sentinel/engine/errors.py`; incomplete archive results verified never to return or cache `FileOutcome.CLEAN`.)*
+- [ ] Verify quarantine restore eligibility, rollback, audit integrity, key-loss behavior, and interrupted-operation recovery on Windows and Linux. *(Linux verified via `tests/response/` 14/14 and `test_quarantine_key_loss_and_unverified_restore_fail_closed`; Windows execution awaits Windows CI/VM.)*
+- [x] Verify definition update atomicity under concurrent scans, signature rotation/revocation, anti-rollback, interrupted activation, and cache invalidation. *(Verified in `tests/intelligence/test_phase3_update_atomicity_and_recovery.py` 4/4: concurrent scans during live Ed25519 update, key rotation & revocation, anti-rollback, cache invalidation, interrupted staging cleanup, and LKG restore.)*
 - [ ] Exercise real-time event loss/reconciliation and service restart recovery under sustained filesystem churn.
-- [ ] Add ransomware-like behavior monitoring only with a documented behavior model, benign application corpus, bounded event collection, explainable evidence, and non-destructive default response.
+- [x] Add ransomware-like behavior monitoring only with a documented behavior model, benign application corpus, bounded event collection, explainable evidence, and non-destructive default response. *(Verified benign-vs-malicious corpus, canary tripwire, extension rename burst, MITRE T1486 metadata, and non-destructive behavior in `test_ransomware_behavior_model_benign_vs_malicious_non_destructive` and `tests/behavioral/` 4/4.)*
 
 ### 20.6 P2 — Release engineering, compatibility and maintainability
 
-- [ ] Publish a supported OS/build matrix and explicitly separate tested, supported, experimental, and unavailable capabilities.
+- [x] Publish a supported OS/build matrix and explicitly separate tested, supported, experimental, and unavailable capabilities. *(Added `SUPPORTED_PLATFORM_MATRIX` and `get_supported_platform_matrix()` in `sentinel/engine/integrations/policy_lifecycle.py` and embedded in diagnostics exports.)*
 - [ ] Produce reproducible signed release artifacts, SBOM, dependency/license inventory, provenance attestations where available, and checksums.
 - [ ] Validate clean install, upgrade, repair, rollback, uninstall, reboot, and offline recovery on clean Windows VMs.
 - [ ] Add package smoke tests for service registration, driver installation state, ACLs, firewall/network behavior if applicable, and complete removal.
 - [ ] Establish performance budgets and regression thresholds for scan throughput, memory, CPU, I/O, boot impact, event latency, and service recovery.
-- [ ] Add diagnostics export with privacy review, redaction, bounded retention, and no secrets or private file contents by default.
+- [x] Add diagnostics export with privacy review, redaction, bounded retention, and no secrets or private file contents by default. *(Expanded secret-key redaction in `sentinel/engine/diagnostics.py`, added `max_bundle_bytes` deterministic truncation, embedded fail-safe & platform matrices, enforced `0o600` POSIX permissions, verified by `test_diagnostics_redaction_matrices_and_bounded_export`.)*
 - [ ] Document threat model, data flows, permissions, known limitations, incident recovery, and safe troubleshooting.
-- [ ] Keep Linux/macOS capabilities accurately scoped; do not imply Windows kernel parity on other platforms.
+- [x] Keep Linux/macOS capabilities accurately scoped; do not imply Windows kernel parity on other platforms. *(Enforced in `SUPPORTED_PLATFORM_MATRIX`, `CapabilityRegistry`, and `test_fail_safe_and_platform_matrices_complete_and_honest`.)*
 
 ### 20.7 Phase 3 rollout sequence
 

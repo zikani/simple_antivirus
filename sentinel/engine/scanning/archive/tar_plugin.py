@@ -8,6 +8,7 @@ import lzma
 import os
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Callable
 
@@ -154,7 +155,7 @@ class TarCompressedPlugin(ArchivePlugin):
                             )
                             return outcome
                         dst.write(chunk)
-            except (EOFError, OSError, lzma.LZMAError, ValueError) as exc:
+            except (EOFError, OSError, lzma.LZMAError, zlib.error, ValueError) as exc:
                 outcome.corrupt_error = f"Corrupt compressed stream: {exc}"
                 outcome.partial_scan = True
                 outcome.uninspected_reasons.append(outcome.corrupt_error)

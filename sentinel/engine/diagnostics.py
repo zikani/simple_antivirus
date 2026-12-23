@@ -38,12 +38,18 @@ _SECRET_KEY_SUBSTRINGS = (
     "passphrase",
     "private_key",
     "api_key",
+    "x-api-key",
     "authorization",
     "cookie",
     "hmac_key",
     "master_key",
     "signing_key",
+    "session_id",
+    "credential",
+    "jwt",
 )
+
+DEFAULT_MAX_DIAGNOSTICS_BYTES = 2 * 1024 * 1024
 
 _CONTENT_KEY_SUBSTRINGS = (
     "content_base64",
@@ -261,6 +267,8 @@ def collect_support_diagnostics(
         "pipeline_backpressure": backpressure,
         "protection_health": protection,
         "capabilities": caps,
+        "fail_safe_matrix": _load_fail_safe_matrix(),
+        "supported_platform_matrix": _load_platform_matrix(),
         "self_defense": self_defense,
         "incident_timeline": timeline,
     }
@@ -274,6 +282,24 @@ def collect_support_diagnostics(
     return payload
 
 
+def _load_fail_safe_matrix() -> list[dict[str, Any]]:
+    try:
+        from sentinel.engine.integrations.policy_lifecycle import get_fail_safe_behavior_matrix
+
+        return get_fail_safe_behavior_matrix()
+    except Exception:
+        return []
+
+
+def _load_platform_matrix() -> list[dict[str, Any]]:
+    try:
+        from sentinel.engine.integrations.policy_lifecycle import get_supported_platform_matrix
+
+        return get_supported_platform_matrix()
+    except Exception:
+        return []
+
+
 def export_support_diagnostics(
     output_path: Path | str,
     engine: "SentinelEngine",
@@ -284,6 +310,7 @@ def export_support_diagnostics(
     include_windows_diagnostics: bool = False,
     signatures_path: Optional[Path | str] = None,
     redact: bool = True,
+    max_bundle_bytes: int = DEFAULT_MAX_DIAGNOSTICS_BYTES,
 ) -> dict[str, Any]:
     """Collect and atomically write support diagnostics JSON with restrictive permissions."""
     dest = Path(output_path)
@@ -301,6 +328,18 @@ def export_support_diagnostics(
         redact=redact,
     )
     serialized = json.dumps(bundle, indent=2, sort_keys=False)
+    encoded_len = len(serialized.encode("utf-8")) + 1
+    if max_bundle_bytes > 0 and encoded_len > max_bundle_bytes:
+        # Bound retention deterministically by trimming incident timeline events.
+        trimmed = dict(bundle)
+        tl = trimmed.get("incident_timeline")
+        if isinstance(tl, dict) and isinstance(tl.get("events"), list):
+            trimmed["incident_timeline"] = {**tl, "events": [], "truncated_for_size": True}
+        elif isinstance(tl, list):
+            trimmed["incident_timeline"] = []
+        trimmed["truncated_for_size"] = True
+        serialized = json.dumps(trimmed, indent=2, sort_keys=False)
+        encoded_len = len(serialized.encode("utf-8")) + 1
 
     fd, tmp_name = tempfile.mkstemp(prefix=".sentinel_diag_", suffix=".tmp", dir=str(dest.parent))
     tmp_path = Path(tmp_name)
@@ -322,5 +361,5 @@ def export_support_diagnostics(
         "output_path": str(dest),
         "schema_version": DIAGNOSTICS_SCHEMA_VERSION,
         "redacted": bool(redact),
-        "bytes_written": len(serialized.encode("utf-8")) + 1,
+        "bytes_written": encoded_len,
     }

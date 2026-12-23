@@ -37,6 +37,9 @@ class ResponseAuditLog:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._dropped_records = 0
+        self._write_errors = 0
+        self._last_error: Optional[str] = None
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -218,3 +221,52 @@ class ResponseAuditLog:
             )
             for r in rows
         ]
+
+    def record_best_effort(
+        self,
+        *,
+        action: str,
+        entry_id: str,
+        original_path: str,
+        sha256: str,
+        state: str,
+        success: bool,
+        details: str = "",
+    ) -> bool:
+        """Persist an audit entry without stalling or crashing callers on DB pressure."""
+        try:
+            self.record(
+                action=action,
+                entry_id=entry_id,
+                original_path=original_path,
+                sha256=sha256,
+                state=state,
+                success=success,
+                details=details,
+            )
+            return True
+        except Exception as exc:
+            with self._lock:
+                self._dropped_records += 1
+                self._write_errors += 1
+                self._last_error = str(exc)
+            return False
+
+    def health(self, *, verify_chain: bool = False) -> dict[str, object]:
+        """Return operational health and backpressure counters for the audit journal."""
+        with self._lock:
+            dropped = self._dropped_records
+            write_errors = self._write_errors
+            last_error = self._last_error
+        chain_ok: Optional[bool] = None
+        chain_error: Optional[str] = None
+        if verify_chain:
+            chain_ok, chain_error = self.verify_chain()
+        healthy = dropped == 0 and write_errors == 0 and (chain_ok is not False)
+        return {
+            "healthy": healthy,
+            "dropped_records": dropped,
+            "write_errors": write_errors,
+            "last_error": last_error or chain_error,
+            "chain_valid": chain_ok,
+        }

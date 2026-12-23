@@ -134,8 +134,8 @@ FILESYSTEM_OPERATION_CONTRACTS: tuple[FilesystemOperationContract, ...] = (
     ),
     FilesystemOperationContract(
         operation=FilesystemOperation.IMAGE_EXEC.value,
-        irp_major_function="PsSetLoadImageNotifyRoutineEx",
-        pre_post_callbacks=("SentinelImageLoadNotify",),
+        irp_major_function="PsSetLoadImageNotifyRoutine",
+        pre_post_callbacks=("SentinelLoadImageNotify",),
         irql_limit="PASSIVE_LEVEL",
         paging_io_behavior="not_applicable_image_section_mapping",
         reparse_and_ads_policy="prefer_canonical_file_object_name_reject_symlink_escape",

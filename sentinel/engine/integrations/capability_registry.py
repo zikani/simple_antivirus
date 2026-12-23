@@ -47,6 +47,19 @@ _LIFECYCLE_STATES = frozenset(
     }
 )
 
+_OPERATIONAL_STATES = frozenset(
+    {
+        "unavailable",
+        "built",
+        "installed",
+        "enabled",
+        "running",
+        "degraded",
+        "failed",
+        "independently_validated",
+    }
+)
+
 
 @dataclass(frozen=True)
 class CapabilityRecord:
@@ -66,6 +79,7 @@ class CapabilityRecord:
     validation_evidence: str = ""
     reasons: tuple[str, ...] = field(default_factory=tuple)
     lifecycle_state: str = ""
+    operational_state: str = ""
     evidence_matrix: dict[str, bool] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -76,6 +90,10 @@ class CapabilityRecord:
             object.__setattr__(self, "lifecycle_state", derived)
         elif self.lifecycle_state not in _LIFECYCLE_STATES:
             raise ValueError(f"Invalid lifecycle_state: {self.lifecycle_state!r}")
+        if not self.operational_state:
+            object.__setattr__(self, "operational_state", _derive_operational_state(self))
+        elif self.operational_state not in _OPERATIONAL_STATES:
+            raise ValueError(f"Invalid operational_state: {self.operational_state!r}")
         if not self.evidence_matrix:
             object.__setattr__(self, "evidence_matrix", _derive_evidence_matrix(self))
 
@@ -108,6 +126,27 @@ def _derive_lifecycle_state(rec: CapabilityRecord) -> str:
     if rec.registered:
         return "registered"
     return "installed"
+
+
+def _derive_operational_state(rec: CapabilityRecord) -> str:
+    """Map multi-axis capability truth to §20.2 operational state taxonomy."""
+    if not rec.implemented or rec.mode in ("deferred", "blocked"):
+        return "unavailable"
+    if not rec.supported and not rec.running and not rec.registered:
+        return "unavailable"
+    if rec.last_error and not rec.healthy and rec.mode in ("disabled", "degraded") and rec.running:
+        return "failed"
+    if rec.mode == "degraded" or (rec.running and not rec.healthy):
+        return "degraded"
+    if rec.validated and rec.running and rec.healthy:
+        return "independently_validated"
+    if rec.running and rec.healthy:
+        return "running"
+    if rec.registered and rec.mode in ("active", "audit_only", "controlled_enforce", "on_demand"):
+        return "enabled"
+    if rec.registered:
+        return "installed"
+    return "built"
 
 
 def _derive_evidence_matrix(rec: CapabilityRecord) -> dict[str, bool]:
@@ -594,6 +633,20 @@ class CapabilityRegistry:
         telemetry: dict[str, Any] = {
             "policy_mode": policy_mode,
             "cache_epoch": cache_epoch,
+            "operational_health": {
+                "state": unified.state,
+                "driver_version": unified.driver_version,
+                "service_version": unified.service_version,
+                "protocol_version": unified.protocol_version,
+                "policy_revision": unified.policy_revision,
+                "last_heartbeat_utc": unified.last_heartbeat_utc,
+                "last_successful_event_utc": unified.last_successful_event_utc,
+                "queue_depth": unified.queue_depth,
+                "queue_capacity": unified.queue_capacity,
+                "queue_pressure": unified.queue_pressure,
+                "dropped_event_count": unified.dropped_event_count,
+                "last_failure_reason": unified.last_failure_reason,
+            },
             "transport": transport_metrics,
             "correlator": correlator_metrics,
             "registry": registry_stats,

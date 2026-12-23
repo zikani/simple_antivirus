@@ -62,6 +62,17 @@ class UnifiedProtectionStatus:
     native: dict[str, Any] = field(default_factory=dict)
     windows: dict[str, Any] = field(default_factory=dict)
     pipeline_backpressure: dict[str, int] = field(default_factory=dict)
+    driver_version: str = ""
+    service_version: str = ""
+    protocol_version: int = 2
+    policy_revision: int = 0
+    last_heartbeat_utc: str = ""
+    last_successful_event_utc: str = ""
+    queue_depth: int = 0
+    queue_capacity: int = 0
+    queue_pressure: float = 0.0
+    dropped_event_count: int = 0
+    last_failure_reason: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -100,6 +111,17 @@ class UnifiedProtectionStatus:
             "native": dict(self.native),
             "windows": dict(self.windows),
             "pipeline_backpressure": dict(self.pipeline_backpressure),
+            "driver_version": self.driver_version,
+            "service_version": self.service_version,
+            "protocol_version": self.protocol_version,
+            "policy_revision": self.policy_revision,
+            "last_heartbeat_utc": self.last_heartbeat_utc,
+            "last_successful_event_utc": self.last_successful_event_utc,
+            "queue_depth": self.queue_depth,
+            "queue_capacity": self.queue_capacity,
+            "queue_pressure": self.queue_pressure,
+            "dropped_event_count": self.dropped_event_count,
+            "last_failure_reason": self.last_failure_reason,
         }
 
 
@@ -339,6 +361,64 @@ def aggregate_protection_health(
         }
 
     diagnostics.extend(audit.get("notes") or ())
+    backpressure = get_pipeline_backpressure_metrics()
+
+    # Derive §20.2 operational telemetry truthfully without inventing connected state.
+    bridge_queue_depth = 0
+    bridge_queue_capacity = 0
+    bridge_drops = 0
+    bridge_policy_rev = 0
+    bridge_protocol_ver = 2
+    bridge_last_hb = str(audit.get("last_heartbeat_utc") or rt_dict.get("last_heartbeat_utc") or "")
+    bridge_last_ev = str(audit.get("last_successful_event_utc") or rt_dict.get("last_successful_event_utc") or "")
+    driver_ver = str(audit.get("driver_version") or rt_dict.get("driver_version") or "")
+    service_ver = str(audit.get("service_version") or rt_dict.get("service_version") or "")
+
+    parity_mgr = getattr(engine, "_parity_manager", None) if engine is not None else None
+    if parity_mgr is not None:
+        try:
+            bh = parity_mgr.bridge.get_health()
+            bridge_queue_depth = int(getattr(bh, "queue_depth", 0) or 0)
+            bridge_queue_capacity = int(getattr(bh, "queue_capacity", 0) or 0)
+            bridge_drops = int(getattr(bh, "overflow_drops", 0) or 0)
+            bridge_policy_rev = int(getattr(bh, "active_policy_version", 0) or 0)
+        except Exception:
+            pass
+        try:
+            from sentinel.engine.integrations.windows.protocol import PROTOCOL_VERSION as _PROTO_VER
+
+            bridge_protocol_ver = int(_PROTO_VER)
+        except Exception:
+            pass
+
+    rt_queue_depth = int(rt_dict.get("queue_depth", 0) or 0)
+    rt_queue_cap = int(rt_dict.get("queue_maxsize", 0) or 0)
+    rt_drops = int(rt_dict.get("dropped_events", 0) or rt_dict.get("unrecovered_drops", 0) or 0)
+    bp_queue_depth = int(backpressure.get("queue_depth", 0) or 0)
+    bp_drops = int(backpressure.get("dropped_events", 0) or 0)
+
+    eff_queue_depth = max(bridge_queue_depth, rt_queue_depth, bp_queue_depth)
+    eff_queue_capacity = max(bridge_queue_capacity, rt_queue_cap, 0)
+    eff_queue_pressure = (
+        round(min(1.0, eff_queue_depth / eff_queue_capacity), 4)
+        if eff_queue_capacity > 0
+        else 0.0
+    )
+    eff_dropped = bridge_drops + rt_drops + bp_drops
+    eff_policy_rev = int(
+        audit.get("policy_revision")
+        or rt_dict.get("policy_revision")
+        or bridge_policy_rev
+        or 0
+    )
+    eff_protocol_ver = int(audit.get("protocol_version") or bridge_protocol_ver)
+    dedup_reasons = tuple(dict.fromkeys(reasons))
+    last_failure_reason: Optional[str] = (
+        eff_update_error
+        or (eff_rem_error if not eff_rem_ready else None)
+        or (str(rt_dict.get("last_error")) if rt_dict.get("last_error") else None)
+        or (dedup_reasons[0] if state in ("degraded", "error") and dedup_reasons else None)
+    )
 
     return UnifiedProtectionStatus(
         state=state,
@@ -370,10 +450,21 @@ def aggregate_protection_health(
         defender_active=defender_active,
         os_supported=os_supported,
         os_build=os_build,
-        reasons=tuple(dict.fromkeys(reasons)),
+        reasons=dedup_reasons,
         diagnostics=tuple(dict.fromkeys(diagnostics)),
         realtime=rt_dict,
         native=audit,
         windows=win_dict,
-        pipeline_backpressure=get_pipeline_backpressure_metrics(),
+        pipeline_backpressure=backpressure,
+        driver_version=driver_ver,
+        service_version=service_ver,
+        protocol_version=eff_protocol_ver,
+        policy_revision=eff_policy_rev,
+        last_heartbeat_utc=bridge_last_hb,
+        last_successful_event_utc=bridge_last_ev,
+        queue_depth=eff_queue_depth,
+        queue_capacity=eff_queue_capacity,
+        queue_pressure=eff_queue_pressure,
+        dropped_event_count=eff_dropped,
+        last_failure_reason=last_failure_reason,
     )
