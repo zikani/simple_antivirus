@@ -214,3 +214,149 @@ def test_event_normalizer_v2_and_correlator_routes_registry_without_os_lstat(mon
     finally:
         correlator.close()
         engine.shutdown()
+
+
+def test_unix_transport_disconnect_partial_eof_timeout_and_reconnect() -> None:
+    import pytest
+    from sentinel.engine.integrations.windows.protocol import ProtocolValidationError
+
+    # 1. Partial frame EOF disconnects cleanly and drops socket reference
+    srv_sock, cli_sock = socket.socketpair()
+    srv_sock.settimeout(2.0)
+    cli_sock.settimeout(2.0)
+
+    def _send_partial_and_close() -> None:
+        buf = bytearray()
+        while len(buf) < BinaryProtocolCodec.IPC_MESSAGE_SIZE:
+            part = srv_sock.recv(BinaryProtocolCodec.IPC_MESSAGE_SIZE - len(buf))
+            if not part:
+                break
+            buf.extend(part)
+        srv_sock.sendall(b"\x01\x02\x03\x04")
+        srv_sock.close()
+
+    t = threading.Thread(target=_send_partial_and_close, daemon=True)
+    t.start()
+    transport = UnixDomainServiceTransport("/tmp/nonexistent-sentinel.sock", timeout_seconds=1.0)
+    transport._sock = cli_sock
+    with pytest.raises(ProtocolValidationError) as exc_info:
+        transport.poll_event()
+    assert exc_info.value.status_code == StatusCode.DISCONNECTED
+    assert transport._sock is None
+    t.join(timeout=1.0)
+
+    # 2. Timeout disconnects cleanly without leaking socket
+    srv2, cli2 = socket.socketpair()
+    cli2.settimeout(0.05)
+    transport._sock = cli2
+    try:
+        with pytest.raises(ProtocolValidationError) as exc_to:
+            transport.poll_event()
+        assert exc_to.value.status_code == StatusCode.DISCONNECTED
+        assert transport._sock is None
+    finally:
+        srv2.close()
+
+    # 3. After disconnect, reconnect to fresh socketpair succeeds
+    srv3, cli3 = socket.socketpair()
+    srv3.settimeout(2.0)
+    cli3.settimeout(2.0)
+
+    def _reply_empty() -> None:
+        req = bytearray()
+        while len(req) < BinaryProtocolCodec.IPC_MESSAGE_SIZE:
+            chunk = srv3.recv(BinaryProtocolCodec.IPC_MESSAGE_SIZE - len(req))
+            if not chunk:
+                return
+            req.extend(chunk)
+        parsed = BinaryProtocolCodec.decode_ipc_message(bytes(req))
+        empty = DriverMessage(
+            protocol_version=PROTOCOL_VERSION,
+            message_type=MessageType.EVENT_EMPTY,
+            payload_length=0,
+            request_id=parsed.request_id,
+            correlation_id="engine-poll",
+            timestamp_utc_ns=time.time_ns(),
+        )
+        srv3.sendall(BinaryProtocolCodec.encode_ipc_message(empty))
+
+    t3 = threading.Thread(target=_reply_empty, daemon=True)
+    t3.start()
+    try:
+        transport._sock = cli3
+        assert transport.poll_event() is None
+    finally:
+        transport.close()
+        srv3.close()
+        t3.join(timeout=1.0)
+
+
+def test_win32_named_pipe_transport_disconnect_and_timeout_faults() -> None:
+    import ctypes
+    import pytest
+    from sentinel.engine.integrations.windows.protocol import ProtocolValidationError
+    from sentinel.engine.integrations.windows.transport import Win32NamedPipeTransport
+
+    class _FakeKernel32:
+        _sentinel_configured = True
+
+        def __init__(self, *, wait_rc: int = 0, write_ok: int = 1, read_ok: int = 1, read_bytes: int = 0):
+            self.wait_rc = wait_rc
+            self.write_ok = write_ok
+            self.read_ok = read_ok
+            self.read_bytes = read_bytes
+            self.closed = 0
+
+        def CreateFileW(self, *_args):
+            return 1234
+
+        def GetLastError(self):
+            return 0
+
+        def SetNamedPipeHandleState(self, *_args):
+            return 1
+
+        def WriteFile(self, _h, _buf, nbytes, written_ptr, _ov):
+            if self.write_ok:
+                ctypes.cast(written_ptr, ctypes.POINTER(ctypes.c_uint32)).contents.value = nbytes
+                return 1
+            return 0
+
+        def WaitForSingleObject(self, _h, _ms):
+            return self.wait_rc
+
+        def ReadFile(self, _h, _buf, _nbytes, read_ptr, _ov):
+            ctypes.cast(read_ptr, ctypes.POINTER(ctypes.c_uint32)).contents.value = self.read_bytes
+            return self.read_ok
+
+        def CloseHandle(self, _h):
+            self.closed += 1
+            return 1
+
+    # Write failure -> DISCONNECTED & handle closed
+    fk_write = _FakeKernel32(write_ok=0)
+    tr_write = Win32NamedPipeTransport(kernel32=fk_write)
+    with pytest.raises(ProtocolValidationError) as e_write:
+        tr_write.poll_event()
+    assert e_write.value.status_code == StatusCode.DISCONNECTED
+    assert fk_write.closed == 1
+    assert tr_write._handle is None
+
+    # Wait timeout (WAIT_TIMEOUT = 258) -> TIMEOUT_FALLBACK & handle closed
+    fk_to = _FakeKernel32(wait_rc=258)
+    tr_to = Win32NamedPipeTransport(kernel32=fk_to)
+    with pytest.raises(ProtocolValidationError) as e_to:
+        tr_to.poll_event()
+    assert e_to.value.status_code == StatusCode.TIMEOUT_FALLBACK
+    assert fk_to.closed == 1
+    assert tr_to._handle is None
+
+    # Read EOF (0 bytes) -> DISCONNECTED & handle closed
+    fk_eof = _FakeKernel32(read_ok=1, read_bytes=0)
+    tr_eof = Win32NamedPipeTransport(kernel32=fk_eof)
+    with pytest.raises(ProtocolValidationError) as e_eof:
+        tr_eof.poll_event()
+    assert e_eof.value.status_code == StatusCode.DISCONNECTED
+    assert fk_eof.closed == 1
+    assert tr_eof._handle is None
+

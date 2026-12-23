@@ -130,6 +130,7 @@ class LegacyArchivePlugin(ArchivePlugin):
                     if basic_size > 4096 or pos + 4 + basic_size + 6 > file_size:
                         outcome.corrupt_error = "Malformed or truncated ARJ header."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     hdr_err = budget.consume_header()
@@ -141,6 +142,11 @@ class LegacyArchivePlugin(ArchivePlugin):
                     _crc_ext = fh.read(6)  # 4B CRC32 + 2B ext header size
                     ext_size = struct.unpack_from("<H", _crc_ext, 4)[0]
                     data_pos = pos + 4 + basic_size + 6 + (ext_size + 4 if ext_size else 0)
+                    if data_pos > file_size:
+                        outcome.corrupt_error = "ARJ extended header extends beyond EOF."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        return outcome
 
                     if is_first:
                         is_first = False
@@ -150,9 +156,15 @@ class LegacyArchivePlugin(ArchivePlugin):
                     if len(basic) < 30:
                         outcome.corrupt_error = "Short ARJ local file header."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     first_hdr_sz = basic[0]
+                    if first_hdr_sz < 30 or first_hdr_sz > len(basic):
+                        outcome.corrupt_error = "Invalid ARJ local header size."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        return outcome
                     arj_flags = basic[4]
                     method = basic[5]
                     comp_size, orig_size = struct.unpack_from("<II", basic, 12)
@@ -162,6 +174,7 @@ class LegacyArchivePlugin(ArchivePlugin):
                     if data_pos + comp_size > file_size:
                         outcome.corrupt_error = f"Truncated ARJ member data: {member_name}"
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     if arj_flags & 0x01:
@@ -230,7 +243,7 @@ class LegacyArchivePlugin(ArchivePlugin):
                 while pos < file_size:
                     fh.seek(pos)
                     first = fh.read(1)
-                    if first == b"\\x00":
+                    if first == b"\x00":
                         saw_end_marker = True
                         break
                     if len(first) != 1 or file_size - pos < 21:
@@ -246,6 +259,11 @@ class LegacyArchivePlugin(ArchivePlugin):
                         outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
                     hdr_sz = prefix[0]
+                    if hdr_sz + 2 < 21:
+                        outcome.corrupt_error = "Invalid LZH header size."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        return outcome
                     method = prefix[2:7].decode("ascii", errors="replace")
                     comp_size, orig_size = struct.unpack_from("<II", prefix, 7)
                     hdr_err = budget.consume_header()
@@ -257,6 +275,7 @@ class LegacyArchivePlugin(ArchivePlugin):
                     if level > 2:
                         outcome.unsupported_reason = f"LZH header level {level} unsupported."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.unsupported_reason)
                         return outcome
 
                     fh.seek(pos + 21)
@@ -272,6 +291,7 @@ class LegacyArchivePlugin(ArchivePlugin):
                     if data_pos + comp_size > file_size:
                         outcome.corrupt_error = f"Truncated LZH member: {member_name}"
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     if not is_safe_member_name(member_name, tmp_root):

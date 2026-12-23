@@ -71,6 +71,8 @@ class RarArchivePlugin(ArchivePlugin):
         self, fh, file_size: int, outcome: ArchiveScanOutcome, context: ArchiveScanContext
     ) -> ArchiveScanOutcome:
         budget = context.budget
+        saw_end_marker = False
+        known_rar4_types = frozenset({0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x7B})
         while fh.tell() + 7 <= file_size:
             cancel_err = budget.check_cancelled()
             if cancel_err:
@@ -102,11 +104,19 @@ class RarArchivePlugin(ArchivePlugin):
                 if len(body) < 4:
                     outcome.corrupt_error = "Truncated RAR4 LONG_BLOCK header."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
                 add_size = struct.unpack_from("<I", body, 0)[0]
 
             if head_type == 0x7B:
+                saw_end_marker = True
                 break
+
+            if head_type not in known_rar4_types:
+                outcome.unsupported_reason = f"Unsupported RAR4 block type {head_type:#x}."
+                outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.unsupported_reason)
+                return outcome
 
             if head_type == 0x73 and (head_flags & 0x0080):
                 outcome.encrypted_entries += 1
@@ -119,6 +129,7 @@ class RarArchivePlugin(ArchivePlugin):
                 if len(body) < 25:
                     outcome.corrupt_error = "Truncated RAR4 file header."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
                 pack_low, unp_low, _os, _fcrc, _ftime, _unp_ver, method, name_size, attr = struct.unpack_from(
                     "<IIBIIBBHI", body, 0
@@ -130,6 +141,7 @@ class RarArchivePlugin(ArchivePlugin):
                     if len(body) < offset + 8:
                         outcome.corrupt_error = "Truncated RAR4 64-bit size fields."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
                     hp, hu = struct.unpack_from("<II", body, offset)
                     pack_size |= hp << 32
@@ -171,6 +183,7 @@ class RarArchivePlugin(ArchivePlugin):
                                 if block_start + head_size + pack_size > file_size:
                                     outcome.corrupt_error = "RAR stored entry extends past EOF."
                                     outcome.partial_scan = True
+                                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                                     return outcome
                                 payload = fh.read(pack_size)
                                 byte_err = budget.consume_bytes(len(payload))
@@ -204,22 +217,29 @@ class RarArchivePlugin(ArchivePlugin):
 
             fh.seek(block_start + head_size + add_size)
 
+        if not saw_end_marker and not outcome.partial_scan and outcome.corrupt_error is None:
+            outcome.corrupt_error = "RAR4 archive is missing its end marker."
+            outcome.partial_scan = True
+            outcome.uninspected_reasons.append(outcome.corrupt_error)
         return outcome
 
     def _scan_rar5(
         self, fh, file_size: int, outcome: ArchiveScanOutcome, context: ArchiveScanContext
     ) -> ArchiveScanOutcome:
         budget = context.budget
+        saw_end_marker = False
         while fh.tell() + 7 <= file_size:
             cancel_err = budget.check_cancelled()
             if cancel_err:
                 outcome.unsupported_reason = cancel_err
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(cancel_err)
                 return outcome
             timeout_err = budget.check_timeout()
             if timeout_err:
                 outcome.limit_exceeded = timeout_err
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(timeout_err)
                 return outcome
 
             block_start = fh.tell()
@@ -232,11 +252,13 @@ class RarArchivePlugin(ArchivePlugin):
             if hdr_size == 0 or hdr_size > 1024 * 1024:
                 outcome.corrupt_error = "Invalid RAR5 header size."
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.corrupt_error)
                 return outcome
             hdr_start_file = block_start + 4 + p_cur.pos
             if hdr_start_file + hdr_size > file_size:
                 outcome.corrupt_error = "Truncated RAR5 header block."
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.corrupt_error)
                 return outcome
 
             fh.seek(hdr_start_file)
@@ -244,8 +266,13 @@ class RarArchivePlugin(ArchivePlugin):
             h_cur = ByteCursor(hdr_bytes)
             h_type = h_cur.read_vint()
             h_flags = h_cur.read_vint()
-            _extra_sz = h_cur.read_vint() if (h_flags & 0x0001) else 0
+            extra_sz = h_cur.read_vint() if (h_flags & 0x0001) else 0
             data_sz = h_cur.read_vint() if (h_flags & 0x0002) else 0
+            if extra_sz > len(hdr_bytes):
+                outcome.corrupt_error = "RAR5 extra area size exceeds header length."
+                outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.corrupt_error)
+                return outcome
 
             data_start_file = hdr_start_file + hdr_size
             if h_type == 4:
@@ -256,7 +283,14 @@ class RarArchivePlugin(ArchivePlugin):
                 return outcome
 
             if h_type == 5:
+                saw_end_marker = True
                 break
+
+            if h_type not in (1, 2, 3):
+                outcome.unsupported_reason = f"Unsupported RAR5 header type {h_type}."
+                outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.unsupported_reason)
+                return outcome
 
             if h_type == 2:
                 file_flags = h_cur.read_vint()
@@ -273,55 +307,89 @@ class RarArchivePlugin(ArchivePlugin):
                 member_name = h_cur.read_bytes(min(name_len, h_cur.remaining())).decode(
                     "utf-8", errors="replace"
                 )
+                # Inspect RAR5 extra area for file encryption record (type 0x01).
+                is_encrypted_entry = False
+                if extra_sz > 0:
+                    e_cur = ByteCursor(hdr_bytes[len(hdr_bytes) - extra_sz :])
+                    while e_cur.remaining() > 0:
+                        rec_size = e_cur.read_vint()
+                        if rec_size == 0 or rec_size > e_cur.remaining():
+                            outcome.corrupt_error = "Malformed RAR5 extra record."
+                            outcome.partial_scan = True
+                            outcome.uninspected_reasons.append(outcome.corrupt_error)
+                            return outcome
+                        rec_start = e_cur.pos
+                        rec_type = e_cur.read_vint()
+                        if rec_type == 0x01:
+                            is_encrypted_entry = True
+                            break
+                        consumed = e_cur.pos - rec_start
+                        if consumed > rec_size:
+                            break
+                        e_cur.read_bytes(rec_size - consumed)
                 is_dir = bool(file_flags & 0x0001)
                 if not is_dir:
-                    if unp_size > 0 and (unp_size / max(1, data_sz)) > budget.max_compression_ratio:
+                    if is_encrypted_entry:
+                        outcome.encrypted_entries += 1
+                        outcome.skipped_entries += 1
+                        outcome.partial_scan = True
+                        outcome.unsupported_reason = "RAR5 archive contains encrypted entries."
+                        outcome.uninspected_reasons.append(f"encrypted_rar5_entry:{member_name}")
+                        outcome.entry_results.append(
+                            EntryResult(member_name, EntryOutcomeStatus.ENCRYPTED, unp_size, plugin_id=self.plugin_id)
+                        )
+                    elif unp_size > 0 and (unp_size / max(1, data_sz)) > budget.max_compression_ratio:
                         msg = f"RAR5 compression ratio exceeded ({budget.max_compression_ratio:.0f}:1) on {member_name}."
                         add_limit_evidence(outcome, identifier="archive_compression_ratio", description=msg)
                         return outcome
+                    else:
+                        reserve_err = budget.reserve_entry(declared_size=unp_size)
+                        if reserve_err:
+                            add_limit_evidence(outcome, identifier="archive_limit", description=reserve_err)
+                            return outcome
 
-                    reserve_err = budget.reserve_entry(declared_size=unp_size)
-                    if reserve_err:
-                        add_limit_evidence(outcome, identifier="archive_limit", description=reserve_err)
-                        return outcome
-
-                    with tempfile.TemporaryDirectory(prefix="sentinel_rar5_") as tmp_dir:
-                        tmp_root = Path(tmp_dir)
-                        if not is_safe_member_name(member_name, tmp_root):
-                            add_traversal_evidence(outcome, member_name=member_name, plugin_id=self.plugin_id)
-                        elif method == 0:
-                            if data_start_file + data_sz > file_size:
-                                outcome.corrupt_error = "RAR5 stored entry extends past EOF."
-                                outcome.partial_scan = True
-                                return outcome
-                            fh.seek(data_start_file)
-                            payload = fh.read(data_sz)
-                            byte_err = budget.consume_bytes(len(payload))
-                            if byte_err:
-                                add_limit_evidence(outcome, identifier="archive_size_limit", description=byte_err)
-                                return outcome
-                            target_file = tmp_root / "payload.bin"
-                            target_file.write_bytes(payload)
-                            context.inspect_extracted_member(
-                                outcome, member_name, target_file, plugin_id=self.plugin_id
-                            )
-                        else:
-                            outcome.skipped_entries += 1
-                            outcome.partial_scan = True
-                            outcome.unsupported_reason = (
-                                "Compressed RAR5 stream uses proprietary format; member payload not decompressed."
-                            )
-                            outcome.uninspected_reasons.append(f"compressed_rar5_entry:{member_name}")
-                            outcome.entry_results.append(
-                                EntryResult(
-                                    member_name,
-                                    EntryOutcomeStatus.UNSUPPORTED,
-                                    unp_size,
-                                    detail=f"method={method}",
-                                    plugin_id=self.plugin_id,
+                        with tempfile.TemporaryDirectory(prefix="sentinel_rar5_") as tmp_dir:
+                            tmp_root = Path(tmp_dir)
+                            if not is_safe_member_name(member_name, tmp_root):
+                                add_traversal_evidence(outcome, member_name=member_name, plugin_id=self.plugin_id)
+                            elif method == 0:
+                                if data_start_file + data_sz > file_size:
+                                    outcome.corrupt_error = "RAR5 stored entry extends past EOF."
+                                    outcome.partial_scan = True
+                                    outcome.uninspected_reasons.append(outcome.corrupt_error)
+                                    return outcome
+                                fh.seek(data_start_file)
+                                payload = fh.read(data_sz)
+                                byte_err = budget.consume_bytes(len(payload))
+                                if byte_err:
+                                    add_limit_evidence(outcome, identifier="archive_size_limit", description=byte_err)
+                                    return outcome
+                                target_file = tmp_root / "payload.bin"
+                                target_file.write_bytes(payload)
+                                context.inspect_extracted_member(
+                                    outcome, member_name, target_file, plugin_id=self.plugin_id
                                 )
-                            )
+                            else:
+                                outcome.skipped_entries += 1
+                                outcome.partial_scan = True
+                                outcome.unsupported_reason = (
+                                    "Compressed RAR5 stream uses proprietary format; member payload not decompressed."
+                                )
+                                outcome.uninspected_reasons.append(f"compressed_rar5_entry:{member_name}")
+                                outcome.entry_results.append(
+                                    EntryResult(
+                                        member_name,
+                                        EntryOutcomeStatus.UNSUPPORTED,
+                                        unp_size,
+                                        detail=f"method={method}",
+                                        plugin_id=self.plugin_id,
+                                    )
+                                )
 
             fh.seek(data_start_file + data_sz)
 
+        if not saw_end_marker and not outcome.partial_scan and outcome.corrupt_error is None:
+            outcome.corrupt_error = "RAR5 archive is missing its end marker."
+            outcome.partial_scan = True
+            outcome.uninspected_reasons.append(outcome.corrupt_error)
         return outcome

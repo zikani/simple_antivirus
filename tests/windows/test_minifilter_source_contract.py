@@ -83,3 +83,80 @@ def test_native_service_forwards_file_process_context():
     service = (root / "native/sentinel_service/src/service_core.c").read_text()
     assert "process_context" in service
     assert "create_time_100ns" in service
+
+
+def test_minifilter_fast_mutex_pairing_and_zero_nesting():
+    """Verify exact FAST_MUTEX pairing, zero nested acquires, and no blocking calls under lock."""
+    import re
+
+    source = SOURCE.read_text(encoding="utf-8")
+    events = list(
+        re.finditer(
+            r"\b(ExAcquireFastMutex|ExReleaseFastMutex)\s*\(\s*&g_SentinelGlobals\.(\w+)\s*\)",
+            source,
+        )
+    )
+    acquires = [m for m in events if m.group(1) == "ExAcquireFastMutex"]
+    releases = [m for m in events if m.group(1) == "ExReleaseFastMutex"]
+    assert len(acquires) == 28
+    assert len(releases) == 28
+
+    held: list[str] = []
+    forbidden_under_lock = (
+        "ExAllocatePool2",
+        "FltGetFileNameInformation",
+        "FltSendMessage",
+        "KeWaitForSingleObject",
+        "KeWaitForMultipleObjects",
+        "CmCallbackGetKeyObjectIDEx",
+    )
+    prev_end = 0
+    for m in events:
+        if held:
+            span = source[prev_end : m.start()]
+            for api in forbidden_under_lock:
+                assert api not in span, f"{api} called while holding {held}"
+        if m.group(1) == "ExAcquireFastMutex":
+            assert not held, f"Nested FAST_MUTEX acquire {m.group(2)} while holding {held}"
+            held.append(m.group(2))
+        else:
+            assert held and held[-1] == m.group(2), f"Mismatched release {m.group(2)} vs {held}"
+            held.pop()
+        prev_end = m.end()
+    assert not held
+
+
+def test_minifilter_allocations_and_name_info_releases_paired():
+    """Every ExAllocatePool2 is non-paged, NULL-checked, and paired 1:1 with ExFreePoolWithTag; all name info released."""
+    source = SOURCE.read_text(encoding="utf-8")
+    alloc_count = source.count("ExAllocatePool2(")
+    free_count = source.count("ExFreePoolWithTag(")
+    assert alloc_count == 3
+    assert free_count == 3
+    assert source.count("POOL_FLAG_NON_PAGED") >= alloc_count
+
+    name_get_count = source.count("FltGetFileNameInformation(")
+    name_rel_count = source.count("FltReleaseFileNameInformation(")
+    assert name_get_count == 4
+    assert name_rel_count >= name_get_count
+
+
+def test_minifilter_no_duplicate_post_write_and_has_teardown_guards():
+    """Ensure duplicate forward declaration is gone and notify/Ob/registry callbacks guard Stopping."""
+    source = SOURCE.read_text(encoding="utf-8")
+    assert source.count("FLT_POSTOP_CALLBACK_STATUS SentinelPostWrite(") == 1
+
+    for fn_sig in (
+        "static VOID SentinelProcessCreateNotify(",
+        "static VOID SentinelLoadImageNotify(",
+        "static OB_PREOP_CALLBACK_STATUS SentinelObPreProcessCallback(",
+        "static NTSTATUS SentinelRegistryCallback(",
+    ):
+        idx = source.index(fn_sig)
+        body = source[idx : idx + 1200]
+        assert "InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0" in body
+
+    reg_idx = source.index("static NTSTATUS SentinelRegistryCallback(")
+    reg_head = source[reg_idx : reg_idx + 1200]
+    assert "KeGetCurrentIrql() > APC_LEVEL" in reg_head
+

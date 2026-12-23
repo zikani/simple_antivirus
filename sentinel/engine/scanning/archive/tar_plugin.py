@@ -268,8 +268,14 @@ class TarCompressedPlugin(ArchivePlugin):
                                 if extracted > member.size:
                                     outcome.corrupt_error = f"TAR member {member.name} exceeded declared size."
                                     outcome.partial_scan = True
+                                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                                     return outcome
                                 dst.write(chunk)
+                        if extracted != member.size:
+                            outcome.corrupt_error = f"TAR member {member.name} is truncated."
+                            outcome.partial_scan = True
+                            outcome.uninspected_reasons.append(outcome.corrupt_error)
+                            return outcome
 
                         context.inspect_extracted_member(
                             outcome, member.name, target_file, plugin_id=self.plugin_id

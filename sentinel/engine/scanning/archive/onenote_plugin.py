@@ -52,12 +52,14 @@ class OneNoteContainerPlugin(ArchivePlugin):
             if file_size < 16:
                 outcome.corrupt_error = "Truncated OneNote file header."
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.corrupt_error)
                 return outcome
 
             raw = archive_path.read_bytes()
             if not raw.startswith(_ONENOTE_MAGIC):
                 outcome.corrupt_error = "Invalid OneNote header GUID."
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.corrupt_error)
                 return outcome
 
             pos = 0
@@ -67,11 +69,13 @@ class OneNoteContainerPlugin(ArchivePlugin):
                 if cancel_err:
                     outcome.unsupported_reason = cancel_err
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(cancel_err)
                     return outcome
                 timeout_err = budget.check_timeout()
                 if timeout_err:
                     outcome.limit_exceeded = timeout_err
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(timeout_err)
                     return outcome
 
                 found = raw.find(_FILEDATASTORE_GUID, pos)
@@ -82,6 +86,7 @@ class OneNoteContainerPlugin(ArchivePlugin):
                 if found + 36 > len(raw):
                     outcome.corrupt_error = "Truncated OneNote FileDataStoreObject header."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
 
                 cb_length = struct.unpack_from("<Q", raw, found + 16)[0]
@@ -89,6 +94,7 @@ class OneNoteContainerPlugin(ArchivePlugin):
                 if data_start + cb_length > len(raw):
                     outcome.corrupt_error = "OneNote FileDataStoreObject payload extends beyond EOF."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
 
                 reserve_err = budget.reserve_entry(declared_size=cb_length)

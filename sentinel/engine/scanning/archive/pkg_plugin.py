@@ -53,6 +53,7 @@ class PackageContainerPlugin(ArchivePlugin):
                 return self._scan_rpm(archive_path, context, outcome)
             outcome.corrupt_error = "Unsupported OS package header."
             outcome.partial_scan = True
+            outcome.uninspected_reasons.append(outcome.corrupt_error)
             return outcome
         except Exception as exc:
             outcome.corrupt_error = f"Package container parse failure: {exc}"
@@ -74,6 +75,7 @@ class PackageContainerPlugin(ArchivePlugin):
                 if fh.read(8) != _AR_MAGIC:
                     outcome.corrupt_error = "Invalid ar header."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
                 pos = 8
                 while pos + 60 <= file_size:
@@ -91,6 +93,7 @@ class PackageContainerPlugin(ArchivePlugin):
                     if len(hdr) < 60 or hdr[58:60] != b"`\n":
                         outcome.corrupt_error = "Corrupt ar member header."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     raw_name = hdr[:16].decode("ascii", errors="replace").strip()
@@ -101,12 +104,14 @@ class PackageContainerPlugin(ArchivePlugin):
                     except ValueError:
                         outcome.corrupt_error = f"Invalid ar size for {member_name}."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     data_start = pos + 60
                     if data_start + member_size > file_size:
                         outcome.corrupt_error = f"Truncated ar member {member_name}."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     if not is_safe_member_name(member_name or "member", tmp_root):
@@ -130,6 +135,10 @@ class PackageContainerPlugin(ArchivePlugin):
                         plugin_id=self.plugin_id,
                     )
                     pos = data_start + member_size + (member_size & 1)
+                if pos < file_size:
+                    outcome.corrupt_error = "Truncated trailing ar header bytes."
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
         return outcome
 
     def _scan_rpm(
@@ -143,6 +152,7 @@ class PackageContainerPlugin(ArchivePlugin):
         if file_size < 96:
             outcome.corrupt_error = "Truncated RPM lead (<96 bytes)."
             outcome.partial_scan = True
+            outcome.uninspected_reasons.append(outcome.corrupt_error)
             return outcome
 
         with open(archive_path, "rb") as fh:
@@ -150,6 +160,7 @@ class PackageContainerPlugin(ArchivePlugin):
             if lead[:4] != _RPM_MAGIC:
                 outcome.corrupt_error = "Invalid RPM magic."
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.corrupt_error)
                 return outcome
 
             # Skip Signature header & Primary header blocks (each starts with 8e ad e8 01)
@@ -171,6 +182,7 @@ class PackageContainerPlugin(ArchivePlugin):
             if rem <= 0:
                 outcome.corrupt_error = "RPM payload empty."
                 outcome.partial_scan = True
+                outcome.uninspected_reasons.append(outcome.corrupt_error)
                 return outcome
 
             fh.seek(pos)

@@ -287,3 +287,170 @@ def test_7z_lzma1_rejects_truncated_stream():
             len(payload),
             max_output=4096,
         )
+
+
+def _wrap_7z_raw_header(packed_stream: bytes, next_header: bytes) -> bytes:
+    """Wrap arbitrary packed bytes and an unencoded kHeader into a CRC-valid 7z container."""
+    next_header_crc = zlib.crc32(next_header) & 0xFFFFFFFF
+    start_hdr_body = struct.pack(
+        "<QQI", len(packed_stream), len(next_header), next_header_crc
+    )
+    start_hdr_crc = zlib.crc32(start_hdr_body) & 0xFFFFFFFF
+    sig_hdr = (
+        bytes.fromhex("377abcaf271c0004")
+        + struct.pack("<I", start_hdr_crc)
+        + start_hdr_body
+    )
+    return sig_hdr + packed_stream + next_header
+
+
+def _build_7z_files_info(member_name: str, *, external_names: bool = False) -> bytes:
+    if external_names:
+        kname_prop = b"\x01" + _encode_7z_uint64(0)
+    else:
+        kname_prop = b"\x00" + member_name.encode("utf-16-le") + b"\x00\x00"
+    return (
+        b"\x05"
+        + _encode_7z_uint64(1)
+        + b"\x11"
+        + _encode_7z_uint64(len(kname_prop))
+        + kname_prop
+        + b"\x00"
+    )
+
+
+def test_7z_unsupported_codec_id_is_unsupported_not_clean(tmp_path: Path):
+    """Unsupported 7z codec IDs (e.g., BZip2) must fail closed as UNSUPPORTED."""
+    packed_stream = b"BZh9dummy"
+    codec_id = b"\x04\x02\x02"  # BZip2
+    coder_desc = bytes([len(codec_id)]) + codec_id
+    pack_info = (
+        b"\x06"
+        + _encode_7z_uint64(0)
+        + _encode_7z_uint64(1)
+        + b"\x09"
+        + _encode_7z_uint64(len(packed_stream))
+        + b"\x00"
+    )
+    unpack_info = (
+        b"\x07\x0b"
+        + _encode_7z_uint64(1)
+        + b"\x00"
+        + _encode_7z_uint64(1)
+        + coder_desc
+        + b"\x0c"
+        + _encode_7z_uint64(16)
+        + b"\x00"
+    )
+    main_streams = b"\x04" + pack_info + unpack_info + b"\x00"
+    next_header = b"\x01" + main_streams + _build_7z_files_info("bzip.bin") + b"\x00"
+    archive_path = tmp_path / "bzip2.7z"
+    archive_path.write_bytes(_wrap_7z_raw_header(packed_stream, next_header))
+
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+    result = engine.scan_file(archive_path, use_cache=False)
+
+    assert result.status == FileOutcome.UNSUPPORTED
+    assert result.inspection_complete is False
+    assert any("Unsupported 7z codec id" in r for r in result.incomplete_reasons)
+
+
+def test_7z_external_folder_stream_is_unsupported_not_clean(tmp_path: Path):
+    """External kFolder stream references must report UNSUPPORTED."""
+    pack_info = (
+        b"\x06"
+        + _encode_7z_uint64(0)
+        + _encode_7z_uint64(1)
+        + b"\x09"
+        + _encode_7z_uint64(4)
+        + b"\x00"
+    )
+    unpack_info = b"\x07\x0b" + _encode_7z_uint64(1) + b"\x01"
+    main_streams = b"\x04" + pack_info + unpack_info + b"\x00"
+    next_header = b"\x01" + main_streams + _build_7z_files_info("ext.bin") + b"\x00"
+    archive_path = tmp_path / "ext_folder.7z"
+    archive_path.write_bytes(_wrap_7z_raw_header(b"1234", next_header))
+
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+    result = engine.scan_file(archive_path, use_cache=False)
+
+    assert result.status == FileOutcome.UNSUPPORTED
+    assert result.inspection_complete is False
+    assert any("External 7z folder stream" in r for r in result.incomplete_reasons)
+
+
+def test_7z_multi_coder_pipeline_is_unsupported_not_clean(tmp_path: Path):
+    """Stacked multi-coder 7z folders must report UNSUPPORTED instead of partial clean."""
+    packed_stream = b"safe-payload"
+    copy_coder = bytes([1]) + b"\x00"
+    pack_info = (
+        b"\x06"
+        + _encode_7z_uint64(0)
+        + _encode_7z_uint64(1)
+        + b"\x09"
+        + _encode_7z_uint64(len(packed_stream))
+        + b"\x00"
+    )
+    unpack_info = (
+        b"\x07\x0b"
+        + _encode_7z_uint64(1)
+        + b"\x00"
+        + _encode_7z_uint64(2)  # num_coders = 2
+        + copy_coder
+        + copy_coder
+        + b"\x0c"
+        + _encode_7z_uint64(len(packed_stream))
+        + b"\x00"
+    )
+    main_streams = b"\x04" + pack_info + unpack_info + b"\x00"
+    next_header = b"\x01" + main_streams + _build_7z_files_info("multi.bin") + b"\x00"
+    archive_path = tmp_path / "multi_coder.7z"
+    archive_path.write_bytes(_wrap_7z_raw_header(packed_stream, next_header))
+
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+    result = engine.scan_file(archive_path, use_cache=False)
+
+    assert result.status == FileOutcome.UNSUPPORTED
+    assert result.inspection_complete is False
+    assert any("Multi-coder stacked 7z filter" in r for r in result.incomplete_reasons)
+
+
+def test_7z_external_filenames_are_unsupported_not_clean(tmp_path: Path):
+    """External kName streams (prop_id 0x11, external=1) must report UNSUPPORTED."""
+    packed_stream = b"safe-payload"
+    copy_coder = bytes([1]) + b"\x00"
+    pack_info = (
+        b"\x06"
+        + _encode_7z_uint64(0)
+        + _encode_7z_uint64(1)
+        + b"\x09"
+        + _encode_7z_uint64(len(packed_stream))
+        + b"\x00"
+    )
+    unpack_info = (
+        b"\x07\x0b"
+        + _encode_7z_uint64(1)
+        + b"\x00"
+        + _encode_7z_uint64(1)
+        + copy_coder
+        + b"\x0c"
+        + _encode_7z_uint64(len(packed_stream))
+        + b"\x00"
+    )
+    main_streams = b"\x04" + pack_info + unpack_info + b"\x00"
+    next_header = (
+        b"\x01"
+        + main_streams
+        + _build_7z_files_info("ignored.bin", external_names=True)
+        + b"\x00"
+    )
+    archive_path = tmp_path / "ext_names.7z"
+    archive_path.write_bytes(_wrap_7z_raw_header(packed_stream, next_header))
+
+    engine = SentinelEngine.default(definitions_db_path=tmp_path / "defs.db")
+    result = engine.scan_file(archive_path, use_cache=False)
+
+    assert result.status == FileOutcome.UNSUPPORTED
+    assert result.inspection_complete is False
+    assert any("External 7z filenames" in r for r in result.incomplete_reasons)
+

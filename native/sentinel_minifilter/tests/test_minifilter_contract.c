@@ -513,6 +513,127 @@ static void test_surface_command_dispatcher_and_wire_sizes(void) {
     TEST_CHECK(sentinel_mf_apply_surface_command(&policy, &ring, &cache, &cmd) == 0);
 }
 
+static void test_disconnect_kill_switch_and_cold_cache_fault_injection(void) {
+    SentinelMfSurfacePolicy policy;
+    SentinelMfRingBuffer ring;
+    SentinelMfVerdictCache cache;
+    SentinelMfVerdictUpdate upd;
+    SentinelMfEventRecord rec;
+    uint32_t i;
+
+    sentinel_mf_surface_policy_init(&policy);
+    sentinel_mf_ring_init(&ring);
+    sentinel_mf_verdict_cache_init(&cache);
+
+    /* Enable all 3 surfaces independently in controlled-enforce mode */
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, SENTINEL_MF_SURFACE_FILEOPEN, 1u, 2u) == 1);
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, SENTINEL_MF_SURFACE_TAMPER_WRITE, 1u, 3u) == 1);
+    TEST_CHECK(sentinel_mf_surface_policy_set(&policy, SENTINEL_MF_SURFACE_REGISTRY, 1u, 4u) == 1);
+    ring.metrics.active_mode = SENTINEL_MF_MODE_CONTROLLED_ENFORCE;
+
+    /* Cold verdict cache returns ALLOW (never stale DENY) */
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0xABCDEF01ULL, 1u, 0x10u, 64u, 555u,
+            0u, 1u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+
+    /* Seed a known-malicious verdict */
+    memset(&upd, 0, sizeof(upd));
+    upd.magic = SENTINEL_MF_VERDICT_MAGIC;
+    upd.path_hash = 0xABCDEF01ULL;
+    upd.decision.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    upd.decision.policy_version = 1u;
+    upd.decision.volume_serial = 0x10u;
+    upd.decision.file_size_bytes = 64u;
+    upd.decision.mtime_ns = 555u;
+    upd.decision.action = SENTINEL_MF_ACTION_DENY_KNOWN_MALICIOUS;
+    upd.decision.expires_at_tick_ms = 5000u;
+    TEST_CHECK(sentinel_mf_verdict_cache_upsert(&cache, &upd) == 1);
+
+    /* Port disconnect during active enforcement fails open to AUDIT_LOG across all 3 surfaces */
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0xABCDEF01ULL, 1u, 0x10u, 64u, 555u,
+            0u, 0u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_TAMPER_WRITE,
+            1000u, 2000u, 0u, 1u, 0u, 0u, 0u, 0u, 0u,
+            0u, 0u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_REGISTRY,
+            1000u, 2000u, 0u, 1u, 0u, 0u, 0u, 0u, 0u,
+            0u, 0u, 0u, 0u, 100u
+        ) == SENTINEL_MF_ACTION_AUDIT_LOG
+    );
+    TEST_CHECK(policy.fail_open_fallbacks == 3u);
+
+    /* Expired verdict cache entry fails open to ALLOW even when connected */
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0xABCDEF01ULL, 1u, 0x10u, 64u, 555u,
+            0u, 1u, 0u, 0u, 6000u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(cache.cache_expiries == 1u);
+
+    /* Re-seed and verify kill-switch overrides all 3 surfaces immediately */
+    upd.decision.expires_at_tick_ms = 9000u;
+    TEST_CHECK(sentinel_mf_verdict_cache_upsert(&cache, &upd) == 1);
+    TEST_CHECK(sentinel_mf_engage_offline_kill_switch(&policy, &ring, &cache) == 2u);
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_FILEOPEN,
+            1000u, 2000u, 0u, 0u, 0xABCDEF01ULL, 1u, 0x10u, 64u, 555u,
+            0u, 1u, 0u, 0u, 1000u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_TAMPER_WRITE,
+            1000u, 2000u, 0u, 1u, 0u, 0u, 0u, 0u, 0u,
+            0u, 1u, 0u, 0u, 1000u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+    TEST_CHECK(
+        sentinel_mf_evaluate_surface_decision(
+            &policy, &ring, &cache, SENTINEL_MF_SURFACE_REGISTRY,
+            1000u, 2000u, 0u, 1u, 0u, 0u, 0u, 0u, 0u,
+            0u, 1u, 0u, 0u, 1000u
+        ) == SENTINEL_MF_ACTION_ALLOW
+    );
+
+    /* Ring overflow under repeated wraparound accounts accurately without corruption */
+    memset(&rec, 0, sizeof(rec));
+    rec.magic = SENTINEL_MF_PROTO_MAGIC;
+    rec.protocol_version = SENTINEL_MF_PROTO_VERSION;
+    rec.operation = SENTINEL_MF_OP_CREATE;
+    for (i = 0u; i < SENTINEL_MF_RING_CAPACITY + 5u; ++i) {
+        (void)sentinel_mf_ring_push(&ring, &rec);
+    }
+    TEST_CHECK(ring.count == SENTINEL_MF_RING_CAPACITY);
+    TEST_CHECK(ring.metrics.overflow_drops == 5u);
+
+    /* NULL pointer defensive guards */
+    TEST_CHECK(sentinel_mf_ring_push(NULL, &rec) == 0);
+    TEST_CHECK(sentinel_mf_ring_push(&ring, NULL) == 0);
+    TEST_CHECK(sentinel_mf_ring_pop(NULL, &rec) == 0);
+    TEST_CHECK(sentinel_mf_ring_pop(&ring, NULL) == 0);
+    TEST_CHECK(sentinel_mf_verdict_cache_upsert(NULL, &upd) == 0);
+    TEST_CHECK(sentinel_mf_verdict_cache_upsert(&cache, NULL) == 0);
+    TEST_CHECK(sentinel_mf_apply_surface_command(NULL, &ring, &cache, NULL) == 0);
+}
+
 int main(void) {
     test_ring_buffer_bounds_and_overflow_accounting();
     test_deadline_timeout_and_audit_mode_fallback();
@@ -522,6 +643,7 @@ int main(void) {
     test_tamper_write_and_emergency_audit_revert();
     test_independent_surfaces_kill_switch_and_fault_injection();
     test_surface_command_dispatcher_and_wire_sizes();
+    test_disconnect_kill_switch_and_cold_cache_fault_injection();
     printf("All minifilter contract tests passed.\n");
     return 0;
 }

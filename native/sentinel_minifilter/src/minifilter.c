@@ -103,12 +103,6 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostWrite(
     _In_ PCFLT_RELATED_OBJECTS FltObjects,
     _In_opt_ PVOID CompletionContext,
     _In_ FLT_POST_OPERATION_FLAGS Flags
-);
-FLT_POSTOP_CALLBACK_STATUS SentinelPostWrite(
-    _Inout_ PFLT_CALLBACK_DATA Data,
-    _In_ PCFLT_RELATED_OBJECTS FltObjects,
-    _In_opt_ PVOID CompletionContext,
-    _In_ FLT_POST_OPERATION_FLAGS Flags
 ) {
     UNREFERENCED_PARAMETER(CompletionContext);
 
@@ -313,7 +307,11 @@ static VOID SentinelProcessCreateNotify(
     _Inout_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo
 ) {
     uint32_t pid = (uint32_t)(ULONG_PTR)ProcessId;
-    uint64_t createTime = (uint64_t)PsGetProcessCreateTimeQuadPart(Process);
+    uint64_t createTime = 0u;
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0) {
+        return;
+    }
+    createTime = (uint64_t)PsGetProcessCreateTimeQuadPart(Process);
     if (CreateInfo == NULL) {
         SentinelEnqueueUnicodePathEvent(
             NULL, SENTINEL_MF_OP_PROCESS_EXIT, 0u, pid, createTime, 0u
@@ -338,7 +336,8 @@ static VOID SentinelLoadImageNotify(
     _In_ HANDLE ProcessId,
     _In_ PIMAGE_INFO ImageInfo
 ) {
-    if (ImageInfo != NULL && ImageInfo->SystemModeImage) {
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0 ||
+        (ImageInfo != NULL && ImageInfo->SystemModeImage)) {
         return;
     }
     {
@@ -373,7 +372,8 @@ static OB_PREOP_CALLBACK_STATUS SentinelObPreProcessCallback(
     uint32_t callerPid = 0u;
     UNREFERENCED_PARAMETER(RegistrationContext);
 
-    if (OperationInfo == NULL || OperationInfo->ObjectType != *PsProcessType ||
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0 ||
+        OperationInfo == NULL || OperationInfo->ObjectType != *PsProcessType ||
         OperationInfo->KernelHandle) {
         return OB_PREOP_SUCCESS;
     }
@@ -420,7 +420,9 @@ static NTSTATUS SentinelRegistryCallback(
     int releaseKeyId = 0;
     UNREFERENCED_PARAMETER(CallbackContext);
 
-    if (Argument2 == NULL || ExGetPreviousMode() == KernelMode) {
+    if (InterlockedCompareExchange(&g_SentinelGlobals.Stopping, 0, 0) != 0 ||
+        KeGetCurrentIrql() > APC_LEVEL ||
+        Argument2 == NULL || ExGetPreviousMode() == KernelMode) {
         return STATUS_SUCCESS;
     }
 

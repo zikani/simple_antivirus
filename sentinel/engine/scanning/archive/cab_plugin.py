@@ -60,6 +60,7 @@ class CabArchivePlugin(ArchivePlugin):
                 if cfhdr[:8] != _CAB_MAGIC:
                     outcome.corrupt_error = "Invalid CAB signature."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
 
                 _cb_cab, _res2, coff_files, _res3, _ver_min, _ver_maj, c_folders, c_files, flags, _set_id, _i_cab = struct.unpack(
@@ -73,15 +74,22 @@ class CabArchivePlugin(ArchivePlugin):
                     if len(res_hdr) < 4:
                         outcome.corrupt_error = "Truncated CAB reserve block."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
                     cb_cf_header, cb_cf_folder, cb_cf_data = struct.unpack("<HBB", res_hdr)
                     fh.seek(cb_cf_header, os.SEEK_CUR)
                 if flags & 0x0001:  # PREV_CABINET
                     self._skip_cstr(fh)
                     self._skip_cstr(fh)
+                    outcome.unsupported_reason = "Multi-volume CAB archive is incomplete without previous volume."
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append("multivolume_cab_prev")
                 if flags & 0x0002:  # NEXT_CABINET
                     self._skip_cstr(fh)
                     self._skip_cstr(fh)
+                    outcome.unsupported_reason = "Multi-volume CAB archive is incomplete without next volume."
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append("multivolume_cab_next")
 
                 if c_folders > 512 or c_files > (budget.max_headers_examined or 5000):
                     msg = f"CAB declares excessive folders ({c_folders}) or files ({c_files})."
@@ -94,6 +102,7 @@ class CabArchivePlugin(ArchivePlugin):
                     if len(f_bytes) < 8:
                         outcome.corrupt_error = "Truncated CAB CFFOLDER record."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
                     coff_cab_start, c_cf_data, type_compress = struct.unpack_from("<IHH", f_bytes, 0)
                     folders.append((coff_cab_start, c_cf_data, type_compress & 0x000F))
@@ -101,6 +110,7 @@ class CabArchivePlugin(ArchivePlugin):
                 if coff_files >= file_size:
                     outcome.corrupt_error = "CAB CFFILE offset beyond EOF."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
 
                 fh.seek(coff_files)
@@ -114,11 +124,32 @@ class CabArchivePlugin(ArchivePlugin):
                     if len(f_hdr) < 16:
                         outcome.corrupt_error = "Truncated CAB CFFILE record."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
                     cb_file, uoff_folder_start, i_folder, _date, _time, _attribs = struct.unpack("<IIHHHH", f_hdr)
                     name_bytes = self._read_cstr(fh, max_len=1024)
                     member_name = name_bytes.decode("utf-8", errors="replace")
                     files_by_folder.setdefault(i_folder, []).append((member_name, cb_file, uoff_folder_start))
+
+                # Members referencing out-of-range or spanned folder indices cannot be inspected here.
+                for folder_idx, members in files_by_folder.items():
+                    if folder_idx >= len(folders):
+                        for m_name, cb_sz, _uoff in members:
+                            outcome.skipped_entries += 1
+                            outcome.partial_scan = True
+                            outcome.entry_results.append(
+                                EntryResult(
+                                    m_name,
+                                    EntryOutcomeStatus.UNSUPPORTED,
+                                    cb_sz,
+                                    detail=f"cab_folder_unavailable={folder_idx}",
+                                    plugin_id=self.plugin_id,
+                                )
+                            )
+                        outcome.unsupported_reason = (
+                            f"CAB member references missing or spanned folder index ({folder_idx})."
+                        )
+                        outcome.uninspected_reasons.append(f"cab_folder_unavailable:{folder_idx}")
 
                 # Process each folder in turn
                 for folder_idx, (coff_start, num_blocks, comp_type) in enumerate(folders):
@@ -130,6 +161,7 @@ class CabArchivePlugin(ArchivePlugin):
                     if cancel_err:
                         outcome.unsupported_reason = cancel_err
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(cancel_err)
                         return outcome
 
                     if comp_type not in (0, 1):
@@ -153,6 +185,7 @@ class CabArchivePlugin(ArchivePlugin):
                     if coff_start >= file_size:
                         outcome.corrupt_error = "CAB folder data offset beyond EOF."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     fh.seek(coff_start)
@@ -163,11 +196,13 @@ class CabArchivePlugin(ArchivePlugin):
                         if len(d_hdr) < 8:
                             outcome.corrupt_error = "Truncated CAB CFDATA block."
                             outcome.partial_scan = True
+                            outcome.uninspected_reasons.append(outcome.corrupt_error)
                             return outcome
                         _csum, cb_data, cb_uncomp = struct.unpack_from("<IHH", d_hdr, 0)
                         if fh.tell() + cb_data > file_size:
                             outcome.corrupt_error = "CAB CFDATA block extends past EOF."
                             outcome.partial_scan = True
+                            outcome.uninspected_reasons.append(outcome.corrupt_error)
                             return outcome
                         block_raw = fh.read(cb_data)
                         total_comp += len(block_raw)
@@ -191,14 +226,25 @@ class CabArchivePlugin(ArchivePlugin):
                             return outcome
 
                         if comp_type == 0:  # Stored
+                            if len(block_raw) < cb_uncomp:
+                                outcome.corrupt_error = "Truncated CAB stored CFDATA block."
+                                outcome.partial_scan = True
+                                outcome.uninspected_reasons.append(outcome.corrupt_error)
+                                return outcome
                             decompressed = block_raw[:cb_uncomp]
                         else:  # comp_type == 1 (MSZIP)
                             if not block_raw.startswith(b"CK"):
                                 outcome.corrupt_error = "Invalid MSZIP block signature in CAB CFDATA."
                                 outcome.partial_scan = True
+                                outcome.uninspected_reasons.append(outcome.corrupt_error)
                                 return outcome
                             dec = zlib.decompressobj(wbits=-15, zdict=bytes(folder_stream[-32768:]))
                             decompressed = dec.decompress(block_raw[2:], cb_uncomp)
+                            if len(decompressed) != cb_uncomp:
+                                outcome.corrupt_error = "Truncated or size-mismatched CAB MSZIP block."
+                                outcome.partial_scan = True
+                                outcome.uninspected_reasons.append(outcome.corrupt_error)
+                                return outcome
 
                         byte_err = budget.consume_bytes(len(decompressed))
                         if byte_err:
@@ -207,6 +253,11 @@ class CabArchivePlugin(ArchivePlugin):
                         folder_stream.extend(decompressed)
 
                     for m_name, cb_sz, uoff in members:
+                        if uoff + cb_sz > len(folder_stream):
+                            outcome.corrupt_error = f"CAB member {m_name} extends past folder stream."
+                            outcome.partial_scan = True
+                            outcome.uninspected_reasons.append(outcome.corrupt_error)
+                            return outcome
                         reserve_err = budget.reserve_entry(declared_size=0)
                         if reserve_err:
                             add_limit_evidence(outcome, identifier="archive_entry_limit", description=reserve_err)

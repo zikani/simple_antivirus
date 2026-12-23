@@ -58,6 +58,12 @@ class ChmMsiContainerPlugin(ArchivePlugin):
         try:
             file_size = os.path.getsize(archive_path)
             max_read = min(file_size, budget.max_expanded_bytes, 32 * 1024 * 1024)
+            if file_size > max_read:
+                add_limit_evidence(
+                    outcome,
+                    identifier="archive_size_limit",
+                    description=f"CHM/MSI container size ({file_size}) exceeds inspection cap ({max_read}).",
+                )
             with open(archive_path, "rb") as fh:
                 raw = fh.read(max_read)
 
@@ -84,7 +90,14 @@ class ChmMsiContainerPlugin(ArchivePlugin):
                     carved_any = True
 
                 # Carve bounded suspicious script blocks (CHM HTML / ActiveX / CustomAction scripts)
-                fragments = _SCRIPT_FRAGMENT_RE.findall(raw)[:16]
+                all_fragments = _SCRIPT_FRAGMENT_RE.findall(raw)
+                if len(all_fragments) > 16:
+                    outcome.skipped_entries += len(all_fragments) - 16
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(
+                        f"chm_msi_script_fragment_limit:{len(all_fragments)}"
+                    )
+                fragments = all_fragments[:16]
                 if fragments:
                     script_blob = b"\n".join(fragments)
                     err = budget.consume_entry(len(script_blob))
@@ -104,6 +117,9 @@ class ChmMsiContainerPlugin(ArchivePlugin):
                 # Carve embedded PE payload stubs
                 for idx, m in enumerate(_EMBEDDED_PE_RE.finditer(raw)):
                     if idx >= 4:
+                        outcome.skipped_entries += 1
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append("chm_msi_embedded_pe_limit:4")
                         break
                     start = m.start()
                     pe_slice = raw[start : min(len(raw), start + 4 * 1024 * 1024)]

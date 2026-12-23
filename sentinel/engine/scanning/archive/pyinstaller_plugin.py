@@ -84,11 +84,15 @@ class PyInstallerArchivePlugin(ArchivePlugin):
             with open(archive_path, "rb") as fh:
                 cookie = _find_pyinstaller_cookie(fh, file_size)
                 if cookie is None:
+                    outcome.corrupt_error = "PyInstaller CArchive cookie missing or unreadable."
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
                 pkg_len, toc_off, toc_len = cookie
                 if pkg_len > file_size or toc_off + toc_len > pkg_len or toc_len > 16 * 1024 * 1024:
                     outcome.corrupt_error = "PyInstaller CArchive cookie offsets exceed package bounds."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
 
                 pkg_start = file_size - pkg_len
@@ -102,11 +106,13 @@ class PyInstallerArchivePlugin(ArchivePlugin):
                     if cancel_err:
                         outcome.unsupported_reason = cancel_err
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(cancel_err)
                         return outcome
                     timeout_err = budget.check_timeout()
                     if timeout_err:
                         outcome.limit_exceeded = timeout_err
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(timeout_err)
                         return outcome
                     hdr_err = budget.consume_header()
                     if hdr_err:
@@ -119,6 +125,7 @@ class PyInstallerArchivePlugin(ArchivePlugin):
                     if struct_len < 18 or entry_pos + struct_len > toc_end:
                         outcome.corrupt_error = "Corrupt PyInstaller TOCEntry struct length."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     name_raw = fh.read(struct_len - 18)
@@ -141,6 +148,7 @@ class PyInstallerArchivePlugin(ArchivePlugin):
                     if data_abs + dlen > file_size:
                         outcome.corrupt_error = f"PyInstaller entry {member_name} extends beyond EOF."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
 
                     next_toc = entry_pos + struct_len
@@ -161,6 +169,13 @@ class PyInstallerArchivePlugin(ArchivePlugin):
                                         description=f"PyInstaller entry {member_name} exceeded max_entry_bytes.",
                                     )
                                     return outcome
+                                if not dec.eof or len(payload) != ulen:
+                                    outcome.corrupt_error = (
+                                        f"Truncated or size-mismatched PyInstaller entry {member_name}."
+                                    )
+                                    outcome.partial_scan = True
+                                    outcome.uninspected_reasons.append(outcome.corrupt_error)
+                                    return outcome
                             else:
                                 payload = raw_blob
                             byte_err = budget.consume_bytes(len(payload))
@@ -173,6 +188,11 @@ class PyInstallerArchivePlugin(ArchivePlugin):
                                 outcome, member_name, target_file, plugin_id=self.plugin_id
                             )
                     fh.seek(next_toc)
+
+                if fh.tell() < toc_end:
+                    outcome.corrupt_error = "Truncated trailing PyInstaller TOC entry bytes."
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
 
         except (zlib.error, struct.error, OSError, ValueError) as exc:
             outcome.corrupt_error = f"Malformed PyInstaller archive: {exc}"

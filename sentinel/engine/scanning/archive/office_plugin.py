@@ -100,12 +100,14 @@ class OfficeContainerPlugin(ArchivePlugin):
                 if not hdr.startswith(_OLE_MAGIC):
                     outcome.corrupt_error = "Invalid OLE2 header magic."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
 
                 sector_shift = struct.unpack_from("<H", hdr, 30)[0]
                 if sector_shift not in (9, 12):  # 512 or 4096 bytes
                     outcome.corrupt_error = f"Unsupported/invalid OLE2 sector shift {sector_shift}."
                     outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
                     return outcome
                 sector_size = 1 << sector_shift
                 num_fat_sectors = struct.unpack_from("<I", hdr, 44)[0]
@@ -121,6 +123,7 @@ class OfficeContainerPlugin(ArchivePlugin):
                     if off + sector_size > file_size:
                         outcome.corrupt_error = "OLE2 FAT sector extends beyond EOF."
                         outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         return outcome
                     fh.seek(off)
                     sec_data = fh.read(sector_size)
@@ -176,7 +179,12 @@ class OfficeContainerPlugin(ArchivePlugin):
                     start_sec = struct.unpack_from("<I", entry_bytes, 116)[0]
                     stream_size = struct.unpack_from("<Q", entry_bytes, 120)[0] & 0xFFFFFFFF
 
-                    if stream_size == 0 or start_sec in (_END_OF_CHAIN, _FREE_SECT):
+                    if stream_size == 0:
+                        continue
+                    if start_sec in (_END_OF_CHAIN, _FREE_SECT):
+                        outcome.corrupt_error = f"OLE2 stream {stream_name} has non-zero size but no sector chain."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
                         continue
 
                     reserve_err = budget.reserve_entry(declared_size=stream_size)
@@ -198,6 +206,12 @@ class OfficeContainerPlugin(ArchivePlugin):
                         payload = bytes(payload_buf[:stream_size])
                     else:
                         payload = read_chain(start_sec, stream_size + sector_size)[:stream_size]
+
+                    if len(payload) < stream_size:
+                        outcome.corrupt_error = f"OLE2 stream {stream_name} is truncated ({len(payload)}/{stream_size} bytes)."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        continue
 
                     byte_err = budget.consume_bytes(len(payload))
                     if byte_err:

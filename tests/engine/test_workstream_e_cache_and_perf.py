@@ -173,3 +173,320 @@ def test_cache_close_invalidates_connections_owned_by_other_threads(tmp_path: Pa
         continue_worker.set()
         thread.join(timeout=5)
         cache.close()
+
+
+def _make_clean_result(path: Path, sha256: str, *, size_bytes: int = 128):
+    from sentinel.engine.models import FileScanResult, Verdict
+
+    return FileScanResult(
+        path=path,
+        status=FileOutcome.CLEAN,
+        verdict=Verdict.CLEAN,
+        file_type="text",
+        size_bytes=size_bytes,
+        sha256=sha256,
+        evidence=[],
+        reason="clean",
+        inspection_complete=True,
+        file_identity_verified=True,
+        snapshot_consistent=True,
+    )
+
+
+def test_cache_concurrent_readers_writers_invalidation_and_latencies(tmp_path: Path):
+    """Concurrent readers, writers, and definition-epoch bumps must stay lock/corruption free."""
+    import hashlib
+    import threading
+    import time
+
+    cache = ScanCache(tmp_path / "concurrent.db", max_entries=5000)
+    errors: list[BaseException] = []
+    latencies_ms: list[float] = []
+    lat_lock = threading.Lock()
+    stop_event = threading.Event()
+    epoch_state = {"digest": "epoch-0"}
+    epoch_lock = threading.Lock()
+
+    paths = [tmp_path / f"f_{i}.txt" for i in range(40)]
+    digests = [hashlib.sha256(f"payload-{i}".encode()).hexdigest() for i in range(40)]
+
+    # Pre-seed initial rows
+    for idx, (p, sha) in enumerate(zip(paths, digests)):
+        cache.store(
+            _make_clean_result(p, sha, size_bytes=100 + idx),
+            mtime_ns=1000 + idx,
+            engine_version="1.0",
+            definition_version="def-1",
+            definition_digest="epoch-0",
+            policy_sig="pol-1",
+        )
+
+    def reader(tid: int) -> None:
+        local_samples: list[float] = []
+        try:
+            for step in range(80):
+                idx = (tid * 7 + step) % len(paths)
+                with epoch_lock:
+                    cur_digest = epoch_state["digest"]
+                t0 = time.perf_counter()
+                res = cache.lookup(
+                    path=paths[idx],
+                    size_bytes=100 + idx,
+                    mtime_ns=1000 + idx,
+                    sha256=digests[idx],
+                    engine_version="1.0",
+                    definition_version="def-1",
+                    definition_digest=cur_digest,
+                    policy_sig="pol-1",
+                )
+                local_samples.append((time.perf_counter() - t0) * 1000.0)
+                if res is not None:
+                    assert res.cached is True
+                    assert res.status == FileOutcome.CLEAN
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            with lat_lock:
+                latencies_ms.extend(local_samples)
+
+    def writer(tid: int) -> None:
+        try:
+            for step in range(40):
+                idx = (tid * 5 + step) % len(paths)
+                with epoch_lock:
+                    cur_digest = epoch_state["digest"]
+                cache.store(
+                    _make_clean_result(paths[idx], digests[idx], size_bytes=100 + idx),
+                    mtime_ns=1000 + idx,
+                    engine_version="1.0",
+                    definition_version="def-1",
+                    definition_digest=cur_digest,
+                    policy_sig="pol-1",
+                )
+        except BaseException as exc:
+            errors.append(exc)
+
+    def invalidator() -> None:
+        try:
+            for e in range(1, 6):
+                time.sleep(0.01)
+                with epoch_lock:
+                    epoch_state["digest"] = f"epoch-{e}"
+                if e == 3:
+                    cache.clear()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [
+        *[threading.Thread(target=reader, args=(i,)) for i in range(6)],
+        *[threading.Thread(target=writer, args=(i,)) for i in range(3)],
+        threading.Thread(target=invalidator),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+        assert not t.is_alive()
+    stop_event.set()
+    cache.close()
+
+    assert not errors, f"Concurrent ScanCache errors: {errors!r}"
+    assert latencies_ms
+    ordered = sorted(latencies_ms)
+    n = len(ordered)
+    p50 = ordered[int(0.50 * (n - 1))]
+    p95 = ordered[int(0.95 * (n - 1))]
+    p99 = ordered[int(0.99 * (n - 1))]
+    print(f"ScanCache concurrency lookup latency (n={n}): p50={p50:.3f}ms p95={p95:.3f}ms p99={p99:.3f}ms")
+    assert p99 < 5000.0
+
+
+def test_cache_batch_flush_recovery_and_member_tamper_ttl(tmp_path: Path):
+    """Verify nested begin_batch/end_batch flush, error recovery, and archive_member_cache integrity/TTL."""
+    import hashlib
+    import sqlite3
+    import time
+
+    db_path = tmp_path / "batch_member.db"
+    cache = ScanCache(db_path, ttl_seconds=1)
+    p1 = tmp_path / "b1.txt"
+    sha1 = hashlib.sha256(b"batch-1").hexdigest()
+
+    cache.begin_batch()
+    cache.begin_batch()
+    cache.store(
+        _make_clean_result(p1, sha1, size_bytes=7),
+        mtime_ns=42,
+        engine_version="1.0",
+        definition_version="d1",
+        policy_sig="p1",
+    )
+    # Still deferred inside nested batch
+    assert cache.count() == 0
+    cache.end_batch()
+    assert cache.count() == 0
+    cache.end_batch()
+    assert cache.count() == 1
+    assert (
+        cache.lookup(
+            path=p1,
+            size_bytes=7,
+            mtime_ns=42,
+            sha256=sha1,
+            engine_version="1.0",
+            definition_version="d1",
+            policy_sig="p1",
+        )
+        is not None
+    )
+
+    # Flush recovers cleanly if pending write hits a database corruption error
+    p2 = tmp_path / "b2.txt"
+    sha2 = hashlib.sha256(b"batch-2").hexdigest()
+    cache.begin_batch()
+    cache.store(
+        _make_clean_result(p2, sha2, size_bytes=7),
+        mtime_ns=43,
+        engine_version="1.0",
+        definition_version="d1",
+        policy_sig="p1",
+    )
+    db_path.write_bytes(b"CORRUPT" * 64)
+    cache.end_batch()
+    assert cache.stats()["corruption_recoveries"] >= 1
+    assert (
+        cache.lookup(
+            path=p2,
+            size_bytes=7,
+            mtime_ns=43,
+            sha256=sha2,
+            engine_version="1.0",
+            definition_version="d1",
+            policy_sig="p1",
+        )
+        is not None
+    )
+
+    # archive_member_cache HMAC tamper rejection and TTL expiry
+    arc_sha = hashlib.sha256(b"archive").hexdigest()
+    mem_sha = hashlib.sha256(b"member").hexdigest()
+    cache.store_archive_member(
+        archive_sha256=arc_sha,
+        member_path="inner/a.txt",
+        member_size=6,
+        member_sha256=mem_sha,
+        engine_version="1.0",
+        definition_version="d1",
+        policy_sig="p1",
+        verdict="clean",
+        reason="ok",
+    )
+    hit = cache.lookup_archive_member(
+        archive_sha256=arc_sha,
+        member_path="inner/a.txt",
+        member_size=6,
+        member_sha256=mem_sha,
+        engine_version="1.0",
+        definition_version="d1",
+        policy_sig="p1",
+    )
+    assert hit is not None and hit["verdict"] == "clean"
+
+    # Tamper with row verdict -> HMAC check rejects
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute("UPDATE archive_member_cache SET verdict = 'malicious'")
+        conn.commit()
+    assert (
+        cache.lookup_archive_member(
+            archive_sha256=arc_sha,
+            member_path="inner/a.txt",
+            member_size=6,
+            member_sha256=mem_sha,
+            engine_version="1.0",
+            definition_version="d1",
+            policy_sig="p1",
+        )
+        is None
+    )
+
+    # Fresh entry expires after TTL
+    cache.store_archive_member(
+        archive_sha256=arc_sha,
+        member_path="inner/b.txt",
+        member_size=6,
+        member_sha256=mem_sha,
+        engine_version="1.0",
+        definition_version="d1",
+        policy_sig="p1",
+        verdict="clean",
+        reason="ok",
+    )
+    time.sleep(1.15)
+    assert (
+        cache.lookup_archive_member(
+            archive_sha256=arc_sha,
+            member_path="inner/b.txt",
+            member_size=6,
+            member_sha256=mem_sha,
+            engine_version="1.0",
+            definition_version="d1",
+            policy_sig="p1",
+        )
+        is None
+    )
+    cache.close()
+
+
+def test_cache_concurrent_corruption_recovery_and_close_under_load(tmp_path: Path):
+    """Concurrent corruption recovery and close() during worker activity must not raise unhandled errors."""
+    import hashlib
+    import threading
+    import time
+
+    db_path = tmp_path / "recover_load.db"
+    cache = ScanCache(db_path)
+    errors: list[BaseException] = []
+    stop = threading.Event()
+    p = tmp_path / "item.txt"
+    sha = hashlib.sha256(b"recover-payload").hexdigest()
+
+    def worker() -> None:
+        try:
+            while not stop.is_set():
+                cache.store(
+                    _make_clean_result(p, sha, size_bytes=15),
+                    mtime_ns=77,
+                    engine_version="1.0",
+                    definition_version="d1",
+                    policy_sig="p1",
+                )
+                cache.lookup(
+                    path=p,
+                    size_bytes=15,
+                    mtime_ns=77,
+                    sha256=sha,
+                    engine_version="1.0",
+                    definition_version="d1",
+                    policy_sig="p1",
+                )
+        except BaseException as exc:
+            errors.append(exc)
+
+    workers = [threading.Thread(target=worker) for _ in range(4)]
+    for t in workers:
+        t.start()
+    time.sleep(0.05)
+    # Inject a direct corruption recovery and close mid-flight
+    cache._recover_corrupt_db(RuntimeError("injected corruption"))
+    time.sleep(0.05)
+    cache.close()
+    time.sleep(0.05)
+    stop.set()
+    for t in workers:
+        t.join(timeout=10)
+        assert not t.is_alive()
+
+    assert not errors, f"Recovery/close under load errors: {errors!r}"
+    assert cache.stats()["corruption_recoveries"] >= 1
+    cache.close()
+

@@ -94,12 +94,18 @@ class InstallerContainerPlugin(ArchivePlugin):
         try:
             file_size = os.path.getsize(archive_path)
             max_carve = min(file_size, budget.max_expanded_bytes)
+            if file_size > max_carve:
+                add_limit_evidence(
+                    outcome,
+                    identifier="archive_size_limit",
+                    description=f"Installer overlay size ({file_size}) exceeds carve budget ({max_carve}).",
+                )
             with open(archive_path, "rb") as fh:
                 head_probe = fh.read(min(file_size, 2 * 1024 * 1024))
                 sec_end = _pe_sections_end(head_probe) or 0
-                search_start = max(0, sec_end)
+                search_start = max(0, min(sec_end, max_carve))
                 fh.seek(search_start)
-                overlay = fh.read(max_carve - search_start)
+                overlay = fh.read(max(0, max_carve - search_start))
 
             found_carved = False
             with tempfile.TemporaryDirectory(prefix="sentinel_inst_") as tmpdir:
