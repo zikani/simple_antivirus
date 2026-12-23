@@ -279,7 +279,7 @@ def test_minifilter_post_operations_guard_draining_and_irql_before_work() -> Non
         "SentinelPostCleanup": "SentinelRecordMetadataEvent",
     }
     for callback, first_operation in callbacks.items():
-        start = source.index(f"{callback}(")
+        start = source.rfind(f"{callback}(")
         body_start = source.index("{", start)
         depth = 1
         cursor = body_start + 1
