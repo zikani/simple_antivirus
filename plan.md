@@ -5,7 +5,7 @@
 Sentinel Security Suite is an open-source (GPL-3.0) desktop and endpoint security suite featuring a **PyQt6 desktop application (`sentinel/ui/` & `sentinel/core/`)**, an **independent PyQt6-free Python scanning engine (`sentinel/engine/`)**, **headless CLI & loopback REST daemon (`sentinel/cli/`, `sentinel/service/`)**, and **native Windows service/minifilter foundations (`native/`)**. Sentinel is engineered **Windows-first** with **Linux (and macOS) secondary support**.
 
 - **Current Release Baseline**: `v1.3.3` App / `v1.3.4` Definitions DB (`60,000` verified SHA-256 definitions, `515` curated YARA rules, `433` contextual indicators, `10` static/imported-signature/heuristic/similarity detectors, async batch `mmap` worker pipeline, `USBMassStorageDaemon`, AV self-protection, Nuitka + Inno Setup 6 installer, CycloneDX 1.5 SBOM)
-- **Next Target Track**: `v1.4.0 – v2.0.0` (Staged Windows kernel enforcement: minifilter file controls, registry protection, process telemetry, and separately validated network controls; signed WDK releases and Microsoft HLK/attestation track)
+- **Next Target Track**: Phase 3 — controlled prevention readiness and production hardening (`v1.4.0 – v2.0.0`), beginning with an opt-in, narrowly scoped Windows minifilter pilot after Phase 2 CI and Windows VM gates; registry/process/network capabilities remain separate validation tracks.
 - **Kernel enforcement objective**: move from callback/telemetry foundations to narrowly scoped, policy-driven prevention on Windows. Enable each capability only after Windows VM validation, fail-safe behavior, rollback, performance, and false-positive gates pass.
 - **Primary Target**: Windows 10 / Windows 11 (x64; ARM64 post-x64 validation)
 - **Secondary Targets**: Desktop Linux (X11/Wayland + headless Xvfb/noVNC) and macOS
@@ -808,3 +808,121 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 - [ ] Keep Driver Verifier, low-resource simulation, install/uninstall loops, Defender/EDR coexistence/soak tests, and WHQL/EV signing as explicit Windows VM release gates; host CI does not substitute for them.
 
 **Safety rule:** Phase 2 does not enable file-open enforcement, change the default telemetry-only mode, or claim production kernel readiness. Unsupported or incomplete inspection must never be represented or cached as clean.
+
+
+---
+
+## 20. Phase 3 Implementation — Controlled Prevention Readiness & Production Hardening
+
+**Phase objective:** Move Sentinel from Phase 2 stability work toward a narrowly scoped, independently validated prevention capability on Windows, while completing production-readiness work across the user-mode engine, service, updater, and release process.
+
+**Phase 3 is not blanket kernel enforcement.** The default remains telemetry-only. No prevention capability becomes default-on merely because its code or contract tests exist. Each enforcement surface must pass its own design, failure-mode, Windows VM, false-positive, performance, rollback, and release-evidence gates.
+
+### 20.1 Entry criteria and dependencies
+
+- [ ] Confirm the final Phase 2 head is merged and record its exact commit SHA.
+- [ ] Confirm the complete GitHub Actions matrix is green on the merged commit: Linux and Windows, all supported Python versions, lint/security, native contract tests, and WDK build/package jobs.
+- [ ] Resolve all CI failures and flaky tests; retain links to the final successful run and artifacts.
+- [ ] Reconcile the merged source against the Phase 2 ledger. Re-run focused archive, cache, native transport, minifilter lifecycle, and service tests against the actual release candidate.
+- [ ] Keep Windows VM-only gates explicit: Driver Verifier, low-resource simulation, repeated load/unload and install/uninstall, reboot/recovery, Defender/EDR coexistence, and sustained workload soak.
+- [ ] Establish a reproducible baseline for scan latency, event-to-decision latency, CPU, memory, I/O, event loss, service recovery, and false-positive rate on supported Windows configurations.
+
+**Entry gate:** if the full CI matrix or critical Phase 2 regression suites are not green, Phase 3 work may proceed only in isolated non-enforcement branches; do not enable or advertise prevention.
+
+### 20.2 P0 — Production readiness and operational safety
+
+- [ ] **Capability truth and health model**
+  - Define a single machine-readable capability state for each platform feature: unavailable, built, installed, enabled, running, degraded, failed, and independently validated.
+  - Expose driver/service version, protocol version, policy revision, last heartbeat, last successful event, queue pressure, dropped-event count, and last failure reason.
+  - Ensure UI, CLI, and service report the same authoritative state; never infer active protection from configuration alone.
+- [ ] **Policy lifecycle and authorization**
+  - Define a versioned, schema-validated policy document with explicit capability scope, policy revision, expiry, minimum driver/service versions, and rollback metadata.
+  - Authenticate policy provenance and reject unsigned, stale, malformed, replayed, incompatible, or downgraded policy.
+  - Separate observe, alert, and enforce actions. A policy update must be staged, validated, atomically activated, auditable, and reversible.
+  - Keep policy evaluation and threat intelligence in user mode; kernel code consumes only bounded, pre-authorized decisions.
+- [ ] **Fail-safe behavior**
+  - Document and test the result for service disconnect, stale policy, cache miss, cache expiry, timeout, queue overflow, memory pressure, driver restart, malformed messages, and shutdown.
+  - Bound every callback wait and allocation. Never wait indefinitely or invoke complex parsing, filesystem traversal, network access, Python, or YARA in kernel context.
+  - Make fail-open/fail-closed behavior operation-specific and consistent with the documented Windows callback contract; do not apply one blanket rule to every callback.
+- [ ] **Audit and recovery**
+  - Persist tamper-evident decision records with event identity, file/process identity, policy revision, action, reason, timing, and result.
+  - Ensure audit backpressure cannot deadlock or indefinitely stall callbacks. Report dropped or delayed records as a health fault.
+  - Provide an independently operable emergency disable, signed rollback, safe-mode startup, driver/service recovery, and clean uninstall path.
+- [ ] **Service and updater hardening**
+  - Test service restart, crash loops, stale IPC handles, protocol mismatch, interrupted updates, anti-rollback, and last-known-good restoration.
+  - Verify least-privilege service accounts, IPC ACLs, executable and configuration ACLs, and update package signature verification.
+  - Ensure upgrade and downgrade behavior is explicit and cannot leave a mismatched driver/service/policy combination.
+
+### 20.3 P1 — Windows minifilter prevention pilot (opt-in only)
+
+**Goal:** Implement and validate one narrowly scoped file-system prevention path before expanding to additional operations.
+
+- [ ] Re-audit supported pre-operation callbacks, IRQL requirements, callback data lifetime, name-query safety, reparse-point behavior, stream/file identity, paging I/O, network volumes, and teardown/rundown synchronization.
+- [ ] Select one initial policy scope with a clear threat model and narrow blast radius. Do not block arbitrary unknown files or use basename-only, PID-only, or path-string-only identity.
+- [ ] Bind each decision to kernel-observed file identity and stable process generation where available; revalidate identity in user mode before authorizing a response.
+- [ ] Define a versioned request/response contract with correlation IDs, deadlines, policy epoch, bounded message sizes, and explicit allow/audit/deny outcomes.
+- [ ] Implement a bounded decision cache keyed by stable identity plus policy/definition epoch. Cache only decisions whose provenance and expiry are valid; invalidate on policy, definition, identity, or trust changes.
+- [ ] Add race tests for rename, replace, delete/recreate, hard links, reparse points, alternate data streams, concurrent writes, and file mutation between event and response.
+- [ ] Add deterministic fault injection for service loss, timeout, stale cache, cache collision, allocation failure, queue saturation, malformed reply, cancellation, and unload during active callbacks.
+- [ ] Keep the initial feature behind an explicit opt-in setting and a signed policy capability. Ship audit-only first; collect would-block telemetry and review false positives before allowing deny decisions.
+- [ ] Measure event-to-decision latency and workload impact under cold/warm cache, high I/O, large files, network shares, and concurrent scans.
+- [ ] Validate on supported Windows VMs with Driver Verifier, stress, reboot, upgrade, rollback, uninstall, and coexistence testing.
+
+**Pilot exit criteria:** no unresolved critical/high driver defect; all failure modes bounded and tested; no callback deadlocks or resource leaks; independent VM validation complete; false-positive corpus and opt-in field evidence reviewed; emergency disable and rollback demonstrated. Passing this gate authorizes only a limited opt-in pilot, not default-on protection.
+
+### 20.4 P1 — Windows registry and process protection readiness
+
+- [ ] Inventory registry callback coverage, notification classes, IRQL constraints, transaction semantics, altitude requirements, and operation-specific failure behavior.
+- [ ] Define a narrow registry protection threat model and explicit protected key/value scope; avoid broad system-wide blocking.
+- [ ] Ensure registry decisions are based on canonicalized object identity and operation metadata, not fragile string-prefix checks.
+- [ ] Add tests for create, set, delete, rename, symbolic links, transactions, callbacks during shutdown, malformed data, and policy changes.
+- [ ] Validate process-create and image-load telemetry identity using PID plus creation time and kernel-observed image metadata; handle PID reuse and process exit races.
+- [ ] Keep registry and process enforcement disabled until each has its own independent validation and rollback gate. Do not bundle them into the file-system pilot.
+
+### 20.5 P1 — User-mode detection and response production hardening
+
+- [ ] Finish the detector/plugin inventory: stable IDs and versions, trust tiers, resource budgets, cancellation, isolation boundaries, health reporting, and unsupported/incomplete semantics.
+- [ ] Verify all scan entry points share the same authoritative orchestrator, verdict policy, DefinitionStore, cache contract, and quarantine service.
+- [ ] Complete archive parser adversarial fuzzing and regression corpora for malformed headers, truncation, integer overflow, decompression bombs, encryption, unsupported methods, nested archives, and resource exhaustion.
+- [ ] Add structured error taxonomy and preserve partial results without converting parser errors, cancellation, or timeouts into clean verdicts.
+- [ ] Verify quarantine restore eligibility, rollback, audit integrity, key-loss behavior, and interrupted-operation recovery on Windows and Linux.
+- [ ] Verify definition update atomicity under concurrent scans, signature rotation/revocation, anti-rollback, interrupted activation, and cache invalidation.
+- [ ] Exercise real-time event loss/reconciliation and service restart recovery under sustained filesystem churn.
+- [ ] Add ransomware-like behavior monitoring only with a documented behavior model, benign application corpus, bounded event collection, explainable evidence, and non-destructive default response.
+
+### 20.6 P2 — Release engineering, compatibility and maintainability
+
+- [ ] Publish a supported OS/build matrix and explicitly separate tested, supported, experimental, and unavailable capabilities.
+- [ ] Produce reproducible signed release artifacts, SBOM, dependency/license inventory, provenance attestations where available, and checksums.
+- [ ] Validate clean install, upgrade, repair, rollback, uninstall, reboot, and offline recovery on clean Windows VMs.
+- [ ] Add package smoke tests for service registration, driver installation state, ACLs, firewall/network behavior if applicable, and complete removal.
+- [ ] Establish performance budgets and regression thresholds for scan throughput, memory, CPU, I/O, boot impact, event latency, and service recovery.
+- [ ] Add diagnostics export with privacy review, redaction, bounded retention, and no secrets or private file contents by default.
+- [ ] Document threat model, data flows, permissions, known limitations, incident recovery, and safe troubleshooting.
+- [ ] Keep Linux/macOS capabilities accurately scoped; do not imply Windows kernel parity on other platforms.
+
+### 20.7 Phase 3 rollout sequence
+
+1. Close and record Phase 2 CI and source-reconciliation evidence.
+2. Establish capability health, policy lifecycle, audit, rollback, and service recovery contracts.
+3. Complete minifilter pre-operation and identity/race audits.
+4. Implement the single-scope file-system prevention pilot behind opt-in signed policy.
+5. Run audit-only VM soak and review would-block telemetry and false positives.
+6. Run opt-in enforcement VM tests with fault injection, Driver Verifier, coexistence, rollback, and uninstall.
+7. Complete user-mode updater, quarantine, DefinitionStore, archive fuzzing, and real-time recovery gates.
+8. Validate registry and process protection as separate workstreams; do not enable them as a side effect of the file-system pilot.
+9. Publish release evidence and limitations; only then consider a broader staged rollout.
+
+### 20.8 Phase 3 completion and release gates
+
+- [ ] Full Linux/Windows CI matrix green on the release candidate.
+- [ ] No unresolved critical/high security or correctness defects.
+- [ ] Capability health and policy state are consistent across engine, service, CLI, and UI.
+- [ ] Signed policy activation, rollback, emergency disable, and recovery are demonstrated.
+- [ ] File-system opt-in pilot passes independent Windows VM validation and documented performance/false-positive thresholds.
+- [ ] Driver Verifier, low-resource, stress, reboot, upgrade, uninstall, and coexistence evidence is retained.
+- [ ] Archive fuzzing, quarantine recovery, update atomicity, and real-time reconciliation gates pass.
+- [ ] Release artifacts, SBOM, supported-platform matrix, threat model, and known limitations are published.
+
+**Phase 3 safety rule:** Phase 3 does not authorize default-on kernel enforcement, boot protection, registry blocking, process blocking, or network blocking. Each capability remains disabled or audit-only until its own independent validation gate is approved. Preserve telemetry-only as the default throughout the file-system pilot. Never claim production readiness from compilation, static checks, contract tests, or CI alone; retain Windows VM and release evidence.
+
