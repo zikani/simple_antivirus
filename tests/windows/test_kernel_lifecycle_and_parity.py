@@ -262,3 +262,37 @@ def test_engine_parity_status_endpoint_shape(tmp_path: Path) -> None:
     finally:
         engine.stop_realtime_protection()
         engine.shutdown()
+
+
+
+def test_minifilter_post_operations_guard_draining_and_irql_before_work() -> None:
+    """Post-op paths must not touch callback data at DISPATCH_LEVEL or while draining."""
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "native/sentinel_minifilter/src/minifilter.c").read_text(
+        encoding="utf-8"
+    )
+
+    callbacks = {
+        "SentinelPostWrite": "SentinelRecordMetadataEvent",
+        "SentinelPostCreate": "FltIsDirectory",
+        "SentinelPostSetInformation": "SentinelRecordMetadataEvent",
+        "SentinelPostCleanup": "SentinelRecordMetadataEvent",
+    }
+    for callback, first_operation in callbacks.items():
+        start = source.index(f"{callback}(")
+        body_start = source.index("{", start)
+        depth = 1
+        cursor = body_start + 1
+        while depth and cursor < len(source):
+            if source[cursor] == "{":
+                depth += 1
+            elif source[cursor] == "}":
+                depth -= 1
+            cursor += 1
+        assert depth == 0, f"unterminated {callback}"
+        body = source[body_start:cursor]
+        draining_guard = body.index("FLTFL_POST_OPERATION_DRAINING")
+        irql_guard = body.index("KeGetCurrentIrql() > APC_LEVEL")
+        operation = body.index(first_operation)
+        assert draining_guard < operation
+        assert irql_guard < operation
