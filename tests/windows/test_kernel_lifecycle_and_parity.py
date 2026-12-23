@@ -274,7 +274,7 @@ def test_minifilter_post_operations_guard_draining_and_irql_before_work() -> Non
 
     callbacks = {
         "SentinelPostWrite": "SentinelRecordMetadataEvent",
-        "SentinelPostCreate": "FltIsDirectory",
+        "SentinelPostCreate": "if (NT_SUCCESS(FltIsDirectory",
         "SentinelPostSetInformation": "SentinelRecordMetadataEvent",
         "SentinelPostCleanup": "SentinelRecordMetadataEvent",
     }
