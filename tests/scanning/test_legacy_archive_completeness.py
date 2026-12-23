@@ -39,3 +39,21 @@ def test_arj_missing_end_marker_is_not_reported_as_complete(tmp_path: Path) -> N
     assert outcome is not None
     assert outcome.partial_scan is True
     assert outcome.corrupt_error == "ARJ archive is missing its end marker."
+
+
+
+def test_lzh_truncated_header_is_not_reported_as_complete(tmp_path: Path) -> None:
+    archive = tmp_path / "truncated-header.lzh"
+    archive.write_bytes(bytes([21]) + b"-lh0-" + bytes(4))
+
+    header = archive.read_bytes()
+    outcome = ArchiveScanner().scan_archive(
+        archive,
+        "lzh_archive",
+        lambda _member: [],
+        header=header,
+    )
+
+    assert outcome is not None
+    assert outcome.partial_scan is True
+    assert outcome.corrupt_error == "Truncated LZH header; archive end is unverified."
