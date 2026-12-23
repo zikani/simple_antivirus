@@ -794,8 +794,13 @@ Phase 2 hardens correctness and recovery before expanding prevention capability.
 ### 19.3 Remaining Phase 2 gates
 
 - [ ] Add final-outcome regression coverage for unsupported 7z codec IDs, external folder streams, multi-coder pipelines and external filenames.
-- [ ] Audit all archive plugins for unknown-section fallthroughs and missing-stream paths that could map to clean.
-- [ ] Complete native callback/lock/IRQL and name-reference review against the exact source commit; do not treat documentation claims as runtime proof.
+- [x] ARJ parsing now rejects truncated block signatures, invalid block signatures, and archives that reach EOF without the required end marker.
+- [x] LZH parsing now rejects truncated headers and archives that reach EOF without the required end marker; regression tests cover truncated ARJ and LZH cases.
+- [ ] Audit all remaining archive plugins for unknown-section fallthroughs and missing-stream paths that could map to clean.
+- [x] Native post-operation callbacks now return without touching callback data during Filter Manager draining or above APC_LEVEL; this protects PostCreate's directory/query/name APIs and the write/rename/cleanup telemetry paths.
+- [x] Worker-thread object-reference failure now signals stop and joins the already-created system thread through its still-open kernel handle before unload proceeds.
+- [x] Added a source-level regression test requiring draining and IRQL guards before work in all four post-operation callbacks.
+- [ ] Complete native callback/lock/IRQL and name-reference review against the exact source commit; do not treat documentation claims as runtime proof. The current patch covers the identified post-op hazards, not the entire audit.
 - [ ] Add native fault-injection coverage and preserve telemetry-only/default fail-open behavior.
 - [ ] Add concurrent ScanCache lookup/invalidation/recovery tests and collect repeatable latency metrics before altering connection ownership.
 - [ ] Run focused archive tests, full Linux/Windows Python matrix, native contract tests, WDK/package verification, Ruff and security checks.

@@ -111,7 +111,16 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostWrite(
     _In_ FLT_POST_OPERATION_FLAGS Flags
 ) {
     UNREFERENCED_PARAMETER(CompletionContext);
-    UNREFERENCED_PARAMETER(Flags);
+
+    /*
+     * Post-operation callbacks may be drained during teardown or invoked at
+     * DISPATCH_LEVEL. Do not inspect callback data or call name/query APIs then.
+     * Telemetry is best-effort; dropping it is safer than touching pageable state.
+     */
+    if (FlagOn(Flags, FLTFL_POST_OPERATION_DRAINING) ||
+        KeGetCurrentIrql() > APC_LEVEL) {
+        return FLT_POSTOP_FINISHED_PROCESSING;
+    }
 
     if (NT_SUCCESS(Data->IoStatus.Status) && Data->IoStatus.Information > 0u) {
         SentinelRecordMetadataEvent(Data, FltObjects, SENTINEL_MF_OP_WRITE, 0u, 0u, 0u, 0u);
@@ -713,7 +722,15 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCreate(
     NTSTATUS qStatus;
     uint32_t portConnected = 0u;
     UNREFERENCED_PARAMETER(CompletionContext);
-    UNREFERENCED_PARAMETER(Flags);
+
+    /*
+     * FltIsDirectory, FltQueryInformationFile and FltGetFileNameInformation
+     * are not safe from an elevated-IRQL or draining post-operation callback.
+     */
+    if (FlagOn(Flags, FLTFL_POST_OPERATION_DRAINING) ||
+        KeGetCurrentIrql() > APC_LEVEL) {
+        return FLT_POSTOP_FINISHED_PROCESSING;
+    }
 
     if (!NT_SUCCESS(Data->IoStatus.Status) || Data->IoStatus.Status == STATUS_REPARSE) {
         return FLT_POSTOP_FINISHED_PROCESSING;
@@ -923,7 +940,11 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostSetInformation(
 ) {
     FILE_INFORMATION_CLASS infoClass;
     UNREFERENCED_PARAMETER(CompletionContext);
-    UNREFERENCED_PARAMETER(Flags);
+
+    if (FlagOn(Flags, FLTFL_POST_OPERATION_DRAINING) ||
+        KeGetCurrentIrql() > APC_LEVEL) {
+        return FLT_POSTOP_FINISHED_PROCESSING;
+    }
 
     if (!NT_SUCCESS(Data->IoStatus.Status)) {
         return FLT_POSTOP_FINISHED_PROCESSING;
@@ -945,7 +966,11 @@ FLT_POSTOP_CALLBACK_STATUS SentinelPostCleanup(
     _In_ FLT_POST_OPERATION_FLAGS Flags
 ) {
     UNREFERENCED_PARAMETER(CompletionContext);
-    UNREFERENCED_PARAMETER(Flags);
+
+    if (FlagOn(Flags, FLTFL_POST_OPERATION_DRAINING) ||
+        KeGetCurrentIrql() > APC_LEVEL) {
+        return FLT_POSTOP_FINISHED_PROCESSING;
+    }
 
     if (FltObjects != NULL && FltObjects->FileObject != NULL &&
         FlagOn(FltObjects->FileObject->Flags, FO_FILE_MODIFIED)) {
@@ -1349,11 +1374,19 @@ NTSTATUS DriverEntry(
         &g_SentinelGlobals.WorkerThread,
         NULL
     );
-    ZwClose(threadHandle);
     if (!NT_SUCCESS(status)) {
+        /*
+         * The system thread is already running. If obtaining an object
+         * reference fails, stop and join it through the still-open kernel
+         * handle before allowing unload to continue.
+         */
+        KeSetEvent(&g_SentinelGlobals.StopEvent, IO_NO_INCREMENT, FALSE);
+        (VOID)ZwWaitForSingleObject(threadHandle, FALSE, NULL);
+        ZwClose(threadHandle);
         SentinelUnload(0);
         return status;
     }
+    ZwClose(threadHandle);
 
     status = PsSetCreateProcessNotifyRoutineEx(SentinelProcessCreateNotify, FALSE);
     if (NT_SUCCESS(status)) {

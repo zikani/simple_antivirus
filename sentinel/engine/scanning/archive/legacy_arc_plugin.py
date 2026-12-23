@@ -109,13 +109,23 @@ class LegacyArchivePlugin(ArchivePlugin):
             with open(archive_path, "rb") as fh:
                 pos = 0
                 is_first = True
-                while pos + 4 <= file_size:
+                saw_end_marker = False
+                while pos < file_size:
                     fh.seek(pos)
                     sig_len = fh.read(4)
-                    if len(sig_len) < 4 or sig_len[:2] != _ARJ_MAGIC:
-                        break
+                    if len(sig_len) < 4:
+                        outcome.corrupt_error = "Truncated ARJ block signature; archive end is unverified."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        return outcome
+                    if sig_len[:2] != _ARJ_MAGIC:
+                        outcome.corrupt_error = f"Invalid ARJ block signature at offset {pos}."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        return outcome
                     basic_size = struct.unpack_from("<H", sig_len, 2)[0]
                     if basic_size == 0:
+                        saw_end_marker = True
                         break  # End of ARJ archive
                     if basic_size > 4096 or pos + 4 + basic_size + 6 > file_size:
                         outcome.corrupt_error = "Malformed or truncated ARJ header."
@@ -198,6 +208,10 @@ class LegacyArchivePlugin(ArchivePlugin):
                             )
                         )
                     pos = data_pos + comp_size
+                if not saw_end_marker and not outcome.partial_scan and outcome.corrupt_error is None:
+                    outcome.corrupt_error = "ARJ archive is missing its end marker."
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
         return outcome
 
     def _scan_lzh(
@@ -212,11 +226,25 @@ class LegacyArchivePlugin(ArchivePlugin):
             tmp_root = Path(tmpdir)
             with open(archive_path, "rb") as fh:
                 pos = 0
-                while pos + 21 < file_size:
+                saw_end_marker = False
+                while pos < file_size:
+                    fh.seek(pos)
+                    first = fh.read(1)
+                    if first == b"\\x00":
+                        saw_end_marker = True
+                        break
+                    if len(first) != 1 or file_size - pos < 21:
+                        outcome.corrupt_error = "Truncated LZH header; archive end is unverified."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        return outcome
                     fh.seek(pos)
                     prefix = fh.read(21)
-                    if not prefix or prefix[0] == 0:
-                        break
+                    if len(prefix) != 21:
+                        outcome.corrupt_error = "Truncated LZH header; archive end is unverified."
+                        outcome.partial_scan = True
+                        outcome.uninspected_reasons.append(outcome.corrupt_error)
+                        return outcome
                     hdr_sz = prefix[0]
                     method = prefix[2:7].decode("ascii", errors="replace")
                     comp_size, orig_size = struct.unpack_from("<II", prefix, 7)
@@ -274,4 +302,8 @@ class LegacyArchivePlugin(ArchivePlugin):
                             )
                         )
                     pos = data_pos + comp_size
+                if not saw_end_marker and not outcome.partial_scan and outcome.corrupt_error is None:
+                    outcome.corrupt_error = "LZH archive is missing its end marker."
+                    outcome.partial_scan = True
+                    outcome.uninspected_reasons.append(outcome.corrupt_error)
         return outcome
