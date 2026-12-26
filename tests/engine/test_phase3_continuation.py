@@ -18,8 +18,6 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-import pytest
-
 from sentinel.engine.api import SentinelEngine
 from sentinel.engine.integrations.event_normalizer import IdentityConfidence
 from sentinel.engine.integrations.process_graph import (

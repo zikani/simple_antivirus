@@ -23,7 +23,7 @@ from sentinel.engine.errors import (
 from sentinel.engine.intelligence.definitions import DefinitionStore
 from sentinel.engine.intelligence.manifest import DefinitionManifest
 from sentinel.engine.intelligence.updater import DefinitionUpdater
-from sentinel.engine.models import FileOutcome, ScanRequest
+from sentinel.engine.models import FileOutcome
 from sentinel.engine.response.audit import ResponseAuditLog
 from sentinel.engine.response.quarantine import QuarantineState, RecoverableQuarantineService
 from sentinel.engine.response.recovery import reconcile_incomplete
